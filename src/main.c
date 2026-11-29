@@ -1,49 +1,87 @@
-/* winbridge - run a Windows x86-64 PE on Linux.  usage: winbridge prog.exe
+/* winbridge - run a Windows x86-64 PE on Linux.  usage: winbridge prog.exe [args]
  *
- * Boot sequence (mirrors what the Windows kernel does before user mode):
- *   1. map ntdll.dll and connect its service stubs to the gate
- *   2. map the exe and its imports
- *   3. build PEB (with std handles), main thread object and TEB
- *   4. enter the exe entry point with rcx = PEB
+ * Boot sequence = what the Windows kernel does before user mode:
+ *   1. map ntdll.dll (relocated here if needed) and connect the gate
+ *   2. map the exe (no imports: ntdll's loader does that)
+ *   3. build PEB + process parameters, main thread object and TEB
+ *   4. enter ntdll!LdrInitializeThunk(PEB), which loads DLLs, runs their
+ *      initializers and finally calls the exe entry point
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
-#include "loader/loader.h"
+#define _GNU_SOURCE
+#include "loader/image.h"
 #include "wbcore/wbcore.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 extern void wb_gate_entry(void); /* gate.S */
+
+/* configuration block exported by ntdll (dlls/ntdll/ntdll.h: wb_config) */
+typedef struct {
+    uint32_t version;
+    uint32_t flags;
+} wb_config;
+#define WB_CFG_DEBUG          0x1
+#define WB_CFG_ALLOW_MISSING  0x2
+
+static void *map_file(const char *path, int relocate_now)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "winbridge: %s: %s\n", path, strerror(errno));
+        return NULL;
+    }
+    void *base;
+    size_t size;
+    NTSTATUS st = wb_image_map(fd, relocate_now, &base, &size);
+    close(fd);
+    if (!NT_SUCCESS(st)) {
+        fprintf(stderr, "winbridge: %s: cannot map image (0x%08x)\n", path, (uint32_t)st);
+        return NULL;
+    }
+    return base;
+}
 
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s program.exe\n", argv[0]);
+        fprintf(stderr, "usage: %s program.exe [args]\n", argv[0]);
         return 2;
     }
     wb_trace = getenv("WB_TRACE") != NULL;
 
-    wb_module *ntdll = wb_load_dll("ntdll.dll");
-    if (!ntdll) {
-        fprintf(stderr, "winbridge: cannot load ntdll.dll (set WB_DLL_PATH?)\n");
-        return 1;
-    }
-    void **gate = wb_module_export(ntdll, "__wb_gate", 0);
-    if (!gate) {
-        fprintf(stderr, "winbridge: ntdll.dll does not export __wb_gate\n");
+    char ntdll_path[PATH_MAX + 16];
+    snprintf(ntdll_path, sizeof ntdll_path, "%s/ntdll.dll", wb_builtin_dir());
+    void *ntdll = map_file(ntdll_path, 1);
+    if (!ntdll) return 1;
+
+    void **gate = wb_image_export(ntdll, "__wb_gate");
+    wb_config *cfg = wb_image_export(ntdll, "__wb_config");
+    void *ldr_init = wb_image_export(ntdll, "LdrInitializeThunk");
+    wb_rtl_user_thread_start = wb_image_export(ntdll, "RtlUserThreadStart");
+    if (!gate || !cfg || !ldr_init || !wb_rtl_user_thread_start) {
+        fprintf(stderr, "winbridge: ntdll.dll is missing WinBridge boot exports\n");
         return 1;
     }
     *gate = (void *)wb_gate_entry;
+    cfg->flags = (getenv("WB_DEBUG") ? WB_CFG_DEBUG : 0) |
+                 (getenv("WB_ALLOW_MISSING") ? WB_CFG_ALLOW_MISSING : 0);
 
-    wb_module *exe = wb_load_exe(argv[1]);
+    void *exe = map_file(argv[1], 0);
     if (!exe) return 1;
 
-    if (wb_peb_init(exe->base) < 0 || wb_thread_init_main() < 0) {
+    if (wb_peb_init(exe, argc - 1, argv + 1) < 0 || wb_thread_init_main() < 0) {
         fprintf(stderr, "winbridge: process environment setup failed\n");
         return 1;
     }
 
-    wb_thread_run_main(exe->entry, wb_peb()); /* does not return */
+    wb_thread_run_main(ldr_init, wb_peb()); /* does not return */
     return 0;
 }

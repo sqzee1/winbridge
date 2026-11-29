@@ -1,12 +1,15 @@
-/* call_entry.S - jump from the Linux (System V) world into a PE entry point.
+/* call_entry.S - enter Windows code from the Linux (System V) world.
  *
- *   int wb_call_entry(void *entry, void *peb);
- *        rdi = entry, rsi = peb   (System V)
+ *   int wb_call_entry(void *entry, void *arg1, void *arg2);
+ *        rdi = entry, rsi = arg1, rdx = arg2   (System V)
+ *   calls entry(rcx = arg1, rdx = arg2)        (Microsoft x64)
  *
- * The Windows loader starts an exe with rcx = PEB. The callee follows the
- * Microsoft x64 ABI: 16-byte aligned stack at the call, 32 bytes of shadow
- * space reserved by the caller, and rdi/rsi/rbx/rbp/r12-r15/xmm6-15
- * nonvolatile. We only rely on rbx/rbp here, which both ABIs preserve.
+ * Used for ntdll!LdrInitializeThunk(PEB) on the main thread and
+ * ntdll!RtlUserThreadStart(start, arg) on new threads.
+ * The callee gets a 16-byte aligned stack at the call and 32 bytes of
+ * shadow space. Only rbx/rbp are relied on here, preserved by both ABIs.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
  */
     .text
     .globl  wb_call_entry
@@ -17,8 +20,8 @@ wb_call_entry:
     push    %rbx
 
     mov     %rdi, %rbx          /* entry */
-    mov     %rsi, %rcx          /* arg0 (MS ABI) = PEB */
-
+    mov     %rsi, %rcx          /* arg1 */
+                                /* arg2 already in rdx */
     and     $-16, %rsp          /* align */
     sub     $32, %rsp           /* shadow space */
     call    *%rbx

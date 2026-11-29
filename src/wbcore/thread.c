@@ -18,10 +18,13 @@
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
-int wb_call_entry(void *entry, void *arg); /* call_entry.S */
+int wb_call_entry(void *entry, void *arg1, void *arg2); /* call_entry.S: entry(rcx=arg1, rdx=arg2) */
+
+void *wb_rtl_user_thread_start;
 
 __thread wb_object *wb_cur_thread;
 static int alive_threads;                 /* protected by wb_disp_lock */
@@ -71,7 +74,7 @@ NTSTATUS wb_thread_run_main(void *entry, void *peb)
     volatile NTSTATUS code;
 
     if (setjmp(t->u.thread.exit_jmp) == 0)
-        code = wb_call_entry(entry, peb);   /* entry returning = ExitThread, like RtlUserThreadStart */
+        code = wb_call_entry(entry, peb, NULL);   /* ntdll!LdrInitializeThunk */
     else
         code = t->u.thread.exit_code;
 
@@ -94,12 +97,18 @@ static void *thread_main(void *p)
     }
 
     pthread_mutex_lock(&wb_disp_lock);
-    t->u.thread.started = 1;
+    t->u.thread.started = 1;             /* creator waits for this: tid/TEB are now valid */
+    wb_disp_wake_all();
     while (t->u.thread.suspend_count) wb_disp_wait_until(NULL);
     pthread_mutex_unlock(&wb_disp_lock);
 
+    /* Like Windows: every thread enters user mode through
+     * ntdll!RtlUserThreadStart(start, arg), which sets up static TLS and
+     * runs DLL_THREAD_ATTACH before the start routine. */
     if (setjmp(t->u.thread.exit_jmp) == 0)
-        code = wb_call_entry(t->u.thread.start, t->u.thread.arg);
+        code = wb_rtl_user_thread_start
+             ? wb_call_entry(wb_rtl_user_thread_start, t->u.thread.start, t->u.thread.arg)
+             : wb_call_entry(t->u.thread.start, t->u.thread.arg, NULL);
     else
         code = t->u.thread.exit_code;
 
@@ -154,7 +163,41 @@ NTSTATUS wb_NtCreateThreadEx(PHANDLE ThreadHandle, ACCESS_MASK DesiredAccess,
         return STATUS_NO_MEMORY;
     }
 
+    /* wait until the thread published its id and TEB, so callers can
+     * query ClientId right away (CreateThread returns the thread id) */
+    pthread_mutex_lock(&wb_disp_lock);
+    while (!t->u.thread.started && !t->u.thread.exited) wb_disp_wait_until(NULL);
+    pthread_mutex_unlock(&wb_disp_lock);
+
     *ThreadHandle = h;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtQueryInformationThread(HANDLE ThreadHandle, ULONG ThreadInformationClass, PVOID ThreadInformation,
+                                     ULONG ThreadInformationLength, PULONG ReturnLength)
+{
+    if (ThreadInformationClass != ThreadBasicInformation) return STATUS_NOT_IMPLEMENTED;
+    if (ThreadInformationLength != sizeof(THREAD_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    if (!ThreadInformation) return STATUS_ACCESS_VIOLATION;
+
+    NTSTATUS st;
+    wb_object *t = wb_handle_ref(ThreadHandle, WB_OBJ_THREAD, &st);
+    if (!t) return st;
+
+    THREAD_BASIC_INFORMATION info;
+    memset(&info, 0, sizeof info);
+    pthread_mutex_lock(&wb_disp_lock);
+    info.ExitStatus = t->u.thread.exited ? t->u.thread.exit_code : STATUS_PENDING; /* = STILL_ACTIVE */
+    info.TebBaseAddress = t->u.thread.teb;
+    info.ClientId.UniqueProcess = (HANDLE)(uintptr_t)getpid();
+    info.ClientId.UniqueThread = (HANDLE)(uintptr_t)t->u.thread.tid;
+    info.AffinityMask = 1;
+    info.Priority = info.BasePriority = 8;
+    pthread_mutex_unlock(&wb_disp_lock);
+    wb_obj_release(t);
+
+    memcpy(ThreadInformation, &info, sizeof info);
+    if (ReturnLength) *ReturnLength = sizeof info;
     return STATUS_SUCCESS;
 }
 

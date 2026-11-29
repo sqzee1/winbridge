@@ -69,12 +69,44 @@ typedef struct {
     HANDLE UniqueThread;
 } CLIENT_ID;
 
+typedef struct {
+    USHORT Length;
+    USHORT MaximumLength;
+    char  *Buffer;
+} ANSI_STRING, *PANSI_STRING;
+
+typedef struct LIST_ENTRY {
+    struct LIST_ENTRY *Flink;
+    struct LIST_ENTRY *Blink;
+} LIST_ENTRY, *PLIST_ENTRY;
+
+typedef struct {
+    NTSTATUS  ExitStatus;
+    PVOID     TebBaseAddress;
+    CLIENT_ID ClientId;
+    ULONG_PTR AffinityMask;
+    LONG      Priority;
+    LONG      BasePriority;
+} THREAD_BASIC_INFORMATION;
+
+/* x64 layout, 40 bytes; same algorithm family as Windows (LockCount starts at -1) */
+typedef struct {
+    PVOID     DebugInfo;
+    LONG      LockCount;
+    LONG      RecursionCount;
+    HANDLE    OwningThread;     /* thread id */
+    HANDLE    LockSemaphore;    /* auto-reset event, created on first contention */
+    ULONG_PTR SpinCount;
+} RTL_CRITICAL_SECTION, *PRTL_CRITICAL_SECTION;
+
 typedef enum { NotificationEvent = 0, SynchronizationEvent = 1 } EVENT_TYPE;
 typedef enum { WaitAll = 0, WaitAny = 1 } WAIT_TYPE;
 
 _Static_assert(sizeof(IO_STATUS_BLOCK) == 16, "IO_STATUS_BLOCK");
 _Static_assert(sizeof(OBJECT_ATTRIBUTES) == 48, "OBJECT_ATTRIBUTES");
 _Static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 48, "MEMORY_BASIC_INFORMATION");
+_Static_assert(sizeof(THREAD_BASIC_INFORMATION) == 48, "THREAD_BASIC_INFORMATION");
+_Static_assert(sizeof(RTL_CRITICAL_SECTION) == 40, "RTL_CRITICAL_SECTION");
 
 /* pseudo handles */
 #define NtCurrentProcess() ((HANDLE)(intptr_t)-1)
@@ -86,6 +118,20 @@ _Static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 48, "MEMORY_BASIC_INFORMATION
 #define STATUS_ABANDONED_WAIT_0         ((NTSTATUS)0x00000080)
 #define STATUS_TIMEOUT                  ((NTSTATUS)0x00000102)
 #define STATUS_PENDING                  ((NTSTATUS)0x00000103)
+#define STATUS_IMAGE_NOT_AT_BASE        ((NTSTATUS)0x40000003)
+#define STATUS_BUFFER_OVERFLOW          ((NTSTATUS)0x80000005)
+#define STATUS_NOT_MAPPED_VIEW          ((NTSTATUS)0xC0000019)
+#define STATUS_ACCESS_DENIED            ((NTSTATUS)0xC0000022)
+#define STATUS_BUFFER_TOO_SMALL         ((NTSTATUS)0xC0000023)
+#define STATUS_OBJECT_NAME_INVALID      ((NTSTATUS)0xC0000033)
+#define STATUS_OBJECT_NAME_NOT_FOUND    ((NTSTATUS)0xC0000034)
+#define STATUS_OBJECT_PATH_NOT_FOUND    ((NTSTATUS)0xC000003A)
+#define STATUS_PROCEDURE_NOT_FOUND      ((NTSTATUS)0xC000007A)
+#define STATUS_INVALID_IMAGE_FORMAT     ((NTSTATUS)0xC000007B)
+#define STATUS_NOT_SUPPORTED            ((NTSTATUS)0xC00000BB)
+#define STATUS_DLL_NOT_FOUND            ((NTSTATUS)0xC0000135)
+#define STATUS_ENTRYPOINT_NOT_FOUND     ((NTSTATUS)0xC0000139)
+#define STATUS_DLL_INIT_FAILED          ((NTSTATUS)0xC0000142)
 #define STATUS_UNSUCCESSFUL             ((NTSTATUS)0xC0000001)
 #define STATUS_NOT_IMPLEMENTED          ((NTSTATUS)0xC0000002)
 #define STATUS_INFO_LENGTH_MISMATCH     ((NTSTATUS)0xC0000004)
@@ -135,11 +181,41 @@ _Static_assert(sizeof(MEMORY_BASIC_INFORMATION) == 48, "MEMORY_BASIC_INFORMATION
 /* ---- threads ---- */
 #define THREAD_CREATE_FLAGS_CREATE_SUSPENDED 0x00000001
 
-/* ---- process parameters (x64 offsets) ---- */
+#define ThreadBasicInformation 0
+
+/* ---- files and sections ---- */
+#define FILE_READ_DATA        0x0001
+#define FILE_WRITE_DATA       0x0002
+#define FILE_APPEND_DATA      0x0004
+#define GENERIC_READ          0x80000000
+#define GENERIC_WRITE         0x40000000
+#define GENERIC_EXECUTE       0x20000000
+#define FILE_SHARE_READ       0x1
+#define FILE_OPEN             1
+#define FILE_OPENED           1
+#define FILE_SYNCHRONOUS_IO_NONALERT 0x20
+#define FILE_NON_DIRECTORY_FILE      0x40
+#define SECTION_ALL_ACCESS    0x000F001F
+#define SEC_IMAGE             0x01000000
+#define ViewShare             1
+#define OBJ_CASE_INSENSITIVE  0x40
+
+/* ---- PEB / TEB / process parameters (x64 offsets) ---- */
+#define PEB_LDR                  0x18
 #define PEB_PROCESS_PARAMETERS   0x20
+#define PEB_PROCESS_HEAP_OFF     0x30
+#define PEB_LOADER_LOCK          0x110
+#define TEB_TLS_SLOTS            0x1480   /* PVOID[64] */
+#define TEB_TLS_EXPANSION_SLOTS  0x1780   /* PVOID*, 1024 entries */
+
 #define PARAMS_STANDARD_INPUT    0x20
 #define PARAMS_STANDARD_OUTPUT   0x28
 #define PARAMS_STANDARD_ERROR    0x30
+#define PARAMS_CURRENT_DIRECTORY 0x38     /* UNICODE_STRING DosPath; HANDLE Handle */
+#define PARAMS_DLL_PATH          0x50
+#define PARAMS_IMAGE_PATH_NAME   0x60
+#define PARAMS_COMMAND_LINE      0x70
+#define PARAMS_ENVIRONMENT       0x80
 
 #ifdef __cplusplus
 }

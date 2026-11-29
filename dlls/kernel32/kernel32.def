@@ -1,0 +1,108 @@
+; kernel32.dll exports (WinBridge phase 3).
+; "Name = ntdll.Func" lines are forwarders, as on Windows.
+LIBRARY kernel32.dll
+EXPORTS
+    ; ---- errors ----
+    GetLastError
+    SetLastError
+
+    ; ---- process / thread ----
+    CreateThread
+    ExitProcess
+    ExitThread
+    GetCommandLineA
+    GetCommandLineW
+    GetCurrentProcess
+    GetCurrentProcessId
+    GetCurrentThread
+    GetCurrentThreadId
+    GetExitCodeThread
+    GetThreadId
+    ResumeThread
+    Sleep
+    SleepEx
+    SwitchToThread
+    TerminateProcess
+
+    ; ---- TLS ----
+    TlsAlloc
+    TlsFree
+    TlsGetValue
+    TlsSetValue
+
+    ; ---- sync ----
+    CloseHandle
+    CreateEventA
+    CreateEventExW
+    CreateEventW
+    CreateMutexA
+    CreateMutexW
+    CreateSemaphoreA
+    CreateSemaphoreW
+    ReleaseMutex
+    ReleaseSemaphore
+    ResetEvent
+    SetEvent
+    WaitForMultipleObjects
+    WaitForMultipleObjectsEx
+    WaitForSingleObject
+    WaitForSingleObjectEx
+    DeleteCriticalSection = ntdll.RtlDeleteCriticalSection
+    EnterCriticalSection = ntdll.RtlEnterCriticalSection
+    InitializeCriticalSection = ntdll.RtlInitializeCriticalSection
+    InitializeCriticalSectionAndSpinCount
+    InitializeCriticalSectionEx
+    LeaveCriticalSection = ntdll.RtlLeaveCriticalSection
+    TryEnterCriticalSection
+
+    ; ---- memory ----
+    GetProcessHeap
+    GlobalAlloc
+    GlobalFree
+    HeapAlloc = ntdll.RtlAllocateHeap
+    HeapCreate
+    HeapDestroy
+    HeapFree
+    HeapReAlloc = ntdll.RtlReAllocateHeap
+    HeapSize = ntdll.RtlSizeHeap
+    LocalAlloc
+    LocalFree
+    VirtualAlloc
+    VirtualFree
+    VirtualProtect
+    VirtualQuery
+
+    ; ---- modules ----
+    DisableThreadLibraryCalls
+    FreeLibrary
+    GetModuleFileNameA
+    GetModuleFileNameW
+    GetModuleHandleA
+    GetModuleHandleW
+    GetProcAddress
+    LoadLibraryA
+    LoadLibraryExA
+    LoadLibraryExW
+    LoadLibraryW
+
+    ; ---- I/O / console ----
+    GetStdHandle
+    ReadFile
+    SetStdHandle
+    WriteConsoleA
+    WriteConsoleW
+    WriteFile
+
+    ; ---- strings ----
+    GetACP
+    GetOEMCP
+    MultiByteToWideChar
+    WideCharToMultiByte
+    lstrlenA
+    lstrlenW
+
+    ; ---- time ----
+    GetTickCount
+    GetTickCount64
+    QueryPerformanceCounter
+    QueryPerformanceFrequency

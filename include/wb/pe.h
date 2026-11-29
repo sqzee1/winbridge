@@ -131,6 +131,15 @@ typedef struct {
 } pe_export_directory;
 
 typedef struct {
+    uint64_t StartAddressOfRawData;   /* VAs (relocated) */
+    uint64_t EndAddressOfRawData;
+    uint64_t AddressOfIndex;          /* where the loader writes the TLS index */
+    uint64_t AddressOfCallBacks;      /* NULL-terminated array of callbacks */
+    uint32_t SizeOfZeroFill;
+    uint32_t Characteristics;
+} pe_tls_directory64;
+
+typedef struct {
     uint32_t VirtualAddress;      /* page RVA */
     uint32_t SizeOfBlock;         /* including this header */
     /* followed by uint16_t entries: type << 12 | offset */

@@ -1,0 +1,46 @@
+ldr_basic: ntdll loader + kernel32.dll
+PASS  exe TLS callback ran before the entry point
+PASS  ldr_dll DllMain(PROCESS_ATTACH) called once
+PASS  ldr_dll TLS callback (PROCESS_ATTACH) called once
+PASS  static import dll_add(2, 3) == 5
+PASS  DLL static TLS initialized from template
+PASS  exe static TLS initialized from template
+PASS  GetModuleHandle == LoadLibrary for a loaded DLL
+PASS  GetProcAddress by name and by ordinal
+PASS  forwarder ldr_dll.dll_fwd_pid -> kernel32.GetCurrentProcessId
+PASS  missing export -> ERROR_PROC_NOT_FOUND
+PASS  missing DLL -> ERROR_MOD_NOT_FOUND
+PASS  FreeLibrary does not unload a static import
+ldr_dll2: attach
+PASS  LoadLibrary(ldr_dll2.dll) + GetProcAddress
+PASS  refcount: still loaded after one of two FreeLibrary
+ldr_dll2: detach
+PASS  unloaded after the last FreeLibrary
+PASS  api-ms-win-core-processthreads import resolves to kernel32
+load order: ldr_basic.exe ntdll.dll kernel32.dll ldr_dll.dll
+init order: ntdll.dll kernel32.dll ldr_dll.dll
+PASS  GetModuleFileName(NULL) ends with \ldr_basic.exe
+PASS  GetModuleFileName truncates with ERROR_INSUFFICIENT_BUFFER
+PASS  CreateThread returns handle and thread id
+PASS  WaitForSingleObject on the thread
+PASS  GetExitCodeThread == thread return value
+PASS  GetThreadId matches CreateThread's id
+PASS  new thread gets its own DLL TLS block
+PASS  new thread gets its own exe TLS block
+PASS  TLS slots are per thread
+PASS  DllMain THREAD_ATTACH/DETACH
+PASS  exe TLS callback THREAD_ATTACH
+PASS  4 threads x 2000 under a recursive critical section
+PASS  HeapAlloc zeroed, HeapSize exact
+PASS  HeapReAlloc grows and keeps contents
+PASS  HeapFree
+PASS  3 MiB block, 16-byte aligned
+PASS  500 mixed allocations / frees
+PASS  HeapCreate / HeapDestroy
+PASS  unsignaled event times out
+PASS  manual-reset event stays signaled
+PASS  VirtualAlloc + VirtualQuery
+PASS  VirtualFree
+PASS  UTF-8 <-> UTF-16 round trip
+ldr_basic: all checks passed
+ldr_dll: process detach (process exiting)

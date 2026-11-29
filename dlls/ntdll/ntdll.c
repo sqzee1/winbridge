@@ -1,19 +1,67 @@
-/* ntdll.c - WinBridge ntdll.dll (PE side).
+/* ntdll.c - process and thread entry points of WinBridge ntdll.dll.
  *
- * Phase 2 contents: the NT service stubs (generated, ntdll_stubs.S) and
- * the gate pointer they jump through. The host loader fills __wb_gate
- * right after mapping this DLL, before any other code runs.
- *
- * Later phases add here what real ntdll holds in user mode: the loader
- * (Ldr*), heap, Rtl* runtime, exception dispatch and unwinding.
+ * Contract with the winbridge launcher (host):
+ *   __wb_gate            host writes the gate address here before anything runs
+ *   __wb_config          host writes runtime flags (debug, allow missing imports)
+ *   LdrInitializeThunk   main thread enters here with rcx = PEB
+ *   RtlUserThreadStart   every new thread enters here with (start, arg)
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
-#include "wb/nttypes.h"
+#include "ntdll.h"
 
 void *__wb_gate = 0;
+wb_config __wb_config = { 1, 0 };
 
-/* DLL entry. Real ntdll has none worth calling; kept trivial. */
+/* Process start: create the process heap and loader lock, load the
+ * program's DLLs, run initializers, then call the exe entry point. */
+void LdrInitializeThunk(void *peb)
+{
+    uint8_t *p = peb;
+    HANDLE heap = RtlCreateHeap(HEAP_GROWABLE, NULL, 0, 0, NULL, NULL);
+    if (!heap) NtTerminateProcess(NtCurrentProcess(), STATUS_NO_MEMORY);
+    *(HANDLE *)(p + PEB_PROCESS_HEAP_OFF) = heap;
+
+    RtlInitializeCriticalSection(&wb_loader_lock);
+    *(RTL_CRITICAL_SECTION **)(p + PEB_LOADER_LOCK) = &wb_loader_lock;
+
+    NTSTATUS st = wb_ldr_init_process();
+    if (!NT_SUCCESS(st)) {
+        wb_dbg("ntdll: process initialization failed (0x%x)\n", (unsigned)st);
+        NtTerminateProcess(NtCurrentProcess(), st);
+    }
+
+    int (*entry)(void *) = (int (*)(void *))wb_ldr_exe_entry();
+    RtlExitUserThread(entry(peb));
+}
+
+/* Thread start: static TLS + DLL_THREAD_ATTACH, then the start routine. */
+void RtlUserThreadStart(void *start, void *arg)
+{
+    if (!NT_SUCCESS(wb_tls_alloc_thread())) RtlExitUserThread(STATUS_NO_MEMORY);
+    wb_ldr_thread_attach();
+    ULONG (*fn)(void *) = (ULONG (*)(void *))start;
+    RtlExitUserThread((NTSTATUS)fn(arg));
+}
+
+void RtlExitUserThread(NTSTATUS status)
+{
+    wb_ldr_thread_detach();
+    wb_tls_free_thread();
+    NtTerminateThread(NtCurrentThread(), status);
+    for (;;) {}
+}
+
+void RtlExitUserProcess(NTSTATUS status)
+{
+    RtlEnterCriticalSection(&wb_loader_lock);
+    NtTerminateProcess(NULL, status);      /* all other threads (host: later phase) */
+    wb_ldr_process_detach();
+    NtTerminateProcess(NtCurrentProcess(), status);
+    for (;;) {}
+}
+
+/* DLL entry: real ntdll's is never called; kept trivial. */
 int __stdcall DllMainCRTStartup(void *module, uint32_t reason, void *reserved)
 {
     (void)module; (void)reason; (void)reserved;

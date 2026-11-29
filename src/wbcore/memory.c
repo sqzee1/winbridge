@@ -374,3 +374,17 @@ NTSTATUS wb_vm_protect_range(void *addr, size_t len, ULONG win_prot, ULONG *old)
     pthread_mutex_unlock(&vm_lock);
     return st;
 }
+
+NTSTATUS wb_vm_unmap_image(void *base)
+{
+    pthread_mutex_lock(&vm_lock);
+    long idx = find_region((uintptr_t)base);
+    if (idx < 0 || regions[idx].type != MEM_IMAGE || regions[idx].base != (uintptr_t)base) {
+        pthread_mutex_unlock(&vm_lock);
+        return STATUS_NOT_MAPPED_VIEW;
+    }
+    munmap((void *)regions[idx].base, regions[idx].size);
+    region_remove(idx);
+    pthread_mutex_unlock(&vm_lock);
+    return STATUS_SUCCESS;
+}

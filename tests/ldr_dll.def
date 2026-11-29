@@ -1,0 +1,8 @@
+LIBRARY ldr_dll.dll
+EXPORTS
+    dll_add
+    dll_mul @7
+    dll_get_tls
+    dll_set_tls
+    dll_counter
+    dll_fwd_pid = kernel32.GetCurrentProcessId

@@ -1,0 +1,4 @@
+; Import library for an API set name: the loader must map it to kernel32.
+LIBRARY api-ms-win-core-processthreads-l1-1-0.dll
+EXPORTS
+    GetCurrentThreadId

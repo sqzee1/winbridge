@@ -20,6 +20,7 @@ typedef enum {
     WB_OBJ_MUTANT,
     WB_OBJ_SEMAPHORE,
     WB_OBJ_THREAD,
+    WB_OBJ_SECTION,
 } wb_obj_type;
 
 typedef struct wb_object wb_object;
@@ -46,6 +47,7 @@ struct wb_object {
         struct { int manual; int signaled; } event;
         struct { wb_object *owner; uint32_t recursion; } mutant;
         struct { int32_t count, max; } sem;
+        struct { wb_object *file; } section;   /* SEC_IMAGE only, for now */
         wb_thread_state thread;
     } u;
 };
@@ -71,12 +73,13 @@ extern __thread wb_object *wb_cur_thread;
 
 int  wb_thread_init_main(void);                     /* object + TEB for the initial thread */
 NTSTATUS wb_thread_run_main(void *entry, void *peb); /* never returns normally */
+extern void *wb_rtl_user_thread_start;              /* ntdll!RtlUserThreadStart, set at boot */
 void wb_thread_on_exit_locked(wb_object *t);        /* release mutants etc. */
 __attribute__((noreturn)) void wb_process_exit(int code);
 
 /* ---------------- process environment ---------------- */
 
-int   wb_peb_init(void *image_base);
+int   wb_peb_init(void *image_base, int argc, char **argv);
 void *wb_peb(void);
 void *wb_teb(void);
 void *wb_teb_create(void);           /* TEB for the calling thread, loads GS */
@@ -86,10 +89,20 @@ void *wb_teb_create(void);           /* TEB for the calling thread, loads GS */
 NTSTATUS wb_file_from_fd(int fd, int owns_fd, HANDLE *out);
 NTSTATUS wb_errno_to_status(int err);
 
+/* ---------------- paths (path.c) ---------------- */
+
+const char *wb_builtin_dir(void);
+NTSTATUS wb_nt_path_to_unix(const OBJECT_ATTRIBUTES *oa, char *out, size_t outsz);
+int      wb_unix_to_dos_path(const char *unix_path, char *out, size_t outsz);
+int      wb_utf16_to_utf8(const WCHAR *in, size_t n, char *out, size_t outsz);
+int      wb_utf8_to_utf16(const char *in, WCHAR *out, size_t outsz);
+
 /* ---------------- memory ---------------- */
 
 /* Register an image mapped by the loader (whole range committed). */
 void     wb_vm_register_image(void *base, size_t size);
+/* Remove an image region registered above; unmaps it. */
+NTSTATUS wb_vm_unmap_image(void *base);
 /* mprotect + bookkeeping for a range inside an image or allocation. */
 NTSTATUS wb_vm_protect_range(void *addr, size_t len, ULONG win_prot, ULONG *old);
 int      wb_win_prot_to_posix(ULONG win_prot, int *posix);

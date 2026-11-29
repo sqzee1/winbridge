@@ -1,0 +1,56 @@
+; ntdll.dll exports - handwritten part. NT service stubs (Nt*/Zw*) are
+; appended at build time from build/gen/ntdll_services.def.
+LIBRARY ntdll.dll
+EXPORTS
+    ; ---- WinBridge boot contract (see ntdll.c) ----
+    __wb_gate DATA
+    __wb_config DATA
+    LdrInitializeThunk
+    RtlUserThreadStart
+
+    ; ---- loader ----
+    LdrDisableThreadCalloutsForDll
+    LdrFindEntryForAddress
+    LdrGetDllHandle
+    LdrGetProcedureAddress
+    LdrLoadDll
+    LdrUnloadDll
+
+    ; ---- threads / process ----
+    RtlExitUserProcess
+    RtlExitUserThread
+
+    ; ---- heap ----
+    RtlAllocateHeap
+    RtlCreateHeap
+    RtlDestroyHeap
+    RtlFreeHeap
+    RtlReAllocateHeap
+    RtlSizeHeap
+
+    ; ---- critical sections ----
+    RtlDeleteCriticalSection
+    RtlEnterCriticalSection
+    RtlInitializeCriticalSection
+    RtlInitializeCriticalSectionAndSpinCount
+    RtlInitializeCriticalSectionEx
+    RtlLeaveCriticalSection
+    RtlTryEnterCriticalSection
+
+    ; ---- strings / errors ----
+    RtlGetLastWin32Error
+    RtlInitAnsiString
+    RtlInitUnicodeString
+    RtlNtStatusToDosError
+    RtlSetLastWin32Error
+    RtlUTF8ToUnicodeN
+    RtlUnicodeToUTF8N
+
+    ; ---- C runtime subset (real ntdll exports these too) ----
+    memcmp
+    memcpy
+    memmove
+    memset
+    strcmp
+    strlen
+    wcslen

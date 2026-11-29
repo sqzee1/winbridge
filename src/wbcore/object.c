@@ -39,6 +39,9 @@ void wb_obj_release(wb_object *o)
         /* a running thread holds its own reference, so we only get here
          * after it exited; the pthread was created detached */
         break;
+    case WB_OBJ_SECTION:
+        wb_obj_release(o->u.section.file);
+        break;
     default:
         break;
     }
