@@ -1,0 +1,280 @@
+# WinBridge — Plano de Escopo, Arquitetura e Evolução
+
+> Status: **aprovado** (2026-11-29). Decisões D0–D7 fechadas (seção 9). Mudanças futuras entram como novas decisões numeradas.
+> O código da fase 1 (PE loader em `src/`) é uma prova de conceito: confirma que o caminho é viável, mas pode ser reestruturado pelo que for decidido aqui.
+
+---
+
+## 1. Visão
+
+Executar programas Windows x86-64 (`.exe`, `.msi`) no Linux (CachyOS + Hyprland) **sem Wine, sem Proton e sem uma instalação do Windows**, por meio de uma implementação própria das interfaces do Windows, escrita em C e Assembly.
+
+O usuário deve conseguir dar um duplo clique num `.exe` ou `.msi` no gerenciador de arquivos e o programa simplesmente abrir, como uma janela Wayland nativa.
+
+### O que **não** é objetivo
+- Escrever um kernel novo. O Linux continua cuidando de escalonamento, memória física, drivers, filesystem e segurança.
+- Rodar drivers Windows (`.sys`) ou anti-cheat de kernel.
+- Emular outra arquitetura (ARM e outras). Só x86-64 no host x86-64.
+
+---
+
+## 2. Inspiração: Impossible OS e o que muda aqui
+
+O [Impossible OS](https://github.com/rizonesoft/impossible-os) é um sistema operacional novo, escrito do zero, em que a **API do NT é a interface nativa do kernel**. As chamadas de sistema são despachadas por uma tabela numerada (SSDT) de serviços `NtXxx`, que retornam `NTSTATUS`. Eles carregam PE32+ direto no kernel.
+
+Estado real deles hoje, pela própria documentação: o loader mapeia o PE, mas *"um programa Windows compilado normalmente ainda não roda"*. A metade user-mode (`ntdll`, `kernel32` como DLLs) ainda não existe. O site promete mais do que a doc confirma.
+
+| Ideia do Impossible OS | No WinBridge |
+|---|---|
+| NT como API nativa, via SSDT numerada e `NTSTATUS` | **Copiar a ideia**, mas implementada em user space: uma "tabela de serviços NT" dentro do processo, no lugar de uma no kernel |
+| Kernel próprio, drivers próprios | **Não.** O Linux já faz isso melhor e o projeto aproveita o hardware dele de graça (RTX 2060, NVMe, Wi-Fi) |
+| Loader escolhido pelos magic bytes (ELF, MZ) | Equivalente aqui: `binfmt_misc` do Linux reconhece `MZ` e chama o WinBridge |
+| Validação rígida de PE com fuzzing | **Copiar** (libFuzzer no validador de PE) |
+| Escada de compatibilidade em 9 níveis, score de compatibilidade no CI, contador de stubs mais chamados | **Copiar desde já**: é o que guia as prioridades |
+| Contratos de ABI gerados a partir de uma única fonte, com check no build | **Copiar**: tabela de serviços e exports gerados de arquivos `.spec` |
+| Ligar os imports a números de serviço | **Evitar**: cada import precisa apontar para uma função chamável de verdade |
+| Syscall que só lê 4 argumentos | **Evitar**: o gate tem que suportar os argumentos na stack desde o primeiro dia |
+
+Resumo: o Impossible OS reimplementa o Windows **inteiro, kernel incluso**. O WinBridge reimplementa só a **parte que o programa enxerga** (NT + Win32) e se apoia no Linux para o resto. É a abordagem A que você já tinha escolhido: compatibilidade em user space.
+
+---
+
+## 3. Escopo funcional
+
+### 3.1 Escada de compatibilidade (o que "funcionar" significa)
+
+Cada nível tem programas de teste concretos. Um nível só fecha quando todos os testes dele passam.
+
+| Nível | Capacidade | Exemplo de teste |
+|---|---|---|
+| 1 | Programa sobe e sai com código | `ExitProcess(42)` ✅ (fase 1) |
+| 2 | Console I/O | `hello.exe` sem CRT ✅ (fase 1) |
+| 3 | CRT C/C++ | `printf`, `malloc`, `main(argc, argv)`, exceptions C++ (mingw e MSVC) |
+| 4 | Arquivos, diretórios, ambiente | `type`, `dir`, ler/escrever em `C:\` |
+| 5 | Processos, threads, sincronização, memória | `CreateThread`, `CreateProcess`, eventos, mutex, `VirtualAlloc` |
+| 6 | Registro, serviços básicos do sistema | `RegOpenKeyEx`, `GetVersionEx`, ler o locale |
+| 7 | GUI clássica | `MessageBox`, janela com controles comuns, Notepad-like |
+| 8 | GUI completa + rede + áudio | apps com WinSock, GDI+, áudio por WASAPI |
+| 9 | Gráficos 3D e mídia | jogos D3D9/11/12, Vulkan, OpenGL |
+| 10 | Instalação e integração | `.msi`, instaladores NSIS/Inno, atalhos no desktop |
+
+### 3.2 Programas-alvo (D1 ✅ produtividade)
+
+Prioridade definida pelo usuário: **1º Roblox Studio, 2º VS Code**. Depois vêm Discord, Claude Desktop e Chrome, mais como teste de compatibilidade, porque todos já têm versão nativa para Linux.
+
+#### Raio-X dos binários (medido nos executáveis instalados, 2026-11-29)
+
+| App | Tecnologia | DLLs próprias | Funções de sistema importadas | Peças críticas |
+|---|---|---|---|---|
+| **Roblox Studio** (`version-8d7a1009c17e4ff8`, 214 MB) | Qt 5 + QtitanRibbon, MSVC, D3D11 (`d3dcompiler_47` incluso), OpenGL, WebView2 | 72, incluindo **o próprio CRT** (`ucrtbase`, `msvcp140`, `vcruntime140`) e os forwarders `api-ms-win-*` | **~1004** diretas, em 53 DLLs de sistema. Principais: kernel32 371, user32 149, advapi32 76, gdi32 57, ws2_32 48, opengl32 42 | user32/gdi32 (Qt), D3D11/DXGI → DXVK, rede (ws2_32, iphlpapi, dnsapi), cripto (crypt32, bcrypt), COM/WinRT básico, áudio (winmm, Media Foundation), **WebView2** (login e toolbox) |
+| **VS Code** (`Code.exe`, 223 MB) | Electron = Chromium + Node.js linkados estaticamente | — | **~513** diretas visíveis (kernel32 410, winmm, ws2_32, crypt32, ntdll, dwrite) **+ muitas delay-load** não contadas | Multiprocesso (`CreateProcess`, named pipes, job objects), sandbox do Chromium (exige stubs de `ntdll` no formato exato), ANGLE→D3D11, DirectWrite |
+| Discord, Claude Desktop | Electron | — | igual ao VS Code | mesmo pacote do VS Code: quem roda um roda os três |
+| DeepSeek Harness (desktop) | provavelmente Electron ou WebView2 (**a confirmar** com o binário) | — | — | cai na trilha Chromium/WebView2 (fases 10-11) |
+| Chrome | Chromium | — | igual, com o sandbox sempre ativo | sandbox completo, GPU process |
+
+**Consequências para o plano:**
+1. **Não é preciso escrever um CRT para o Studio.** Ele traz o próprio `ucrtbase`, `msvcp140` e `vcruntime140` da Microsoft, que são redistribuíveis e acompanham o app. O WinBridge precisa ser bom o bastante para esse CRT rodar em cima dele. O `msvcrt`/`ucrtbase` próprio continua necessário para programas que não trazem CRT.
+2. **Electron (VS Code, Discord, Claude) vira uma trilha só**: uma vez que o Chromium roda, os três rodam. Começar com `--no-sandbox` e depois implementar o que o sandbox exige.
+3. **WebView2 é Chromium.** O Studio usa WebView2 para login e algumas telas, então a trilha do Chromium também serve ao Studio. Até lá, dá para contornar: login por navegador externo e telas web desativadas.
+4. O Studio é a meta mais próxima: são cerca de 1000 funções concretas e conhecidas. A lista exata vira o backlog (`docs/compat/roblox-studio.imports`).
+
+### 3.3 Escopo condicional final: League of Legends (só com a Riot)
+O LoL usa o **Riot Vanguard**, um driver de kernel que exige o kernel do Windows real, TPM e Secure Boot, e que atesta isso para os servidores da Riot. Nenhuma camada em user space roda esse driver, e fingir o ambiente seria burlar o anti-cheat.
+
+**Regra do projeto: nenhum trabalho específico de LoL/Vanguard antes de uma autorização por escrito da Riot.** Isso inclui testes "fechados", porque rodar o cliente contornando o Vanguard já é a violação, mesmo em privado. Também queimaria a conta e a proposta.
+
+Caminho previsto:
+1. Chegar à 1.0 com resultados públicos e medidos: Roblox Studio e VS Code rodando, score de compatibilidade, benchmarks contra o Windows nativo.
+2. Usar esses resultados como portfólio e abrir contato com a Riot (suporte, depois um canal de parceria ou de anti-cheat). Proposta: suporte oficial do Vanguard ao WinBridge, por exemplo um componente Linux do próprio Vanguard ou uma atestação que eles aceitem.
+3. Só com o "sim" e as condições deles: criar a fase "LoL", com o que a Riot exigir.
+
+O que já ajuda nesse caminho sem violar nada: tudo que é genérico (D3D11 via DXVK, rede, áudio, input, desempenho) e que o LoL também usaria.
+
+### 3.4 Nunca (limite técnico ou legal, não de esforço)
+- Burlar ou emular anti-cheat ou DRM de kernel (Vanguard, EAC/BattlEye em modo kernel, Denuvo de kernel) sem acordo com o dono.
+- **Clientes de VPN para Windows** (Proton VPN e outros): dependem de driver de rede de kernel (WireGuard/TAP/Wintun). Use a versão nativa do Linux; o tráfego dos apps Windows passa por ela de qualquer jeito.
+- Drivers `.sys` em geral, DRM de kernel.
+
+### 3.5 Fora do escopo inicial (pode entrar em fases futuras)
+- Executáveis 32 bits (WoW64): fase futura dedicada.
+- .NET Framework e .NET (CLR): depende de COM, registro e muita API; fase futura.
+- UWP, WinRT completo e WinUI 3: muito tardio (o Studio usa só um pedaço mínimo de WinRT, que entra na fase dele).
+
+---
+
+## 4. Arquitetura
+
+### 4.1 Visão em camadas
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│  Programa Windows (.exe) + DLLs dele                            │  PE, ABI Windows x64
+├─────────────────────────────────────────────────────────────────┤
+│  DLLs Win32 do WinBridge (compiladas como PE de verdade)        │
+│  kernel32 / kernelbase / msvcrt / ucrtbase / user32 / gdi32 /   │  PE, ABI Windows x64
+│  advapi32 / ws2_32 / ole32 / ...                                │  (mingw-w64, C + ASM)
+├─────────────────────────────────────────────────────────────────┤
+│  ntdll.dll do WinBridge (PE)                                    │
+│  Rtl*, Ldr* (loader), exceções/unwind, heap, stubs Nt*          │
+│        │  "gate" de serviço: eax = número, args no padrão NT    │
+├────────┼────────────────────────────────────────────────────────┤
+│        ▼                                                        │
+│  wbcore — "kernel NT" em user space (ELF, ABI System V)         │  C + ASM
+│  tabela de serviços NT · object manager · handles · memória     │
+│  (VAD) · threads/TEB · sync (futex) · I/O (epoll/io_uring) ·    │
+│  sinais→exceções · filesystem C:\ · registro                    │
+├─────────────────────────────────────────────────────────────────┤
+│  wbserver (processo separado, fase posterior)                   │  objetos entre processos:
+│  eventos/mutex com nome, janelas, clipboard, registro global    │  memfd + futex
+├─────────────────────────────────────────────────────────────────┤
+│  Linux: syscalls, mmap, futex, epoll, memfd, Wayland, Vulkan,   │
+│  PipeWire, evdev                                                │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+A fronteira principal é **ntdll ↔ wbcore**, e ela imita exatamente a fronteira user/kernel do Windows real. Tudo acima dela é "Windows user-mode" compilado como PE. Tudo abaixo é Linux. É a mesma divisão que o Impossible OS faz com a SSDT, só que o "kernel" aqui é uma biblioteca no próprio processo.
+
+### 4.2 Componentes
+
+| Componente | Linguagem | Papel |
+|---|---|---|
+| `winbridge` (launcher) | C | `winbridge app.exe`: reserva o espaço de endereços, mapeia `ntdll.dll` e o exe, cria o TEB/PEB e pula para `LdrInitializeThunk`. É o loader da fase 1, que vira só o bootstrap |
+| `wbcore` | C + ASM | Implementa os serviços `Nt*` (cerca de 400 no Windows; começamos com uns 60). Linkado dentro do `winbridge` |
+| gate de serviço | ASM | Faz a transição ABI Windows → System V, troca o contexto (GS, stack de sinais) e despacha pela tabela |
+| `ntdll.dll` | C + ASM (mingw) | Loader de DLLs (`LdrLoadDll`, imports, exports, forwarders, TLS), heap, `Rtl*`, dispatcher de exceções e unwinder `.pdata`/`.xdata` |
+| DLLs Win32 | C (mingw) | Toda a API documentada, chamando apenas `ntdll`, como no Windows |
+| `wbserver` | C | Daemon por usuário que guarda objetos com nome compartilhados entre processos, como o `wineserver`. Só entra quando houver multiprocesso de verdade |
+| `wbprefix` | C | Cria e gerencia o "C:\" (`~/.local/share/winbridge/<prefixo>/drive_c`), o registro inicial e a estrutura de pastas |
+| Integração | shell/C | `binfmt_misc`, `.desktop`, MIME para `.exe`/`.msi`, PKGBUILD para CachyOS |
+
+### 4.3 Decisões técnicas centrais (propostas)
+
+**A. Por que as DLLs são PE de verdade (D2)**
+- Programas reais chamam `GetModuleHandle`, `GetProcAddress`, leem headers de módulos, fazem hook no IAT e carregam DLLs de terceiros. Tudo isso exige DLLs que sejam PE de verdade na memória.
+- O compilador mingw gera a ABI Windows nativamente: varargs, `printf`, `long` de 32 bits e SEH saem corretos sem truques.
+- DLLs PE de terceiros (DXVK, VKD3D-Proton, runtimes VC++ redistribuíveis) encaixam direto.
+- O Wine levou cerca de 20 anos para migrar para esse modelo. Começar nele evita a reescrita.
+
+**B. Gate de serviço NT**
+- Os stubs de `ntdll` seguem o formato do Windows: `mov r10, rcx; mov eax, <num>; call [wb_gate]`. A diferença é que, em vez de `syscall`, chamam um ponteiro que o launcher instala.
+- O gate lê **todos** os argumentos, inclusive os da stack (lição do Impossible OS).
+- Números de serviço gerados de `spec/ntsvc.spec`, a fonte única de verdade, com check no build.
+- Futuro: programas que executam `syscall` direto (alguns jogos e protetores) são capturados por **Syscall User Dispatch** (Linux ≥ 5.11) e caem no mesmo dispatcher.
+
+**C. Threads e TEB**
+- Uma `pthread` por thread Windows, cada uma com seu TEB em `GS` (`arch_prctl`), como na fase 1.
+- O host usa `FS` (glibc) e o Windows usa `GS`, então os dois não colidem.
+- Stacks Windows alocadas com o tamanho pedido no PE e com guard page (`SizeOfStackReserve`/`Commit`).
+
+**D. Memória**
+- `VirtualAlloc`, reserve e commit implementados com `mmap(PROT_NONE)` + `mprotect`, mais uma árvore de regiões (VAD) para `VirtualQuery`.
+- Reservar cedo as faixas que programas Windows esperam (endereços baixos, ImageBase padrão) antes que a glibc ocupe.
+
+**E. Exceções (SEH)**
+- `SIGSEGV`/`SIGILL`/`SIGFPE`/`SIGTRAP` → o handler do wbcore monta `EXCEPTION_RECORD` + `CONTEXT` → `KiUserExceptionDispatcher` no `ntdll` → handlers vetorizados → `RtlDispatchException` com unwind pela `.pdata`.
+- O mesmo unwinder serve para exceções C++ (MSVC e mingw/SEH).
+
+**F. Handles e objetos**
+- Uma tabela de handles por processo, com objetos tipados e contagem de referência (File, Event, Mutex, Semaphore, Thread, Process, Section, Key, ...).
+- Primitivos sobre `futex`. `WaitForMultipleObjects` implementado sobre futex ou `eventfd` + `epoll`.
+
+**G. Filesystem**
+- Letras de drive mapeadas: `C:` → prefixo e `Z:` → `/`.
+- Insensibilidade a maiúsculas e minúsculas: cache de nomes por diretório (correção primeiro, depois desempenho). Opção futura: casefold do ext4/btrfs.
+
+**H. Gráficos (D3)**
+- `user32`/`gdi32` sobre um cliente Wayland próprio (`libwayland-client` + `xdg-shell`), uma `wl_surface` por janela top-level.
+- Vulkan: uma `vulkan-1.dll` que passa as chamadas para o Vulkan do Linux (driver NVIDIA).
+- Direct3D: usar **DXVK** (D3D9/10/11) e **VKD3D-Proton** (D3D12) como DLLs PE. Eles são independentes do Wine e só precisam de Vulkan e de janelas.
+- OpenGL: `opengl32.dll` sobre EGL/Wayland.
+
+**I. Áudio, input, rede**
+- Áudio: WASAPI/`mmdevapi` → PipeWire.
+- Input: mensagens de janela vindas do Wayland seat. Gamepad: XInput → evdev/SDL.
+- Rede: `ws2_32` → sockets BSD do Linux.
+
+**J. Por que não uma abordagem no kernel (B)**
+- Um módulo de kernel quebra a cada atualização do kernel do CachyOS, que atualiza muito.
+- Um bug derruba a máquina inteira, e o debug é muito mais difícil.
+- Os ganhos possíveis (futex de múltiplos objetos, por exemplo) já existem no Linux sem precisar de módulo: `futex_waitv`, ntsync.
+
+### 4.4 Linguagem e toolchain
+- **C11 (gnu11)** para quase tudo. **Assembly** (GAS `.S`; NASM se preferir) para gate, trampolins, troca de contexto, entrada de exceções e rotinas quentes (`memcpy`).
+- Host: `gcc` ou `clang`. DLLs PE: `x86_64-w64-mingw32-gcc` ou `clang --target=x86_64-w64-mingw32`.
+- Sem dependência de libc dentro das DLLs PE: elas falam só com o `ntdll` (`-nostdlib`), como no Windows.
+- Build: Makefile (ou Meson quando crescer) com geração de código a partir de `spec/`.
+
+---
+
+## 5. Roadmap
+
+Cada fase termina com **critérios de saída mensuráveis** e uma versão publicada.
+
+| Fase | Versão | Entrega | Critério de saída |
+|---|---|---|---|
+| 1 | 0.1 | PE loader no host ✅ | `hello.exe` sem CRT roda, inclusive relocado ✅ |
+| 2 | 0.2 | **Fundação**: gate de serviço, `spec/` + geradores, wbcore com handles, memória (VAD), threads/TEB, sync. `ntdll.dll` PE mínimo | Teste PE chama `NtWriteFile`/`NtCreateThreadEx`/`NtWaitForSingleObject` pelo gate |
+| 3 | 0.3 | **Loader PE no ntdll**: `LdrLoadDll`, exports, forwarders, TLS estático e callbacks, `kernel32`/`kernelbase` PE | Exe com DLL própria (`LoadLibrary`/`GetProcAddress`) roda |
+| 4 | 0.4 | **Exceções + CRT**: sinais→SEH, unwinder, `msvcrt`/`ucrtbase` | Nível 3: `printf`, C++ `throw`/`catch` (mingw e MSVC) |
+| 5 | 0.5 | **Sistema**: arquivos, drives, ambiente, registro, `CreateProcess`, pipes, `wbprefix` | Níveis 4-6; `cmd`-like próprio roda scripts |
+| 6 | 0.6 | **wbserver**: objetos com nome entre processos | Dois processos sincronizam por `CreateEvent("nome")` |
+| 7 | 0.7 | **GUI**: `user32`/`gdi32` sobre Wayland, mensagens, input, `uxtheme`/`dwmapi` mínimos, `opengl32` sobre EGL | Nível 7: app Qt 5 de exemplo (com o CRT MSVC dele) abre janela, recebe clique e teclado |
+| 8 | 0.8 | **Pilha do Studio**: Vulkan thunk + DXVK (D3D11/DXGI), ws2_32/iphlpapi/dnsapi, crypt32/bcrypt, COM/WinRT mínimo, áudio (winmm → PipeWire) | Demo D3D11 renderiza; cliente HTTPS de teste conecta |
+| 9 | 0.9 | 🎯 **Roblox Studio** | Studio abre, edita e salva um place local; play-test roda. Login via navegador externo |
+| 10 | 0.10 | **Trilha Chromium**: multiprocesso completo, named pipes, job objects, DirectWrite, ANGLE→D3D11 | 🎯 **VS Code** roda com `--no-sandbox`; depois Discord e Claude Desktop |
+| 11 | 0.11 | **Sandbox do Chromium + WebView2**: stubs `ntdll` no formato exato, tokens restritos, `NtQueryInformationProcess` completo | Chrome com sandbox ativo; WebView2 do Studio (login e toolbox) |
+| 12 | 1.0 | **Instalação e integração**: instaladores (Squirrel do Discord, Inno do VS Code, bootstrapper do Roblox), `msiexec` próprio, `binfmt_misc`, `.desktop`, PKGBUILD | Duplo clique no instalador do Roblox Studio pelo Hyprland instala e cria atalho |
+| futuro | 1.x+ | WoW64 (32 bits), .NET, Syscall User Dispatch, ntsync, desempenho | por demanda |
+| condicional | — | League of Legends (seção 3.3) | só depois de autorização por escrito da Riot |
+
+Ordem guiada pelos alvos: tudo até a fase 9 é o caminho mínimo até o Roblox Studio. As fases 10 e 11 reaproveitam essa base para o Electron.
+
+---
+
+## 6. Qualidade, compatibilidade e medição
+
+- **Testes com resultado de referência**: cada teste em `tests/` é um programa Windows. Ele roda no **Windows de verdade** (GitHub Actions `windows-latest`) para gravar a saída esperada, depois roda no WinBridge, e as duas saídas são comparadas. Assim o comportamento é comparado com o Windows real, não com o que achamos que o Windows faz.
+- **Score de compatibilidade** por nível da escada e por DLL (funções implementadas / exportadas), publicado a cada release. O CI falha se o score cair.
+- **Contador de stubs**: cada função ainda não implementada registra as chamadas, e `WB_STUBS=1` mostra as mais chamadas no fim da execução. É a lista de prioridades real.
+- **Fuzzing** do validador de PE e do parser de `.pdata`/recursos (libFuzzer).
+- **Sanitizers** (ASan/UBSan) no wbcore em builds de debug.
+- **Lista de apps testados** (`docs/compat/`): app, versão, nível alcançado, bugs.
+
+---
+
+## 7. Atualizações e manutenção
+
+- **Versionamento**: SemVer `0.<fase>.<patch>` até a 1.0. Depois `MAJOR.MINOR.PATCH`, em que MINOR = APIs novas e PATCH = correções.
+- **Canais**: `main` (sempre compila e passa os testes), tags de release, e um pacote `winbridge-git` no AUR/CachyOS para quem quer o mais recente.
+- **Compatibilidade de prefixo**: o prefixo (`drive_c` + registro) tem número de versão. Uma versão nova do WinBridge migra o prefixo automaticamente e guarda backup do anterior.
+- **Separação de versões**: as DLLs PE do WinBridge ficam fora do prefixo (`/usr/lib/winbridge/x86_64-windows/`) e são carregadas de lá. Atualizar o pacote atualiza todos os prefixos sem copiar arquivos.
+- **Changelog** gerado a partir de commits Conventional Commits (`feat:`, `fix:`).
+- **Kernel do CachyOS**: só se depende de interfaces estáveis do Linux (syscalls), o que não quebra entre versões. Recursos novos (ntsync, Syscall User Dispatch) são detectados em tempo de execução, com fallback.
+- **Rastreio do Windows**: o alvo é a API do Windows 10/11 x64. A versão do Windows informada ao app (`GetVersion`) é configurável por prefixo.
+
+---
+
+## 8. Riscos
+
+| Risco | Mitigação |
+|---|---|
+| Tamanho do projeto (o Wine tem 30+ anos) | Escada de níveis, contador de stubs e reaproveitamento de DXVK/VKD3D. Fazer só o que os apps-alvo pedem |
+| Comportamento não documentado do Windows | Testes de referência no Windows real (seção 6) |
+| Licenças | Nunca usar código vazado da Microsoft. A licença escolhida (D4) define se dá para reaproveitar código do Wine (LGPL) |
+| Desempenho de I/O e sincronização | futex/`futex_waitv`/ntsync, io_uring; medir com benchmarks próprios |
+| Tempo de dev solo | Fases pequenas com entrega visível; nada de "big bang" |
+
+---
+
+## 9. Decisões
+
+| ID | Decisão | Recomendação | Status |
+|---|---|---|---|
+| D0 | User space (A) × kernel (B) | A | ✅ decidido (mensagem inicial) |
+| D1 | Público-alvo de programas | Produtividade: Roblox Studio > VS Code > Electron > Chrome | ✅ decidido (2026-11-29) |
+| D2 | DLLs como PE de verdade × funções dentro do host | PE de verdade | ✅ decidido (2026-11-29) |
+| D3 | Direct3D: DXVK/VKD3D × próprio × depois | DXVK/VKD3D | ✅ decidido (2026-11-29) |
+| D4 | Licença | LGPL-2.1-or-later | ✅ decidido (2026-11-29) |
+| D5 | Nome do projeto e do repo | `winbridge` (falta renomear a pasta/repo, hoje `CachyOS`) | ✅ decidido (2026-11-29) |
+| D6 | CachyOS no disco D agora × WSL2 | WSL2 até a GUI (fase 7); instalar o CachyOS antes da fase 7 | ✅ decidido (2026-11-29) |
+| D7 | Assembler | GAS (`.S`) | ✅ decidido (2026-11-29) |

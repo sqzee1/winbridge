@@ -1,0 +1,4 @@
+# Built on Linux: keep LF everywhere, regardless of core.autocrlf on Windows.
+* text=auto eol=lf
+*.exe binary
+*.dll binary
