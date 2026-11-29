@@ -213,7 +213,7 @@ Cada fase termina com **critérios de saída mensuráveis** e uma versão public
 | Fase | Versão | Entrega | Critério de saída |
 |---|---|---|---|
 | 1 | 0.1 | PE loader no host ✅ | `hello.exe` sem CRT roda, inclusive relocado ✅ |
-| 2 | 0.2 | **Fundação**: gate de serviço, `spec/` + geradores, wbcore com handles, memória (VAD), threads/TEB, sync. `ntdll.dll` PE mínimo | Teste PE chama `NtWriteFile`/`NtCreateThreadEx`/`NtWaitForSingleObject` pelo gate |
+| 2 | 0.2 | **Fundação** ✅: gate de serviço, `spec/` + geradores, wbcore com handles, memória (VAD), threads/TEB, sync. `ntdll.dll` PE mínimo | Teste PE chama `NtWriteFile`/`NtCreateThreadEx`/`NtWaitForSingleObject` pelo gate ✅ (`tests/nt_basic.c`, 33 checks, 30/30 execuções) |
 | 3 | 0.3 | **Loader PE no ntdll**: `LdrLoadDll`, exports, forwarders, TLS estático e callbacks, `kernel32`/`kernelbase` PE | Exe com DLL própria (`LoadLibrary`/`GetProcAddress`) roda |
 | 4 | 0.4 | **Exceções + CRT**: sinais→SEH, unwinder, `msvcrt`/`ucrtbase` | Nível 3: `printf`, C++ `throw`/`catch` (mingw e MSVC) |
 | 5 | 0.5 | **Sistema**: arquivos, drives, ambiente, registro, `CreateProcess`, pipes, `wbprefix` | Níveis 4-6; `cmd`-like próprio roda scripts |

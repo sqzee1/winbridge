@@ -1,0 +1,229 @@
+/* thread.c - threads, process exit, timing services.
+ *
+ * One pthread per Windows thread. Each gets its own TEB in GS.
+ * Windows code never sees the pthread: it only runs between
+ * wb_call_entry() and the thread's exit path.
+ *
+ * Exiting from inside Windows code (NtTerminateThread on self) uses
+ * longjmp back to the host frame that started the thread: pthread_exit
+ * would try to unwind PE frames, which have no DWARF unwind info.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#define _GNU_SOURCE
+#include "wbcore.h"
+
+#include <errno.h>
+#include <limits.h>
+#include <sched.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+int wb_call_entry(void *entry, void *arg); /* call_entry.S */
+
+__thread wb_object *wb_cur_thread;
+static int alive_threads;                 /* protected by wb_disp_lock */
+
+#define DEFAULT_STACK (1u << 20)
+
+__attribute__((noreturn)) void wb_process_exit(int code)
+{
+    wb_stats_dump();
+    fflush(NULL);
+    _exit(code);
+}
+
+/* Thread is done: signal waiters, drop its self-reference, end the
+ * process if it was the last one (Windows semantics). */
+static void thread_finish(wb_object *t, NTSTATUS code)
+{
+    pthread_mutex_lock(&wb_disp_lock);
+    t->u.thread.exited = 1;
+    t->u.thread.exit_code = code;
+    wb_thread_on_exit_locked(t);
+    int last = --alive_threads == 0;
+    pthread_mutex_unlock(&wb_disp_lock);
+
+    wb_cur_thread = NULL;
+    wb_obj_release(t);
+    if (last) wb_process_exit(code);
+}
+
+int wb_thread_init_main(void)
+{
+    wb_object *t = wb_obj_new(WB_OBJ_THREAD);
+    if (!t) return -1;
+    t->u.thread.pt = pthread_self();
+    t->u.thread.tid = (uint32_t)syscall(SYS_gettid);
+    t->u.thread.started = 1;
+    t->u.thread.teb = wb_teb_create();
+    if (!t->u.thread.teb) { wb_obj_release(t); return -1; }
+    wb_cur_thread = t;
+    alive_threads = 1;
+    return 0;
+}
+
+NTSTATUS wb_thread_run_main(void *entry, void *peb)
+{
+    wb_object *t = wb_cur_thread;
+    volatile NTSTATUS code;
+
+    if (setjmp(t->u.thread.exit_jmp) == 0)
+        code = wb_call_entry(entry, peb);   /* entry returning = ExitThread, like RtlUserThreadStart */
+    else
+        code = t->u.thread.exit_code;
+
+    thread_finish(t, code);  /* exits the process if this was the last thread */
+    pthread_exit(NULL);      /* host frames only: safe to unwind */
+}
+
+static void *thread_main(void *p)
+{
+    wb_object *t = p;
+    volatile NTSTATUS code;
+
+    wb_cur_thread = t;
+    t->u.thread.tid = (uint32_t)syscall(SYS_gettid);
+    t->u.thread.teb = wb_teb_create();
+    if (!t->u.thread.teb) {
+        fprintf(stderr, "winbridge: TEB allocation failed for new thread\n");
+        thread_finish(t, STATUS_NO_MEMORY);
+        return NULL;
+    }
+
+    pthread_mutex_lock(&wb_disp_lock);
+    t->u.thread.started = 1;
+    while (t->u.thread.suspend_count) wb_disp_wait_until(NULL);
+    pthread_mutex_unlock(&wb_disp_lock);
+
+    if (setjmp(t->u.thread.exit_jmp) == 0)
+        code = wb_call_entry(t->u.thread.start, t->u.thread.arg);
+    else
+        code = t->u.thread.exit_code;
+
+    thread_finish(t, code);
+    return NULL;
+}
+
+NTSTATUS wb_NtCreateThreadEx(PHANDLE ThreadHandle, ACCESS_MASK DesiredAccess,
+                             POBJECT_ATTRIBUTES ObjectAttributes, HANDLE ProcessHandle,
+                             PVOID StartRoutine, PVOID Argument, ULONG CreateFlags,
+                             SIZE_T ZeroBits, SIZE_T StackSize, SIZE_T MaximumStackSize,
+                             PVOID AttributeList)
+{
+    (void)DesiredAccess; (void)ObjectAttributes; (void)ZeroBits; (void)AttributeList;
+    if (!ThreadHandle) return STATUS_ACCESS_VIOLATION;
+    if (ProcessHandle != NtCurrentProcess()) return STATUS_NOT_IMPLEMENTED; /* remote threads */
+    if (!StartRoutine) return STATUS_INVALID_PARAMETER;
+
+    size_t stack = StackSize > MaximumStackSize ? StackSize : MaximumStackSize;
+    if (stack < DEFAULT_STACK) stack = DEFAULT_STACK;
+    long ps = sysconf(_SC_PAGESIZE);
+    stack = (stack + (size_t)ps - 1) & ~((size_t)ps - 1);
+
+    wb_object *t = wb_obj_new(WB_OBJ_THREAD);   /* this ref belongs to the running thread */
+    if (!t) return STATUS_NO_MEMORY;
+    t->u.thread.start = StartRoutine;
+    t->u.thread.arg = Argument;
+    t->u.thread.stack_size = stack;
+    t->u.thread.suspend_count = (CreateFlags & THREAD_CREATE_FLAGS_CREATE_SUSPENDED) ? 1 : 0;
+
+    HANDLE h;
+    NTSTATUS st = wb_handle_alloc(t, &h);
+    if (!NT_SUCCESS(st)) { wb_obj_release(t); return st; }
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, stack < (size_t)PTHREAD_STACK_MIN ? (size_t)PTHREAD_STACK_MIN : stack);
+
+    pthread_mutex_lock(&wb_disp_lock);
+    alive_threads++;
+    pthread_mutex_unlock(&wb_disp_lock);
+
+    int err = pthread_create(&t->u.thread.pt, &attr, thread_main, t);
+    pthread_attr_destroy(&attr);
+    if (err) {
+        pthread_mutex_lock(&wb_disp_lock);
+        alive_threads--;
+        pthread_mutex_unlock(&wb_disp_lock);
+        wb_NtClose(h);
+        wb_obj_release(t);
+        return STATUS_NO_MEMORY;
+    }
+
+    *ThreadHandle = h;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtResumeThread(HANDLE ThreadHandle, PULONG PreviousSuspendCount)
+{
+    NTSTATUS st;
+    wb_object *t = wb_handle_ref(ThreadHandle, WB_OBJ_THREAD, &st);
+    if (!t) return st;
+    pthread_mutex_lock(&wb_disp_lock);
+    if (PreviousSuspendCount) *PreviousSuspendCount = t->u.thread.suspend_count;
+    if (t->u.thread.suspend_count && --t->u.thread.suspend_count == 0)
+        wb_disp_wake_all();
+    pthread_mutex_unlock(&wb_disp_lock);
+    wb_obj_release(t);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtTerminateThread(HANDLE ThreadHandle, NTSTATUS ExitStatus)
+{
+    wb_object *self = wb_cur_thread;
+    int is_self = ThreadHandle == NULL || ThreadHandle == NtCurrentThread();
+
+    if (!is_self) {
+        NTSTATUS st;
+        wb_object *t = wb_handle_ref(ThreadHandle, WB_OBJ_THREAD, &st);
+        if (!t) return st;
+        is_self = t == self;
+        wb_obj_release(t);
+        if (!is_self) return STATUS_NOT_IMPLEMENTED; /* killing another thread: later, needs signals */
+    }
+    if (!self) return STATUS_INVALID_HANDLE;
+
+    self->u.thread.exit_code = ExitStatus;
+    longjmp(self->u.thread.exit_jmp, 1);
+}
+
+NTSTATUS wb_NtTerminateProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
+{
+    if (ProcessHandle == NtCurrentProcess())
+        wb_process_exit(ExitStatus);
+    if (ProcessHandle == NULL)
+        return STATUS_SUCCESS; /* "all threads but me": TODO(phase 5) with thread kill */
+    return STATUS_NOT_IMPLEMENTED; /* other processes: phase 5 */
+}
+
+NTSTATUS wb_NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER DelayInterval)
+{
+    (void)Alertable;
+    if (!DelayInterval) return STATUS_ACCESS_VIOLATION;
+    struct timespec deadline;
+    wb_timeout_deadline(DelayInterval, &deadline);
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL) == EINTR) {}
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtYieldExecution(void)
+{
+    sched_yield();
+    return STATUS_SUCCESS;
+}
+
+#define QPC_FREQUENCY 10000000LL /* 10 MHz, what modern Windows reports */
+
+NTSTATUS wb_NtQueryPerformanceCounter(PLARGE_INTEGER PerformanceCounter, PLARGE_INTEGER PerformanceFrequency)
+{
+    if (!PerformanceCounter) return STATUS_ACCESS_VIOLATION;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    PerformanceCounter->QuadPart = (int64_t)ts.tv_sec * QPC_FREQUENCY + ts.tv_nsec / 100;
+    if (PerformanceFrequency) PerformanceFrequency->QuadPart = QPC_FREQUENCY;
+    return STATUS_SUCCESS;
+}

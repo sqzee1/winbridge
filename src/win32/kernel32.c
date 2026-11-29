@@ -1,12 +1,12 @@
-/* kernel32.c - first slice of kernel32.dll. */
+/* kernel32.c - host-side kernel32 slice (temporary).
+ * Phase 3 replaces this with kernel32.dll as a real PE DLL on top of ntdll.
+ * Until then it already goes through the same NT services as the PE side.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
 #include "exports.h"
-#include "../nt/teb.h"
+#include "wbcore/teb.h"
+#include "wbcore/wbcore.h"
 
-#include <errno.h>
-#include <stdint.h>
-#include <unistd.h>
-
-typedef void    *HANDLE;
 typedef uint32_t DWORD;
 typedef int      BOOL;
 
@@ -16,28 +16,45 @@ typedef int      BOOL;
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 
 #define ERROR_INVALID_HANDLE    6
+#define ERROR_NOT_ENOUGH_MEMORY 8
+#define ERROR_HANDLE_EOF        38
+#define ERROR_NOT_SUPPORTED     50
 #define ERROR_INVALID_PARAMETER 87
 #define ERROR_BROKEN_PIPE       109
+#define ERROR_DISK_FULL         112
+#define ERROR_NOACCESS          998
+#define ERROR_GEN_FAILURE       31
 
-/* Temporary handle encoding until the NT object manager exists:
- * std handles are fd-backed pseudo handles. */
-#define FD_HANDLE(fd)  ((HANDLE)(uintptr_t)(0x10 + (fd) * 4))
-static int handle_fd(HANDLE h)
+/* minimal RtlNtStatusToDosError */
+static DWORD status_to_win32(NTSTATUS st)
 {
-    uintptr_t v = (uintptr_t)h;
-    if (v < 0x10 || v > 0x10 + 2 * 4 || (v & 3)) return -1;
-    return (int)((v - 0x10) / 4);
+    switch ((uint32_t)st) {
+    case (uint32_t)STATUS_SUCCESS:           return 0;
+    case (uint32_t)STATUS_INVALID_HANDLE:    return ERROR_INVALID_HANDLE;
+    case (uint32_t)STATUS_NO_MEMORY:         return ERROR_NOT_ENOUGH_MEMORY;
+    case (uint32_t)STATUS_END_OF_FILE:       return ERROR_HANDLE_EOF;
+    case (uint32_t)STATUS_NOT_IMPLEMENTED:   return ERROR_NOT_SUPPORTED;
+    case (uint32_t)STATUS_INVALID_PARAMETER: return ERROR_INVALID_PARAMETER;
+    case (uint32_t)STATUS_PIPE_BROKEN:       return ERROR_BROKEN_PIPE;
+    case (uint32_t)STATUS_DISK_FULL:         return ERROR_DISK_FULL;
+    case (uint32_t)STATUS_ACCESS_VIOLATION:  return ERROR_NOACCESS;
+    default:                                 return ERROR_GEN_FAILURE;
+    }
 }
 
 static WINAPI HANDLE k32_GetStdHandle(DWORD which)
 {
+    unsigned off;
     switch (which) {
-    case STD_INPUT_HANDLE:  return FD_HANDLE(0);
-    case STD_OUTPUT_HANDLE: return FD_HANDLE(1);
-    case STD_ERROR_HANDLE:  return FD_HANDLE(2);
+    case STD_INPUT_HANDLE:  off = PARAMS_STANDARD_INPUT;  break;
+    case STD_OUTPUT_HANDLE: off = PARAMS_STANDARD_OUTPUT; break;
+    case STD_ERROR_HANDLE:  off = PARAMS_STANDARD_ERROR;  break;
+    default:
+        wb_set_last_error(ERROR_INVALID_HANDLE);
+        return INVALID_HANDLE_VALUE;
     }
-    wb_set_last_error(ERROR_INVALID_HANDLE);
-    return INVALID_HANDLE_VALUE;
+    uint8_t *params = *(uint8_t **)((uint8_t *)wb_peb() + PEB_PROCESS_PARAMETERS);
+    return *(HANDLE *)(params + off);
 }
 
 static WINAPI BOOL k32_WriteFile(HANDLE h, const void *buf, DWORD len, DWORD *written, void *overlapped)
@@ -45,27 +62,16 @@ static WINAPI BOOL k32_WriteFile(HANDLE h, const void *buf, DWORD len, DWORD *wr
     if (written) *written = 0;
     if (overlapped) { wb_set_last_error(ERROR_INVALID_PARAMETER); return 0; }
 
-    int fd = handle_fd(h);
-    if (fd < 0) { wb_set_last_error(ERROR_INVALID_HANDLE); return 0; }
-
-    DWORD done = 0;
-    while (done < len) {
-        ssize_t n = write(fd, (const char *)buf + done, len - done);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            wb_set_last_error(errno == EPIPE ? ERROR_BROKEN_PIPE : ERROR_INVALID_HANDLE);
-            if (written) *written = done;
-            return 0;
-        }
-        done += (DWORD)n;
-    }
-    if (written) *written = done;
+    IO_STATUS_BLOCK iosb = {0};
+    NTSTATUS st = wb_NtWriteFile(h, NULL, NULL, NULL, &iosb, (PVOID)buf, len, NULL, NULL);
+    if (written) *written = (DWORD)iosb.Information;
+    if (!NT_SUCCESS(st)) { wb_set_last_error(status_to_win32(st)); return 0; }
     return 1;
 }
 
 static WINAPI __attribute__((noreturn)) void k32_ExitProcess(unsigned code)
 {
-    _exit((int)code);
+    wb_process_exit((int)code);
 }
 
 static WINAPI DWORD k32_GetLastError(void)       { return wb_get_last_error(); }

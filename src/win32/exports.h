@@ -15,7 +15,7 @@ typedef struct {
 typedef struct {
     const char      *dll;      /* lowercase, with .dll */
     const wb_export *exports;  /* NULL-terminated */
-} wb_module;
+} wb_builtin;
 
 void *wb_resolve(const char *dll, const char *name);
 void *wb_resolve_ordinal(const char *dll, uint16_t ordinal);

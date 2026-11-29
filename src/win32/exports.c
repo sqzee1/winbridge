@@ -5,7 +5,7 @@
 #include <string.h>
 #include <strings.h>
 
-static const wb_module modules[] = {
+static const wb_builtin modules[] = {
     { "kernel32.dll", wb_kernel32_exports },
     { NULL, NULL },
 };
@@ -20,7 +20,7 @@ static int dll_match(const char *want, const char *have)
 
 void *wb_resolve(const char *dll, const char *name)
 {
-    for (const wb_module *m = modules; m->dll; m++) {
+    for (const wb_builtin *m = modules; m->dll; m++) {
         if (!dll_match(dll, m->dll)) continue;
         for (const wb_export *e = m->exports; e->name; e++)
             if (strcmp(e->name, name) == 0) return e->fn;

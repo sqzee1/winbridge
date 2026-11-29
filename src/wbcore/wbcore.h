@@ -1,0 +1,102 @@
+/* wbcore.h - internal interfaces of the user-space NT "kernel".
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#ifndef WB_WBCORE_H
+#define WB_WBCORE_H
+
+#include "wb/nttypes.h"
+#include "ntsvc_impl.h"   /* generated: wb_Nt* prototypes */
+
+#include <pthread.h>
+#include <setjmp.h>
+#include <stdatomic.h>
+#include <time.h>
+
+/* ---------------- objects ---------------- */
+
+typedef enum {
+    WB_OBJ_FILE = 1,
+    WB_OBJ_EVENT,
+    WB_OBJ_MUTANT,
+    WB_OBJ_SEMAPHORE,
+    WB_OBJ_THREAD,
+} wb_obj_type;
+
+typedef struct wb_object wb_object;
+
+typedef struct {
+    pthread_t   pt;
+    uint32_t    tid;
+    int         started;
+    int         exited;
+    NTSTATUS    exit_code;
+    uint32_t    suspend_count;
+    void       *teb;
+    void       *start;
+    void       *arg;
+    size_t      stack_size;
+    jmp_buf     exit_jmp;     /* NtTerminateThread(self) unwinds to here */
+} wb_thread_state;
+
+struct wb_object {
+    wb_obj_type type;
+    atomic_int  refs;
+    union {
+        struct { int fd; int owns_fd; } file;
+        struct { int manual; int signaled; } event;
+        struct { wb_object *owner; uint32_t recursion; } mutant;
+        struct { int32_t count, max; } sem;
+        wb_thread_state thread;
+    } u;
+};
+
+wb_object *wb_obj_new(wb_obj_type type);
+void       wb_obj_ref(wb_object *o);
+void       wb_obj_release(wb_object *o);
+
+/* Handle table. Handles are multiples of 4, like on Windows. */
+NTSTATUS   wb_handle_alloc(wb_object *o, HANDLE *out);           /* takes its own ref */
+wb_object *wb_handle_ref(HANDLE h, wb_obj_type want, NTSTATUS *st); /* want=0: any type */
+
+/* ---------------- dispatcher (waits) ---------------- */
+
+extern pthread_mutex_t wb_disp_lock;
+void wb_disp_wake_all(void);          /* call with wb_disp_lock held */
+int  wb_timeout_deadline(const LARGE_INTEGER *t, struct timespec *abs_mono); /* 0 = infinite */
+int  wb_disp_wait_until(const struct timespec *abs_mono_or_null); /* returns ETIMEDOUT or 0 */
+
+/* ---------------- threads / process ---------------- */
+
+extern __thread wb_object *wb_cur_thread;
+
+int  wb_thread_init_main(void);                     /* object + TEB for the initial thread */
+NTSTATUS wb_thread_run_main(void *entry, void *peb); /* never returns normally */
+void wb_thread_on_exit_locked(wb_object *t);        /* release mutants etc. */
+__attribute__((noreturn)) void wb_process_exit(int code);
+
+/* ---------------- process environment ---------------- */
+
+int   wb_peb_init(void *image_base);
+void *wb_peb(void);
+void *wb_teb(void);
+void *wb_teb_create(void);           /* TEB for the calling thread, loads GS */
+
+/* ---------------- files ---------------- */
+
+NTSTATUS wb_file_from_fd(int fd, int owns_fd, HANDLE *out);
+NTSTATUS wb_errno_to_status(int err);
+
+/* ---------------- memory ---------------- */
+
+/* Register an image mapped by the loader (whole range committed). */
+void     wb_vm_register_image(void *base, size_t size);
+/* mprotect + bookkeeping for a range inside an image or allocation. */
+NTSTATUS wb_vm_protect_range(void *addr, size_t len, ULONG win_prot, ULONG *old);
+int      wb_win_prot_to_posix(ULONG win_prot, int *posix);
+
+/* ---------------- diagnostics ---------------- */
+
+extern int wb_trace;   /* WB_TRACE=1: log every gate call */
+void wb_stats_dump(void);
+
+#endif

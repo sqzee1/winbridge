@@ -1,12 +1,13 @@
-/* teb.h - minimal Thread/Process Environment Blocks.
- * Windows x64 code reaches its TEB through the GS segment (gs:[0x30] = self).
- * Linux/glibc on x86-64 uses FS for its own TLS, so GS is free for us. */
+/* teb.h - Thread/Process Environment Block layout (x64 offsets).
+ * Windows x64 code reaches its TEB through GS (gs:[0x30] = self).
+ * glibc on x86-64 uses FS for its own TLS, so GS is free for us.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
 #ifndef WB_TEB_H
 #define WB_TEB_H
 
 #include <stdint.h>
 
-/* field offsets, x64 */
 #define TEB_EXCEPTION_LIST 0x00
 #define TEB_STACK_BASE     0x08
 #define TEB_STACK_LIMIT    0x10
@@ -16,15 +17,13 @@
 #define TEB_TLS_POINTER    0x58
 #define TEB_PEB            0x60
 #define TEB_LAST_ERROR     0x68
+#define TEB_SIZE           0x2000
 
 #define PEB_BEING_DEBUGGED 0x02
 #define PEB_IMAGE_BASE     0x10
 #define PEB_PROCESS_HEAP   0x30
 
-/* Create PEB + TEB for the calling thread and load GS with the TEB. */
-int   wb_teb_init(void *image_base);
 void *wb_teb(void);
-void *wb_peb(void);
 
 static inline uint32_t wb_get_last_error(void)
 {

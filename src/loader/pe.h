@@ -117,6 +117,20 @@ typedef struct {
 } pe_import_descriptor;
 
 typedef struct {
+    uint32_t Characteristics;
+    uint32_t TimeDateStamp;
+    uint16_t MajorVersion;
+    uint16_t MinorVersion;
+    uint32_t Name;                /* RVA of DLL name */
+    uint32_t Base;                /* first ordinal */
+    uint32_t NumberOfFunctions;
+    uint32_t NumberOfNames;
+    uint32_t AddressOfFunctions;  /* RVA of uint32 RVAs, indexed by ordinal - Base */
+    uint32_t AddressOfNames;      /* RVA of uint32 name RVAs, sorted */
+    uint32_t AddressOfNameOrdinals; /* RVA of uint16 indexes into AddressOfFunctions */
+} pe_export_directory;
+
+typedef struct {
     uint32_t VirtualAddress;      /* page RVA */
     uint32_t SizeOfBlock;         /* including this header */
     /* followed by uint16_t entries: type << 12 | offset */
