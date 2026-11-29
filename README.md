@@ -2,7 +2,13 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 3 (loader no ntdll + kernel32 PE) concluída
+## Estado: fase 4 (exceções + CRT) concluída
+
+Programas C e C++ comuns, compilados com o toolchain mingw-w64 normal, rodam: `printf`, `malloc`, `atexit`, `throw`/`catch`. Novidades da fase 4:
+- **Exceções:** sinais do Linux viram exceções Windows (SEH), com unwinder da `.pdata`, `RtlUnwindEx`, `__C_specific_handler`, handlers vetorizados e `PAGE_GUARD`. Detalhes em [docs/exceptions.md](docs/exceptions.md).
+- **`msvcrt.dll`** (PE, próprio): inicialização do CRT, `printf` com conversão exata de `double` e as regras do msvcrt, heap, strings, `ctype`, conversões, `stdio` em modo texto (`\r\n`), `setjmp`/`longjmp`, `atexit` e sinais.
+
+### Fases anteriores
 
 - **Host (`winbridge`)**: faz só o papel do kernel. Mapeia as imagens (`NtMapViewOfSection`), traduz caminhos (`Z:\` vira `/`, `system32` vira as DLLs do WinBridge) e implementa os serviços `Nt*`. Boot descrito em [docs/loader.md](docs/loader.md).
 - **Gate** (`src/wbcore/gate.S`): faz a transição da ABI Windows x64 para a System V. Detalhes em [docs/gate.md](docs/gate.md).
@@ -18,8 +24,9 @@ Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. N�
 ## Build e testes (Linux / WSL2)
 
 ```sh
-sudo apt install build-essential gcc-mingw-w64-x86-64 python3
-make test              # hello, nt_basic, ldr_basic: normal e relocado, saída comparada com tests/expected/
+sudo apt install build-essential gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 python3
+make test              # 6 testes, normal e relocado, saída comparada byte a byte com tests/expected/
+sh tools/pe-imports.sh programa.exe               # o que um exe precisa das DLLs do WinBridge
 sh tools/stress.sh 30 build/tests/ldr_basic.exe   # repete para caçar race
 ```
 
@@ -35,6 +42,7 @@ src/loader/image.c         mapeamento de imagem PE (lado "kernel")
 src/wbcore/                gate, dispatcher, objetos, sync, threads, memória, arquivos, sections, caminhos, TEB/PEB
 dlls/ntdll/                ntdll.dll (PE): loader, heap, critical sections, rtl
 dlls/kernel32/             kernel32.dll (PE)
+dlls/msvcrt/               msvcrt.dll (PE): CRT do Windows clássico
 tests/                     programas e DLLs Windows de teste (sem CRT)
 tests/expected/            saídas de referência
 docs/PLANO.md              escopo, arquitetura, roadmap, decisões

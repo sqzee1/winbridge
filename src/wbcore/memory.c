@@ -57,6 +57,7 @@ int wb_win_prot_to_posix(ULONG win, int *posix)
     default: return -1;
     }
     if (win & ~(0xFFu | PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)) return -1;
+    if (win & PAGE_GUARD) *posix = PROT_NONE;   /* first touch faults; wb_vm_take_guard lifts it */
     return 0;
 }
 
@@ -373,6 +374,38 @@ NTSTATUS wb_vm_protect_range(void *addr, size_t len, ULONG win_prot, ULONG *old)
     NTSTATUS st = protect_locked(base, l, win_prot, old);
     pthread_mutex_unlock(&vm_lock);
     return st;
+}
+
+/* Called from the signal handler: never block. A busy lock almost always
+ * means another thread is inside the VM manager, so the fault is assumed
+ * to be in Windows code. (A host bug faulting while holding vm_lock would
+ * be misrouted; acceptable, it is a crash either way.) */
+int wb_vm_is_windows_code(void *ip)
+{
+    if (pthread_mutex_trylock(&vm_lock) != 0) return 1;  /* busy: assume Windows code, safest for dispatch */
+    int found = find_region((uintptr_t)ip) >= 0;
+    pthread_mutex_unlock(&vm_lock);
+    return found;
+}
+
+int wb_vm_take_guard(void *addr)
+{
+    if (pthread_mutex_trylock(&vm_lock) != 0) return 0;
+    int hit = 0;
+    long idx = find_region((uintptr_t)addr);
+    if (idx >= 0) {
+        region *r = &regions[idx];
+        size_t pg = ((uintptr_t)addr - r->base) / PAGE;
+        if (r->state[pg] == PG_COMMITTED && (r->prot[pg] & PAGE_GUARD)) {
+            int posix;
+            r->prot[pg] &= ~PAGE_GUARD;               /* one-shot, like Windows */
+            if (wb_win_prot_to_posix(r->prot[pg], &posix) == 0 &&
+                mprotect((void *)(r->base + pg * PAGE), PAGE, posix) == 0)
+                hit = 1;
+        }
+    }
+    pthread_mutex_unlock(&vm_lock);
+    return hit;
 }
 
 NTSTATUS wb_vm_unmap_image(void *base)

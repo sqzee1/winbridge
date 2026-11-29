@@ -1,0 +1,16 @@
+seh_basic: exceptions
+PASS  AddVectoredExceptionHandler
+PASS  write to 0x10 -> ACCESS_VIOLATION (write, address 0x10), resumed
+PASS  int3 -> BREAKPOINT at the int3 instruction
+PASS  div by zero -> INTEGER_DIVIDE_BY_ZERO
+PASS  ud2 -> ILLEGAL_INSTRUCTION
+PASS  RaiseException with parameters, handler continues execution
+PASS  PAGE_GUARD: one GUARD_PAGE_VIOLATION, then normal access
+PASS  RemoveVectoredExceptionHandler
+PASS  __try/__except(1) catches an access violation
+PASS  fault 4 frames deep unwinds to __except, rbx restored
+PASS  filter selects RaiseException code
+PASS  __finally runs (abnormally) during the unwind
+PASS  exceptions on a second thread use that thread's stack
+top-level filter: unhandled exception 0xc0000005
+seh_basic: all checks passed

@@ -94,6 +94,32 @@ static NTSTATUS set_prot(void *addr, SIZE_T len, ULONG prot, ULONG *old)
     return NtProtectVirtualMemory(NtCurrentProcess(), &b, &l, prot, old ? old : &dummy);
 }
 
+/* Make [addr, addr+len) writable page by page, remembering each page's own
+ * protection: a range can straddle sections (.rdata | .data), and restoring
+ * one protection for all pages would break the second section. */
+#define MAX_UNPROTECT_PAGES 64
+typedef struct { uint8_t *first; size_t n; ULONG old[MAX_UNPROTECT_PAGES]; } unprotect_t;
+
+static NTSTATUS unprotect(unprotect_t *u, void *addr, SIZE_T len)
+{
+    uint8_t *first = (uint8_t *)((uintptr_t)addr & ~(uintptr_t)0xFFF);
+    uint8_t *last = (uint8_t *)(((uintptr_t)addr + len - 1) & ~(uintptr_t)0xFFF);
+    u->first = first;
+    u->n = 0;
+    for (uint8_t *p = first; p <= last; p += 0x1000) {
+        if (u->n == MAX_UNPROTECT_PAGES) return STATUS_NO_MEMORY;
+        NTSTATUS st = set_prot(p, 0x1000, PAGE_EXECUTE_READWRITE, &u->old[u->n]);
+        if (!NT_SUCCESS(st)) return st;
+        u->n++;
+    }
+    return STATUS_SUCCESS;
+}
+
+static void reprotect(unprotect_t *u)
+{
+    for (size_t i = 0; i < u->n; i++) set_prot(u->first + i * 0x1000, 0x1000, u->old[i], NULL);
+}
+
 /* ------------------------------------------------------------------ */
 /* names                                                               */
 
@@ -256,8 +282,8 @@ static NTSTATUS relocate(void *base)
         uint8_t *page = (uint8_t *)base + blk->VirtualAddress;
         SIZE_T span = 0x1000 + 8;                         /* a DIR64 may straddle into the next page */
         if (blk->VirtualAddress + span > size_of_image) span = size_of_image - blk->VirtualAddress;
-        ULONG old;
-        if (!NT_SUCCESS(set_prot(page, span, PAGE_EXECUTE_READWRITE, &old))) return STATUS_INVALID_IMAGE_FORMAT;
+        unprotect_t u;
+        if (!NT_SUCCESS(unprotect(&u, page, span))) { reprotect(&u); return STATUS_INVALID_IMAGE_FORMAT; }
 
         const uint16_t *e = (const uint16_t *)(blk + 1);
         size_t count = (blk->SizeOfBlock - sizeof(pe_base_reloc)) / 2;
@@ -265,9 +291,9 @@ static NTSTATUS relocate(void *base)
             unsigned type = e[i] >> 12, ofs = e[i] & 0xFFF;
             if (type == PE_REL_BASED_DIR64)       *(uint64_t *)(page + ofs) += (uint64_t)delta;
             else if (type == PE_REL_BASED_HIGHLOW) *(uint32_t *)(page + ofs) += (uint32_t)delta;
-            else if (type != PE_REL_BASED_ABSOLUTE) { set_prot(page, span, old, NULL); return STATUS_INVALID_IMAGE_FORMAT; }
+            else if (type != PE_REL_BASED_ABSOLUTE) { reprotect(&u); return STATUS_INVALID_IMAGE_FORMAT; }
         }
-        set_prot(page, span, old, NULL);
+        reprotect(&u);
         off += blk->SizeOfBlock;
     }
     return STATUS_SUCCESS;
@@ -368,8 +394,8 @@ static NTSTATUS snap_imports(LDR_DATA_TABLE_ENTRY *e)
         while (lookup[count]) count++;
         if (!count) continue;
 
-        ULONG old;
-        if (!NT_SUCCESS(set_prot(iat, count * 8, PAGE_EXECUTE_READWRITE, &old))) return STATUS_ACCESS_VIOLATION;
+        unprotect_t u;
+        if (!NT_SUCCESS(unprotect(&u, iat, count * 8))) { reprotect(&u); return STATUS_ACCESS_VIOLATION; }
         for (size_t i = 0; i < count; i++) {
             void *fn = NULL;
             const char *fname;
@@ -395,7 +421,7 @@ static NTSTATUS snap_imports(LDR_DATA_TABLE_ENTRY *e)
             }
             iat[i] = (uint64_t)(uintptr_t)fn;
         }
-        set_prot(iat, count * 8, old, NULL);
+        reprotect(&u);
     }
     return STATUS_SUCCESS;
 }
@@ -420,10 +446,10 @@ static NTSTATUS setup_tls(LDR_DATA_TABLE_ENTRY *e)
     e->wb_tls_zero_fill = t->SizeOfZeroFill;
     e->wb_tls_callbacks = (PVOID *)(uintptr_t)t->AddressOfCallBacks;
     if (t->AddressOfIndex) {
-        ULONG old;
-        set_prot((void *)(uintptr_t)t->AddressOfIndex, 4, PAGE_READWRITE, &old);
-        *(ULONG *)(uintptr_t)t->AddressOfIndex = index;
-        set_prot((void *)(uintptr_t)t->AddressOfIndex, 4, old, NULL);
+        unprotect_t u;
+        if (NT_SUCCESS(unprotect(&u, (void *)(uintptr_t)t->AddressOfIndex, 4)))
+            *(ULONG *)(uintptr_t)t->AddressOfIndex = index;
+        reprotect(&u);
     }
     /* after process start, the loading thread needs its block right away */
     return process_initialized ? tls_grow_current_thread() : STATUS_SUCCESS;

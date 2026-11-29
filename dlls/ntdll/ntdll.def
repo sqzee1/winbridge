@@ -16,6 +16,24 @@ EXPORTS
     LdrLoadDll
     LdrUnloadDll
 
+    ; ---- exceptions / unwinding ----
+    KiUserExceptionDispatcher
+    NtContinue
+    RtlAddFunctionTable
+    RtlAddVectoredExceptionHandler
+    RtlCaptureContext
+    RtlDeleteFunctionTable
+    RtlDispatchException
+    RtlLookupFunctionEntry
+    RtlRaiseException
+    RtlRemoveVectoredExceptionHandler
+    RtlRestoreContext
+    RtlSetUnhandledExceptionFilter
+    RtlUnwind
+    RtlUnwindEx
+    RtlVirtualUnwind
+    __C_specific_handler
+
     ; ---- threads / process ----
     RtlExitUserProcess
     RtlExitUserThread

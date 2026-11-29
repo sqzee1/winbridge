@@ -66,7 +66,8 @@ int main(int argc, char **argv)
     wb_config *cfg = wb_image_export(ntdll, "__wb_config");
     void *ldr_init = wb_image_export(ntdll, "LdrInitializeThunk");
     wb_rtl_user_thread_start = wb_image_export(ntdll, "RtlUserThreadStart");
-    if (!gate || !cfg || !ldr_init || !wb_rtl_user_thread_start) {
+    wb_ki_user_exception_dispatcher = wb_image_export(ntdll, "KiUserExceptionDispatcher");
+    if (!gate || !cfg || !ldr_init || !wb_rtl_user_thread_start || !wb_ki_user_exception_dispatcher) {
         fprintf(stderr, "winbridge: ntdll.dll is missing WinBridge boot exports\n");
         return 1;
     }
@@ -77,6 +78,10 @@ int main(int argc, char **argv)
     void *exe = map_file(argv[1], 0);
     if (!exe) return 1;
 
+    if (wb_signal_init() < 0) {
+        fprintf(stderr, "winbridge: cannot install signal handlers\n");
+        return 1;
+    }
     if (wb_peb_init(exe, argc - 1, argv + 1) < 0 || wb_thread_init_main() < 0) {
         fprintf(stderr, "winbridge: process environment setup failed\n");
         return 1;

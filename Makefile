@@ -15,7 +15,7 @@ WINLIB  := $(LIB)/x86_64-windows
 HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/dispatch.c src/wbcore/object.c src/wbcore/sync.c src/wbcore/thread.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
-             src/wbcore/section.c
+             src/wbcore/section.c src/wbcore/signal.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -27,19 +27,26 @@ PE_CFLAGS := -O2 -g -Wall -Wextra -nostdlib -ffreestanding -fno-stack-check -fno
              -fno-tree-loop-distribute-patterns -Iinclude -I$(GEN)
 PE_DLL_LDFLAGS := -shared -nostdlib -Wl,--entry=DllMainCRTStartup -Wl,--dynamicbase
 
-NTDLL_OBJS := $(patsubst dlls/ntdll/%.c,$(BUILD)/pe/ntdll/%.o,$(wildcard dlls/ntdll/*.c)) $(BUILD)/pe/ntdll/stubs.o
+NTDLL_OBJS := $(patsubst dlls/ntdll/%.c,$(BUILD)/pe/ntdll/%.o,$(wildcard dlls/ntdll/*.c)) \
+              $(patsubst dlls/ntdll/%.S,$(BUILD)/pe/ntdll/%_asm.o,$(wildcard dlls/ntdll/*.S)) \
+              $(BUILD)/pe/ntdll/stubs.o
 K32_OBJS   := $(patsubst dlls/kernel32/%.c,$(BUILD)/pe/kernel32/%.o,$(wildcard dlls/kernel32/*.c))
+
+MSVCRT_OBJS := $(patsubst dlls/msvcrt/%.c,$(BUILD)/pe/msvcrt/%.o,$(wildcard dlls/msvcrt/*.c)) \
+               $(patsubst dlls/msvcrt/%.S,$(BUILD)/pe/msvcrt/%_asm.o,$(wildcard dlls/msvcrt/*.S))
 
 NTDLL     := $(WINLIB)/ntdll.dll
 KERNEL32  := $(WINLIB)/kernel32.dll
+MSVCRT    := $(WINLIB)/msvcrt.dll
 
 # ---------------------------------------------------------------- tests
-TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests/ldr_basic.exe
+TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests/ldr_basic.exe \
+             $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
-all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(TEST_EXES) $(TEST_DLLS)
+all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(MSVCRT) $(TEST_EXES) $(TEST_DLLS)
 
 $(GEN)/.stamp: spec/ntsvc.spec tools/gen_ntsvc.py
 	$(PYTHON) tools/gen_ntsvc.py spec/ntsvc.spec $(GEN)
@@ -62,6 +69,9 @@ $(BUILD)/host/%.o: %.S
 $(BUILD)/pe/ntdll/%.o: dlls/ntdll/%.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
 	$(MINGW) $(PE_CFLAGS) -DWB_NTAPI= -MMD -MP -c -o $@ $<
+$(BUILD)/pe/ntdll/%_asm.o: dlls/ntdll/%.S
+	@mkdir -p $(dir $@)
+	$(MINGW) -c -o $@ $<
 $(BUILD)/pe/ntdll/stubs.o: $(GEN)/ntdll_stubs.S
 	@mkdir -p $(dir $@)
 	$(MINGW) -c -o $@ $<
@@ -82,6 +92,19 @@ $(KERNEL32): $(K32_OBJS) dlls/kernel32/kernel32.def $(LIB)/libntdll.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libkernel32.a -o $@ $(K32_OBJS) dlls/kernel32/kernel32.def $(LIB)/libntdll.a
 $(LIB)/libkernel32.a: $(KERNEL32)
+
+# ---- msvcrt.dll
+$(BUILD)/pe/msvcrt/%.o: dlls/msvcrt/%.c $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+$(BUILD)/pe/msvcrt/%_asm.o: dlls/msvcrt/%.S
+	@mkdir -p $(dir $@)
+	$(MINGW) -c -o $@ $<
+
+$(MSVCRT): $(MSVCRT_OBJS) dlls/msvcrt/msvcrt.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libmsvcrt.a -o $@ $(MSVCRT_OBJS) \
+		dlls/msvcrt/msvcrt.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
 
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
@@ -110,6 +133,21 @@ $(BUILD)/tests/ldr_basic.exe: tests/ldr_basic.c $(BUILD)/tests/libldr_dll.a $(BU
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(BUILD)/tests/libldr_dll.a \
 		$(BUILD)/tests/libapiset.a $(LIB)/libkernel32.a
+
+$(BUILD)/tests/seh_basic.exe: tests/seh_basic.c tests/seh_asm.S $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ tests/seh_basic.c tests/seh_asm.S \
+		$(LIB)/libkernel32.a $(LIB)/libntdll.a
+
+# Ordinary programs: the normal mingw-w64 toolchain and CRT, exactly as a
+# developer would build them for Windows (imports msvcrt.dll + kernel32.dll).
+$(BUILD)/tests/crt_hello.exe: tests/crt_hello.c
+	@mkdir -p $(dir $@)
+	$(MINGW) -O2 -Wno-format -o $@ $<
+
+$(BUILD)/tests/cxx_eh.exe: tests/cxx_eh.cpp
+	@mkdir -p $(dir $@)
+	$(MINGW:gcc=g++) -O2 -static-libgcc -static-libstdc++ -o $@ $<
 
 # Each test runs normally and relocated; when tests/expected/<name>.out
 # exists, stdout must match it exactly.

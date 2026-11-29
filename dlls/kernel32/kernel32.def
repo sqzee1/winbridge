@@ -6,7 +6,25 @@ EXPORTS
     GetLastError
     SetLastError
 
+    ; ---- exceptions ----
+    AddVectoredExceptionHandler = ntdll.RtlAddVectoredExceptionHandler
+    IsDebuggerPresent
+    RaiseException
+    RemoveVectoredExceptionHandler = ntdll.RtlRemoveVectoredExceptionHandler
+    RtlAddFunctionTable = ntdll.RtlAddFunctionTable
+    RtlCaptureContext = ntdll.RtlCaptureContext
+    RtlDeleteFunctionTable = ntdll.RtlDeleteFunctionTable
+    RtlLookupFunctionEntry = ntdll.RtlLookupFunctionEntry
+    RtlRestoreContext = ntdll.RtlRestoreContext
+    RtlUnwind = ntdll.RtlUnwind
+    RtlUnwindEx = ntdll.RtlUnwindEx
+    RtlVirtualUnwind = ntdll.RtlVirtualUnwind
+    SetUnhandledExceptionFilter
+    UnhandledExceptionFilter
+
     ; ---- process / thread ----
+    GetStartupInfoA
+    GetStartupInfoW
     CreateThread
     ExitProcess
     ExitThread
@@ -96,6 +114,8 @@ EXPORTS
     ; ---- strings ----
     GetACP
     GetOEMCP
+    IsDBCSLeadByte
+    IsDBCSLeadByteEx
     MultiByteToWideChar
     WideCharToMultiByte
     lstrlenA

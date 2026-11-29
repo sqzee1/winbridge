@@ -1,0 +1,10 @@
+cxx_eh: C++ exceptions
+PASS  throw int through 3 frames, 3 destructors ran
+PASS  catch derived by base reference, what()
+PASS  std::out_of_range caught as logic_error
+PASS  rethrow keeps the same exception object
+PASS  catch (...)
+PASS  1000 iterations, 500 throws caught
+PASS  try/catch inside a catch block
+PASS  no leaked objects
+cxx_eh: all checks passed

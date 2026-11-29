@@ -1,0 +1,213 @@
+; msvcrt.dll exports (WinBridge phase 4)
+LIBRARY msvcrt.dll
+EXPORTS
+    ; ---- data ----
+    __argc DATA
+    __argv DATA
+    __initenv DATA
+    __mb_cur_max DATA
+    __wargv DATA
+    __winitenv DATA
+    _commode DATA
+    _environ DATA
+    _fmode DATA
+    _iob DATA
+    _pctype DATA
+    _wenviron DATA
+
+    ; ---- startup / exit ----
+    __dllonexit
+    __getmainargs
+    __p___argc
+    __p___argv
+    __p___wargv
+    __p__commode
+    __p__environ
+    __p__fmode
+    __p__wenviron
+    __set_app_type
+    __setusermatherr
+    __wgetmainargs
+    _amsg_exit
+    _assert
+    _c_exit
+    _cexit
+    _exit
+    _initterm
+    _initterm_e
+    _lock
+    _onexit
+    _unlock
+    abort
+    atexit
+    exit
+    getenv
+    _wgetenv
+    raise
+    signal
+
+    ; ---- exceptions ----
+    __C_specific_handler = ntdll.__C_specific_handler
+    _setjmp
+    longjmp
+
+    ; ---- errno / locale ----
+    __doserrno
+    ___lc_codepage_func
+    ___mb_cur_max_func
+    __pctype_func
+    _errno
+    localeconv
+    setlocale
+
+    ; ---- heap ----
+    _aligned_free
+    _aligned_malloc
+    _aligned_realloc
+    _msize
+    _recalloc
+    calloc
+    free
+    malloc
+    realloc
+
+    ; ---- memory / strings ----
+    _strdup
+    _stricmp
+    _strlwr
+    _strnicmp
+    _strupr
+    memchr
+    memcmp
+    memcpy
+    memmove
+    memset
+    strcat
+    strchr
+    strcmp
+    strcoll
+    strcpy
+    strcspn
+    strlen
+    strncat
+    strncmp
+    strncpy
+    strnlen
+    strpbrk
+    strrchr
+    strspn
+    strstr
+    strtok
+    _wcsdup
+    _wcsicmp
+    wcscat
+    wcschr
+    wcscmp
+    wcscpy
+    wcslen
+    wcsncmp
+    wcsncpy
+    wcsrchr
+    wcsstr
+
+    ; ---- ctype ----
+    __isascii
+    __toascii
+    _isctype
+    isalnum
+    isalpha
+    iscntrl
+    isdigit
+    isgraph
+    islower
+    isprint
+    ispunct
+    isspace
+    isupper
+    iswalnum
+    iswalpha
+    iswctype
+    iswdigit
+    iswlower
+    iswspace
+    iswupper
+    iswxdigit
+    isxdigit
+    tolower
+    toupper
+    towlower
+    towupper
+
+    ; ---- conversions ----
+    _atoi64
+    _i64toa
+    _itoa
+    _ltoa
+    _strtoi64
+    _strtoui64
+    _ui64toa
+    _ultoa
+    _wtoi
+    atof
+    atoi
+    atol
+    strtod
+    strtol
+    strtoul
+    wcstol
+    wcstoul
+
+    ; ---- stdio ----
+    __iob_func
+    _close
+    _fileno
+    _flushall
+    _fputchar
+    _get_osfhandle
+    _isatty
+    _open_osfhandle
+    _read
+    _scprintf
+    _setmode
+    _snprintf
+    _vscprintf
+    _vsnprintf
+    _write
+    clearerr
+    fclose
+    feof
+    ferror
+    fflush
+    fgetc
+    fgets
+    fopen
+    fprintf
+    fputc
+    fputs
+    fread
+    fwrite
+    getc
+    getchar
+    perror
+    printf
+    putc
+    putchar
+    puts
+    setvbuf
+    sprintf
+    strerror
+    ungetc
+    vfprintf
+    vprintf
+    vsprintf
+
+    ; ---- misc ----
+    _abs64
+    abs
+    bsearch
+    div
+    labs
+    ldiv
+    qsort
+    rand
+    srand

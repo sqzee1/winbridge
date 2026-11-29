@@ -2,3 +2,5 @@
 * text=auto eol=lf
 *.exe binary
 *.dll binary
+# reference outputs are byte-exact (msvcrt text mode writes CRLF)
+tests/expected/*.out binary

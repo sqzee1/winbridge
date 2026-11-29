@@ -107,6 +107,16 @@ NTSTATUS wb_vm_unmap_image(void *base);
 NTSTATUS wb_vm_protect_range(void *addr, size_t len, ULONG win_prot, ULONG *old);
 int      wb_win_prot_to_posix(ULONG win_prot, int *posix);
 
+/* Signal-safe (trylock) queries for the fault handler. */
+int      wb_vm_is_windows_code(void *ip);    /* inside memory the NT memory manager owns */
+int      wb_vm_take_guard(void *addr);       /* PAGE_GUARD hit: clear guard, return 1 */
+
+/* ---------------- exceptions (signal.c) ---------------- */
+
+extern void *wb_ki_user_exception_dispatcher;   /* ntdll export, set at boot */
+int wb_signal_init(void);
+int wb_signal_thread_init(void);                /* alternate stack, per thread */
+
 /* ---------------- diagnostics ---------------- */
 
 extern int wb_trace;   /* WB_TRACE=1: log every gate call */

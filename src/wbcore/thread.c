@@ -62,7 +62,7 @@ int wb_thread_init_main(void)
     t->u.thread.tid = (uint32_t)syscall(SYS_gettid);
     t->u.thread.started = 1;
     t->u.thread.teb = wb_teb_create();
-    if (!t->u.thread.teb) { wb_obj_release(t); return -1; }
+    if (!t->u.thread.teb || wb_signal_thread_init() < 0) { wb_obj_release(t); return -1; }
     wb_cur_thread = t;
     alive_threads = 1;
     return 0;
@@ -90,8 +90,8 @@ static void *thread_main(void *p)
     wb_cur_thread = t;
     t->u.thread.tid = (uint32_t)syscall(SYS_gettid);
     t->u.thread.teb = wb_teb_create();
-    if (!t->u.thread.teb) {
-        fprintf(stderr, "winbridge: TEB allocation failed for new thread\n");
+    if (!t->u.thread.teb || wb_signal_thread_init() < 0) {
+        fprintf(stderr, "winbridge: TEB/signal stack setup failed for new thread\n");
         thread_finish(t, STATUS_NO_MEMORY);
         return NULL;
     }
