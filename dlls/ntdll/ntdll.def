@@ -69,6 +69,13 @@ EXPORTS
     RtlSetCurrentDirectory_U
     RtlSetEnvironmentVariable
 
+    ; ---- version / registry helpers ----
+    RtlFormatCurrentUserKeyPath
+    RtlGetVersion
+    RtlOpenCurrentUser
+    RtlVerifyVersionInfo
+    VerSetConditionMask
+
     ; ---- strings / errors ----
     RtlGetLastWin32Error
     RtlInitAnsiString

@@ -230,6 +230,14 @@ EXPORTS
     SetConsoleTitleA
     SetConsoleTitleW
 
+    ; ---- version ----
+    GetVersion
+    GetVersionExA
+    GetVersionExW
+    VerSetConditionMask = ntdll.VerSetConditionMask
+    VerifyVersionInfoA
+    VerifyVersionInfoW
+
     ; ---- time / system ----
     CompareFileTime
     FileTimeToLocalFileTime

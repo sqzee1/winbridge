@@ -42,6 +42,9 @@ void wb_obj_release(wb_object *o)
     case WB_OBJ_SECTION:
         wb_obj_release(o->u.section.file);
         break;
+    case WB_OBJ_KEY:
+        wb_key_release(o);
+        break;
     default:
         break;
     }

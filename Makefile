@@ -15,7 +15,8 @@ WINLIB  := $(LIB)/x86_64-windows
 HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/dispatch.c src/wbcore/object.c src/wbcore/sync.c src/wbcore/thread.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
-             src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c
+             src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
+             src/wbcore/registry.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -35,19 +36,22 @@ K32_OBJS   := $(patsubst dlls/kernel32/%.c,$(BUILD)/pe/kernel32/%.o,$(wildcard d
 MSVCRT_OBJS := $(patsubst dlls/msvcrt/%.c,$(BUILD)/pe/msvcrt/%.o,$(wildcard dlls/msvcrt/*.c)) \
                $(patsubst dlls/msvcrt/%.S,$(BUILD)/pe/msvcrt/%_asm.o,$(wildcard dlls/msvcrt/*.S))
 
+ADVAPI_OBJS := $(patsubst dlls/advapi32/%.c,$(BUILD)/pe/advapi32/%.o,$(wildcard dlls/advapi32/*.c))
+
 NTDLL     := $(WINLIB)/ntdll.dll
 KERNEL32  := $(WINLIB)/kernel32.dll
 MSVCRT    := $(WINLIB)/msvcrt.dll
+ADVAPI32  := $(WINLIB)/advapi32.dll
 
 # ---------------------------------------------------------------- tests
 TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests/ldr_basic.exe \
              $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
-             $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe
+             $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
-all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(MSVCRT) $(TEST_EXES) $(TEST_DLLS)
+all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(TEST_EXES) $(TEST_DLLS)
 
 $(GEN)/.stamp: spec/ntsvc.spec tools/gen_ntsvc.py
 	$(PYTHON) tools/gen_ntsvc.py spec/ntsvc.spec $(GEN)
@@ -107,6 +111,17 @@ $(MSVCRT): $(MSVCRT_OBJS) dlls/msvcrt/msvcrt.def $(LIB)/libkernel32.a $(LIB)/lib
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libmsvcrt.a -o $@ $(MSVCRT_OBJS) \
 		dlls/msvcrt/msvcrt.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
 
+# ---- advapi32.dll
+$(BUILD)/pe/advapi32/%.o: dlls/advapi32/%.c $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+
+$(ADVAPI32): $(ADVAPI_OBJS) dlls/advapi32/advapi32.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libadvapi32.a -o $@ $(ADVAPI_OBJS) \
+		dlls/advapi32/advapi32.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
+$(LIB)/libadvapi32.a: $(ADVAPI32)
+
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
@@ -144,6 +159,10 @@ $(BUILD)/tests/fs_basic.exe: tests/fs_basic.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
 
+$(BUILD)/tests/reg_basic.exe: tests/reg_basic.c $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
+
 # Ordinary programs: the normal mingw-w64 toolchain and CRT, exactly as a
 # developer would build them for Windows (imports msvcrt.dll + kernel32.dll).
 $(BUILD)/tests/crt_hello.exe: tests/crt_hello.c
@@ -165,7 +184,8 @@ test: all
 		name=$$(basename $$t .exe); exp=tests/expected/$$name.out; \
 		for mode in normal relocated; do \
 			if [ $$mode = relocated ]; then env="WB_FORCE_RELOC=1"; else env=""; fi; \
-			env $$env WB_PREFIX=$(abspath $(BUILD))/prefix ./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
+			env $$env WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix \
+				./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
 			res="exit=$$rc"; [ $$rc -eq 0 ] || fail=1; \
 			if [ -f $$exp ]; then \
 				if diff -u $$exp $(BUILD)/tests/$$name.$$mode.out > $(BUILD)/tests/$$name.$$mode.diff; then res="$$res output=ok"; \

@@ -2,9 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 5a (arquivos, drives, ambiente, hora) concluída
+## Estado: fases 5a e 5b concluídas (sistema de arquivos, ambiente, hora, registro)
 
-Programas Windows enxergam uma máquina Windows: um `C:\` no prefixo (`~/.local/share/winbridge/default`), o `Z:\` com o Linux inteiro, nomes sem diferenciar maiúsculas, a API de arquivos completa (`CreateFile`, `FindFirstFile`, `MoveFile`…), variáveis de ambiente, hora pelo `KUSER_SHARED_DATA`, console, e `fopen`/`stat`/`time` no CRT. Detalhes em [docs/filesystem.md](docs/filesystem.md). Ainda faltam a 5b (registro) e a 5c (processos, pipes, `cmd.exe`).
+Programas Windows enxergam uma máquina Windows: um `C:\` no prefixo (`~/.local/share/winbridge/default`), o `Z:\` com o Linux inteiro, nomes sem diferenciar maiúsculas, a API de arquivos completa (`CreateFile`, `FindFirstFile`, `MoveFile`…), variáveis de ambiente, hora pelo `KUSER_SHARED_DATA`, console, e `fopen`/`stat`/`time` no CRT. Detalhes em [docs/filesystem.md](docs/filesystem.md).
+
+O **registro** fica em `system.reg`/`user.reg` no prefixo e é acessado pelo `advapi32.dll` próprio (`Reg*`, `GetUserName`). Os programas veem o Windows 10 build 19045. Detalhes em [docs/registry.md](docs/registry.md). Ainda falta a 5c (processos, pipes, `cmd.exe`).
 
 ### Fase 4: exceções + CRT
 
@@ -29,7 +31,7 @@ Programas C e C++ comuns, compilados com o toolchain mingw-w64 normal, rodam: `p
 
 ```sh
 sudo apt install build-essential gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 python3
-make test              # 8 testes, normal e relocado, saída comparada byte a byte com tests/expected/ (prefixo em build/prefix)
+make test              # 9 testes, normal e relocado, saída comparada byte a byte com tests/expected/ (prefixo em build/prefix)
 sh tools/pe-imports.sh programa.exe               # o que um exe precisa das DLLs do WinBridge
 sh tools/stress.sh 30 build/tests/ldr_basic.exe   # repete para caçar race
 ```
@@ -47,6 +49,7 @@ src/wbcore/                gate, dispatcher, objetos, sync, threads, memória, a
 dlls/ntdll/                ntdll.dll (PE): loader, heap, critical sections, rtl
 dlls/kernel32/             kernel32.dll (PE)
 dlls/msvcrt/               msvcrt.dll (PE): CRT do Windows clássico
+dlls/advapi32/             advapi32.dll (PE): registro, nome do usuário
 tests/                     programas e DLLs Windows de teste (sem CRT)
 tests/expected/            saídas de referência
 docs/PLANO.md              escopo, arquitetura, roadmap, decisões

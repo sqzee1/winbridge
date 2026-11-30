@@ -21,6 +21,7 @@ typedef enum {
     WB_OBJ_SEMAPHORE,
     WB_OBJ_THREAD,
     WB_OBJ_SECTION,
+    WB_OBJ_KEY,
 } wb_obj_type;
 
 typedef struct wb_object wb_object;
@@ -60,6 +61,7 @@ struct wb_object {
         struct { wb_object *owner; uint32_t recursion; } mutant;
         struct { int32_t count, max; } sem;
         struct { wb_object *file; } section;   /* SEC_IMAGE only, for now */
+        struct { struct rkey *key; } key;      /* registry.c */
         wb_thread_state thread;
     } u;
 };
@@ -102,6 +104,11 @@ NTSTATUS wb_file_from_fd(int fd, int owns_fd, HANDLE *out);
 NTSTATUS wb_errno_to_status(int err);
 
 void     wb_file_destroy(wb_object *o);     /* close fd, delete-on-close, free enumeration */
+
+/* ---------------- registry (registry.c) ---------------- */
+
+void wb_registry_save(void);                /* write dirty hives (process exit, NtFlushKey) */
+void wb_key_release(wb_object *o);
 
 /* ---------------- prefix (prefix.c) ---------------- */
 

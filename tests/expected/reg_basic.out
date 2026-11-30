@@ -1,0 +1,43 @@
+reg_basic: registry, version
+PASS  RegCreateKeyEx HKCU\Software\WinBridgeTest
+PASS  set REG_DWORD
+PASS  set REG_QWORD
+PASS  set REG_BINARY
+PASS  set REG_SZ (UTF-8 "ação")
+PASS  set REG_EXPAND_SZ
+PASS  set REG_MULTI_SZ
+PASS  set the default value
+PASS  query REG_DWORD (case-insensitive name)
+PASS  size query without buffer
+PASS  small buffer -> ERROR_MORE_DATA + size
+PASS  A write, W read: stored as UTF-16
+PASS  A read back
+PASS  default value
+PASS  missing value -> ERROR_FILE_NOT_FOUND
+PASS  RegGetValue expands REG_EXPAND_SZ
+PASS  RegGetValue RRF_NOEXPAND
+PASS  RegGetValue type filter
+PASS  RegCreateKeyEx creates intermediate keys
+PASS  existing key -> REG_OPENED_EXISTING_KEY
+  subkeys: Alpha mid zeta
+  values: Dword Qword Binary String Expand Multi (default)
+PASS  enumeration end -> ERROR_NO_MORE_ITEMS
+PASS  RegQueryInfoKey counts and maxima
+PASS  RegDeleteValue
+PASS  RegDeleteKey with subkeys -> ERROR_ACCESS_DENIED
+PASS  RegDeleteTree
+PASS  RegDeleteKey on a leaf
+PASS  open with different case
+PASS  RegFlushKey
+PASS  flushed to <prefix>\user.reg
+PASS  HKLM ProductName = Windows 10 Pro
+PASS  CurrentMajorVersionNumber = 10
+PASS  CPU name from /proc/cpuinfo
+PASS  GetVersionEx = 10.0.19045 workstation
+PASS  GetVersion
+PASS  ntdll RtlGetVersion
+PASS  VerifyVersionInfo >= Windows 7
+PASS  VerifyVersionInfo >= 10.1 fails (ERROR_OLD_WIN_VERSION)
+PASS  GetUserName = %USERNAME%
+PASS  test key removed
+reg_basic: all checks passed

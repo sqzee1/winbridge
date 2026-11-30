@@ -33,6 +33,7 @@ static int alive_threads;                 /* protected by wb_disp_lock */
 
 __attribute__((noreturn)) void wb_process_exit(int code)
 {
+    wb_registry_save();
     wb_stats_dump();
     fflush(NULL);
     _exit(code);
