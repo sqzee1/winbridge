@@ -1,0 +1,46 @@
+script: basic.bat
+args: [alpha] [beta] [alpha beta]
+hello WinBridge
+X=42
+X+8=50
+if-equal ok
+if-icase ok
+not-defined ok
+numeric GTR ok
+multi-line block ok
+  second line of the block
+sub: [one] [two words]
+after call errorlevel=2
+line1
+line2
+        1 file(s) copied.
+file.txt
+nested
+renamed.txt
+exist ok
+del ok
+for a
+for b
+for c
+range 1
+range 3
+range 5
+range 7
+file file.txt
+argc=3 [from] [cmd]
+child errorlevel=3
+and-ok
+or-ok
+PIPED TEXT
+argc=2 [redirected]
+LINE1
+LINE2
+via system
+system returned 4
+popen read [via popen] status 0
+setlocal: inside
+endlocal: WinBridge
+delayed: 2
+not-found errorlevel=9009
+cleanup ok
+done

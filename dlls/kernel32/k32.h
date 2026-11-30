@@ -60,6 +60,7 @@ int     MultiByteToWideChar(UINT cp, DWORD flags, LPCSTR src, int len, LPWSTR ds
 DWORD   GetFileType(HANDLE h);
 HANDLE  GetStdHandle(DWORD which);
 DWORD   GetFileAttributesW(LPCWSTR name);
+LPWSTR  lstrcatW(LPWSTR d, LPCWSTR s);
 DWORD   GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD size);
 HMODULE GetModuleHandleW(LPCWSTR name);
 BOOL    WriteFile(HANDLE h, LPCVOID buf, DWORD len, LPDWORD written, LPVOID overlapped);

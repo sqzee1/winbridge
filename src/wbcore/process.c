@@ -1,0 +1,401 @@
+/* process.c - child processes, pipes, handle duplication.
+ *
+ * A Windows child process is a real Linux process: fork + exec of another
+ * winbridge with the child's exe. The Linux pid is the Windows process id.
+ * Creator -> child, through inherited descriptors named in the environment:
+ *   WB_STARTUP_FD  memfd: command line, current directory, environment
+ *   WB_STATUS_FD   pipe: the child writes its full 32-bit exit code here
+ *   WB_RESUME_FD   pipe: CREATE_SUSPENDED children wait for one byte
+ * The child's std streams are its fds 0/1/2 (dup2'ed before exec).
+ * A reaper thread per child collects the exit code and signals the
+ * process (and its main thread) object.
+ *
+ * Not yet: inheritance of arbitrary handles, OpenProcess by pid, job
+ * objects, process handles across unrelated processes (wbserver).
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#define _GNU_SOURCE
+#include "wbcore.h"
+#include "loader/image.h"
+#include "wb/procinfo.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define STARTUP_MAGIC 0x54535742u   /* "WBST" */
+
+wb_startup_info *wb_startup;
+static int status_fd = -1, resume_fd = -1;
+
+/* ------------------------------------------------------------------ */
+/* child side                                                          */
+
+static int env_fd(const char *name)
+{
+    const char *v = getenv(name);
+    int fd = v ? atoi(v) : -1;
+    unsetenv(name);                                   /* grandchildren must not see it */
+    return fd;
+}
+
+int wb_child_init(void)
+{
+    int sfd = env_fd("WB_STARTUP_FD");
+    status_fd = env_fd("WB_STATUS_FD");
+    resume_fd = env_fd("WB_RESUME_FD");
+    if (status_fd >= 0) fcntl(status_fd, F_SETFD, FD_CLOEXEC);
+    if (resume_fd >= 0) fcntl(resume_fd, F_SETFD, FD_CLOEXEC);
+    if (sfd < 0) return 0;
+
+    uint32_t hdr[4];                                  /* magic, cmdline chars, cwd chars, env bytes */
+    if (pread(sfd, hdr, sizeof hdr, 0) != sizeof hdr || hdr[0] != STARTUP_MAGIC) { close(sfd); return -1; }
+    static wb_startup_info info;
+    size_t cl = hdr[1], cw = hdr[2], eb = hdr[3];
+    info.cmdline = calloc(cl + 1, sizeof(WCHAR));
+    info.cwd = calloc(cw + 1, sizeof(WCHAR));
+    info.env = eb ? malloc(eb) : NULL;
+    off_t off = sizeof hdr;
+    if (pread(sfd, info.cmdline, cl * 2, off) != (ssize_t)(cl * 2)) { close(sfd); return -1; }
+    off += (off_t)(cl * 2);
+    if (pread(sfd, info.cwd, cw * 2, off) != (ssize_t)(cw * 2)) { close(sfd); return -1; }
+    off += (off_t)(cw * 2);
+    if (eb && pread(sfd, info.env, eb, off) != (ssize_t)eb) { close(sfd); return -1; }
+    info.env_bytes = eb;
+    close(sfd);
+    wb_startup = &info;
+    return 0;
+}
+
+void wb_child_wait_resume(void)
+{
+    if (resume_fd < 0) return;
+    char c;
+    while (read(resume_fd, &c, 1) < 0 && errno == EINTR) {}
+    close(resume_fd);
+    resume_fd = -1;
+}
+
+void wb_child_report_exit(int code)
+{
+    if (status_fd < 0) return;
+    uint32_t c = (uint32_t)code;
+    ssize_t r = write(status_fd, &c, 4);
+    (void)r;
+    status_fd = -1;
+}
+
+/* ------------------------------------------------------------------ */
+/* parent side                                                         */
+
+static NTSTATUS signal_to_status(int sig)
+{
+    switch (sig) {
+    case SIGSEGV: case SIGBUS: return (NTSTATUS)0xC0000005;   /* ACCESS_VIOLATION */
+    case SIGILL:  return (NTSTATUS)0xC000001D;
+    case SIGFPE:  return (NTSTATUS)0xC0000094;
+    case SIGABRT: return 3;                                    /* abort() */
+    default:      return (NTSTATUS)(0xC000013A);               /* STATUS_CONTROL_C_EXIT */
+    }
+}
+
+static void *reaper(void *arg)
+{
+    wb_object *p = arg;
+    uint32_t code = 0;
+    size_t got = 0;
+    while (got < 4) {
+        ssize_t n = read(p->u.process.status_fd, (char *)&code + got, 4 - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    int st = 0;
+    while (waitpid(p->u.process.pid, &st, 0) < 0 && errno == EINTR) {}
+
+    pthread_mutex_lock(&wb_disp_lock);
+    if (p->u.process.killed) p->u.process.exit_code = p->u.process.forced_code;
+    else if (got == 4) p->u.process.exit_code = (NTSTATUS)code;
+    else if (WIFSIGNALED(st)) p->u.process.exit_code = signal_to_status(WTERMSIG(st));
+    else p->u.process.exit_code = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
+    p->u.process.exited = 1;
+    wb_disp_wake_all();
+    pthread_mutex_unlock(&wb_disp_lock);
+
+    close(p->u.process.status_fd);
+    p->u.process.status_fd = -1;
+    wb_obj_release(p);
+    return NULL;
+}
+
+static int handle_fd(HANDLE h, int fallback)
+{
+    if (!h) return fallback;
+    NTSTATUS st;
+    wb_object *o = wb_handle_ref(h, WB_OBJ_FILE, &st);
+    if (!o) return fallback;
+    int fd = o->u.file.fd;
+    wb_obj_release(o);
+    return fd;
+}
+
+static int write_all(int fd, const void *p, size_t n)
+{
+    const char *c = p;
+    while (n) {
+        ssize_t w = write(fd, c, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) return -1;
+        c += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE ThreadHandle, PVOID ClientId)
+{
+    const WB_PROCESS_PARAMS *pp = Parameters;
+    if (!pp || !ProcessHandle) return STATUS_ACCESS_VIOLATION;
+
+    /* the image */
+    char exe[PATH_MAX];
+    OBJECT_ATTRIBUTES oa = { sizeof oa, NULL, (PUNICODE_STRING)&pp->ImagePath, OBJ_CASE_INSENSITIVE, NULL, NULL };
+    NTSTATUS st = wb_nt_path_to_unix(&oa, exe, sizeof exe);
+    if (!NT_SUCCESS(st)) return st;
+    int efd = open(exe, O_RDONLY | O_CLOEXEC);
+    if (efd < 0) return wb_errno_to_status(errno);
+    st = wb_image_validate(efd);
+    close(efd);
+    if (!NT_SUCCESS(st)) return st;
+
+    /* startup block */
+    int mfd = memfd_create("wbstartup", MFD_CLOEXEC);
+    if (mfd < 0) return wb_errno_to_status(errno);
+    uint32_t hdr[4] = { STARTUP_MAGIC, pp->CommandLine.Length / 2u, pp->CurrentDirectory.Length / 2u,
+                        pp->Environment ? (uint32_t)pp->EnvironmentSize : 0 };
+    if (write_all(mfd, hdr, sizeof hdr) || write_all(mfd, pp->CommandLine.Buffer, pp->CommandLine.Length) ||
+        write_all(mfd, pp->CurrentDirectory.Buffer, pp->CurrentDirectory.Length) ||
+        (hdr[3] && write_all(mfd, pp->Environment, hdr[3]))) {
+        close(mfd);
+        return STATUS_NO_MEMORY;
+    }
+
+    int status_pipe[2], resume_pipe[2] = { -1, -1 };
+    if (pipe2(status_pipe, O_CLOEXEC) < 0) { close(mfd); return wb_errno_to_status(errno); }
+    int suspended = (pp->Flags & WB_PROCESS_SUSPENDED) != 0;
+    if (suspended && pipe2(resume_pipe, O_CLOEXEC) < 0) {
+        close(mfd); close(status_pipe[0]); close(status_pipe[1]);
+        return wb_errno_to_status(errno);
+    }
+    int std_fd[3] = { handle_fd(pp->StdInput, 0), handle_fd(pp->StdOutput, 1), handle_fd(pp->StdError, 2) };
+
+    /* argv / envp prepared before fork (only async-signal-safe calls after it) */
+    char self[PATH_MAX];
+    ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
+    if (sl <= 0) { close(mfd); close(status_pipe[0]); close(status_pipe[1]); return STATUS_UNSUCCESSFUL; }
+    self[sl] = 0;
+    char *argv[] = { self, exe, NULL };
+    extern char **environ;
+    size_t ne = 0;
+    while (environ[ne]) ne++;
+    char **envp = calloc(ne + 4, sizeof *envp);
+    char e1[32], e2[32], e3[32];
+    size_t k = 0;
+    for (size_t i = 0; i < ne; i++)
+        if (strncmp(environ[i], "WB_STARTUP_FD=", 14) && strncmp(environ[i], "WB_STATUS_FD=", 13) && strncmp(environ[i], "WB_RESUME_FD=", 13))
+            envp[k++] = environ[i];
+    snprintf(e1, sizeof e1, "WB_STARTUP_FD=%d", 100);
+    snprintf(e2, sizeof e2, "WB_STATUS_FD=%d", 101);
+    envp[k++] = e1;
+    envp[k++] = e2;
+    if (suspended) { snprintf(e3, sizeof e3, "WB_RESUME_FD=%d", 102); envp[k++] = e3; }
+    envp[k] = NULL;
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        /* child: park everything on high fds first so dup2 order cannot clobber */
+        int s0 = fcntl(std_fd[0], F_DUPFD, 110), s1 = fcntl(std_fd[1], F_DUPFD, 110), s2 = fcntl(std_fd[2], F_DUPFD, 110);
+        dup2(mfd, 100);
+        dup2(status_pipe[1], 101);
+        if (suspended) dup2(resume_pipe[0], 102);
+        dup2(s0, 0); dup2(s1, 1); dup2(s2, 2);         /* dup2 clears close-on-exec */
+        execve(self, argv, envp);
+        _exit(127);
+    }
+    free(envp);
+    close(mfd);
+    close(status_pipe[1]);
+    if (suspended) close(resume_pipe[0]);
+    if (pid < 0) {
+        close(status_pipe[0]);
+        if (suspended) close(resume_pipe[1]);
+        return wb_errno_to_status(errno);
+    }
+
+    wb_object *p = wb_obj_new(WB_OBJ_PROCESS);
+    wb_object *t = wb_obj_new(WB_OBJ_THREAD);
+    if (!p || !t) { kill(pid, SIGKILL); return STATUS_NO_MEMORY; }
+    p->u.process.pid = pid;
+    p->u.process.status_fd = status_pipe[0];
+    p->u.process.resume_fd = suspended ? resume_pipe[1] : -1;
+    t->u.thread.remote = p;
+    wb_obj_ref(p);                                    /* the thread object keeps the process */
+    t->u.thread.tid = (uint32_t)pid;
+    t->u.thread.started = 1;
+    t->u.thread.suspend_count = suspended ? 1 : 0;
+
+    wb_obj_ref(p);                                    /* for the reaper */
+    pthread_t th;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&a, 64 * 1024);
+    if (pthread_create(&th, &a, reaper, p) != 0) wb_obj_release(p);
+    pthread_attr_destroy(&a);
+
+    HANDLE hp, ht = NULL;
+    st = wb_handle_alloc(p, &hp);
+    if (NT_SUCCESS(st) && ThreadHandle) st = wb_handle_alloc(t, &ht);
+    wb_obj_release(p);
+    wb_obj_release(t);
+    if (!NT_SUCCESS(st)) return st;
+    *ProcessHandle = hp;
+    if (ThreadHandle) *ThreadHandle = ht;
+    if (ClientId) {
+        CLIENT_ID *cid = ClientId;
+        cid->UniqueProcess = (HANDLE)(uintptr_t)pid;
+        cid->UniqueThread = (HANDLE)(uintptr_t)pid;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* NtResumeThread on a child's main thread */
+NTSTATUS wb_resume_remote(wb_object *t)
+{
+    wb_object *p = t->u.thread.remote;
+    if (p->u.process.resume_fd >= 0) {
+        char c = 1;
+        ssize_t r = write(p->u.process.resume_fd, &c, 1);
+        (void)r;
+        close(p->u.process.resume_fd);
+        p->u.process.resume_fd = -1;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* the current process as an object (pseudo handle -1 duplicated) */
+static wb_object *self_process(void)
+{
+    static wb_object *self;
+    static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&m);
+    if (!self && (self = wb_obj_new(WB_OBJ_PROCESS))) {
+        self->u.process.pid = getpid();
+        self->u.process.self = 1;
+        self->u.process.status_fd = self->u.process.resume_fd = -1;
+    }
+    if (self) wb_obj_ref(self);
+    pthread_mutex_unlock(&m);
+    return self;
+}
+
+static wb_object *process_ref(HANDLE h, NTSTATUS *st)
+{
+    if (h == NtCurrentProcess()) {
+        wb_object *o = self_process();
+        *st = o ? STATUS_SUCCESS : STATUS_NO_MEMORY;
+        return o;
+    }
+    return wb_handle_ref(h, WB_OBJ_PROCESS, st);
+}
+
+NTSTATUS wb_NtQueryInformationProcess(HANDLE ProcessHandle, ULONG ProcessInformationClass, PVOID ProcessInformation,
+                                      ULONG ProcessInformationLength, PULONG ReturnLength)
+{
+    if (ProcessInformationClass != ProcessBasicInformation) return STATUS_NOT_IMPLEMENTED;
+    if (ProcessInformationLength != sizeof(PROCESS_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+    NTSTATUS st;
+    wb_object *p = process_ref(ProcessHandle, &st);
+    if (!p) return st;
+    PROCESS_BASIC_INFORMATION pbi;
+    memset(&pbi, 0, sizeof pbi);
+    pthread_mutex_lock(&wb_disp_lock);
+    pbi.ExitStatus = p->u.process.exited ? p->u.process.exit_code : STATUS_PENDING;
+    pthread_mutex_unlock(&wb_disp_lock);
+    pbi.PebBaseAddress = p->u.process.self ? wb_peb() : NULL;
+    pbi.AffinityMask = 1;
+    pbi.BasePriority = 8;
+    pbi.UniqueProcessId = (ULONG_PTR)p->u.process.pid;
+    pbi.InheritedFromUniqueProcessId = p->u.process.self ? (ULONG_PTR)getppid() : (ULONG_PTR)getpid();
+    wb_obj_release(p);
+    memcpy(ProcessInformation, &pbi, sizeof pbi);
+    if (ReturnLength) *ReturnLength = sizeof pbi;
+    return STATUS_SUCCESS;
+}
+
+/* called by NtTerminateProcess for a handle that is not the current process */
+NTSTATUS wb_terminate_other(HANDLE h, NTSTATUS code)
+{
+    NTSTATUS st;
+    wb_object *p = process_ref(h, &st);
+    if (!p) return st;
+    if (p->u.process.self) { wb_obj_release(p); wb_process_exit(code); }
+    pthread_mutex_lock(&wb_disp_lock);
+    if (!p->u.process.exited) {
+        p->u.process.killed = 1;
+        p->u.process.forced_code = code;
+        kill(p->u.process.pid, SIGKILL);
+    }
+    pthread_mutex_unlock(&wb_disp_lock);
+    wb_obj_release(p);
+    return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* pipes / duplication                                                 */
+
+NTSTATUS wb_NtWbCreatePipe(PHANDLE ReadHandle, PHANDLE WriteHandle, ULONG Flags)
+{
+    (void)Flags;
+    if (!ReadHandle || !WriteHandle) return STATUS_ACCESS_VIOLATION;
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) < 0) return wb_errno_to_status(errno);
+    HANDLE r, w;
+    NTSTATUS st = wb_file_from_fd(fds[0], 1, &r);
+    if (!NT_SUCCESS(st)) { close(fds[0]); close(fds[1]); return st; }
+    st = wb_file_from_fd(fds[1], 1, &w);
+    if (!NT_SUCCESS(st)) { wb_NtClose(r); close(fds[1]); return st; }
+    *ReadHandle = r;
+    *WriteHandle = w;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtDuplicateObject(HANDLE SourceProcessHandle, HANDLE SourceHandle, HANDLE TargetProcessHandle,
+                              PHANDLE TargetHandle, ACCESS_MASK DesiredAccess, ULONG HandleAttributes, ULONG Options)
+{
+    (void)DesiredAccess; (void)HandleAttributes;
+    if (SourceProcessHandle != NtCurrentProcess() || (TargetHandle && TargetProcessHandle != NtCurrentProcess()))
+        return STATUS_NOT_IMPLEMENTED;               /* across processes: wbserver */
+    NTSTATUS st;
+    wb_object *o = SourceHandle == NtCurrentProcess() ? self_process() : wb_handle_ref(SourceHandle, 0, &st);
+    if (!o) return SourceHandle == NtCurrentProcess() ? STATUS_NO_MEMORY : st;
+    st = STATUS_SUCCESS;
+    if (TargetHandle) {
+        HANDLE h;
+        st = wb_handle_alloc(o, &h);
+        if (NT_SUCCESS(st)) *TargetHandle = h;
+    }
+    wb_obj_release(o);
+    if (NT_SUCCESS(st) && (Options & DUPLICATE_CLOSE_SOURCE) && SourceHandle != NtCurrentProcess() &&
+        SourceHandle != NtCurrentThread())
+        wb_NtClose(SourceHandle);
+    return st;
+}

@@ -1,0 +1,59 @@
+# Processos, pipes e o cmd.exe
+
+## Um processo Windows = um processo Linux
+
+```
+pai (winbridge + app.exe)                                 filho (winbridge + child.exe)
+─────────────────────────                                 ─────────────────────────────
+CreateProcessW
+ └ kernel32: acha o exe (SearchPath: pasta do programa, pasta atual, system32,
+   windows, PATH), .bat/.cmd -> "cmd.exe /c", monta o ambiente
+ └ NtWbCreateProcess (host)
+     memfd  "wbstartup": linha de comando, diretório, ambiente
+     pipe   de status (código de saída de 32 bits)
+     pipe   de resume (só com CREATE_SUSPENDED)
+     fork + exec /proc/self/exe <exe do filho>  ─────────►  wb_child_init lê o memfd
+       fds 0/1/2 = handles std pedidos (dup2)               PEB com a linha/diretório/ambiente do pai
+       WB_STARTUP_FD=100, WB_STATUS_FD=101, WB_RESUME_FD    espera o resume (se suspenso)
+     thread reaper: lê o status + waitpid  ◄────────────────  ExitProcess -> escreve o código no pipe
+     objeto processo fica sinalizado
+WaitForSingleObject / GetExitCodeProcess
+```
+
+- O PID do Linux é o ID de processo do Windows.
+- O código de saída chega inteiro (`0xC0000005` incluso), não truncado a 8 bits como no Linux.
+- Um filho morto por sinal sem reportar recebe um código equivalente: `SIGSEGV` vira `0xC0000005`, `SIGKILL` sem `TerminateProcess` vira `0xC000013A`.
+- `TerminateProcess(filho, código)` envia `SIGKILL` e fixa o código pedido.
+- `CREATE_SUSPENDED`: o filho espera um byte no pipe de resume antes de entrar no `ntdll`. `ResumeThread` na thread principal dele envia esse byte.
+
+## Pipes e handles
+
+- `CreatePipe` vira `pipe2`. Ler um pipe cujo escritor fechou dá `ERROR_BROKEN_PIPE`, como no Windows. O `msvcrt` trata isso como fim de arquivo.
+- `SIGPIPE` é ignorado: escrever num pipe sem leitor dá `STATUS_PIPE_BROKEN`.
+- `DuplicateHandle` funciona dentro do mesmo processo, inclusive com `DUPLICATE_CLOSE_SOURCE` e com os pseudo-handles.
+
+## msvcrt
+
+- `system(cmd)` roda `cmd.exe /c cmd` e espera o fim.
+- `_popen`/`_pclose` ligam um pipe ao `cmd.exe /c`.
+- `_spawnv`/`_spawnvp` aceitam `P_WAIT` (devolve o código de saída) e `P_NOWAIT` (devolve o handle do processo).
+
+## cmd.exe
+
+`programs/cmd/cmd.c` é um programa Windows comum, compilado com o mingw e o CRT normal, instalado em `C:\windows\system32\cmd.exe`.
+
+| Recurso | Suportado |
+|---|---|
+| Invocação | `cmd /c`, `cmd /k`, interativo (prompt `C:\...>`) |
+| Expansão | `%VAR%`, `%ERRORLEVEL%`, `%CD%`, `%0`…`%9`, `%*`, `%~1`, `%~dp0`, `%~nx0`; `!VAR!` com `setlocal enabledelayedexpansion` |
+| Encadeamento | `&`, `&&`, `\|\|`, `\|` (pipes), blocos `( … )` em várias linhas |
+| Redirecionamento | `>`, `>>`, `<`, `2>`, `2>>`, `2>&1` |
+| Internos | `echo`, `set` (`/a`, `/p`), `cd`, `dir` (`/b`), `type`, `copy`, `move`, `del`, `md`, `rd` (`/s`), `ren`, `cls`, `exit` (`/b`), `rem`, `goto`, `call` (`:rótulo` e `.bat`), `shift`, `pause`, `setlocal`/`endlocal`, `ver`, `pushd`/`popd`, `path`, `if` (`exist`, `errorlevel`, `defined`, `==`, `EQU…GEQ`, `/i`, `not`, `else`), `for` (lista, curingas, `/l`) |
+| Externos | busca na pasta atual e no `PATH` com `PATHEXT`; `.bat`/`.cmd` rodam no mesmo processo; comando inexistente = `9009` |
+
+Ainda não suportados: `for /f`, o `^` além do próximo caractere, `start`, `assoc`/`ftype`, a reavaliação de `!VAR!` em cada iteração de `for`, e `dir` com datas.
+
+## Ainda falta
+
+- Herança de handles arbitrários (só os std passam), `OpenProcess` por PID, job objects e named pipes (`\\.\pipe\…`), que dependem do wbserver (fase 6).
+- `NtTerminateProcess(NULL)` ("todas as threads menos esta") e matar outra thread do mesmo processo.

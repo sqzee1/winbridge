@@ -22,6 +22,7 @@ typedef enum {
     WB_OBJ_THREAD,
     WB_OBJ_SECTION,
     WB_OBJ_KEY,
+    WB_OBJ_PROCESS,
 } wb_obj_type;
 
 typedef struct wb_object wb_object;
@@ -38,6 +39,7 @@ typedef struct {
     void       *arg;
     size_t      stack_size;
     jmp_buf     exit_jmp;     /* NtTerminateThread(self) unwinds to here */
+    wb_object  *remote;       /* main thread of a child process (process object) */
 } wb_thread_state;
 
 struct wb_object {
@@ -62,6 +64,15 @@ struct wb_object {
         struct { int32_t count, max; } sem;
         struct { wb_object *file; } section;   /* SEC_IMAGE only, for now */
         struct { struct rkey *key; } key;      /* registry.c */
+        struct {                               /* process.c */
+            int      pid;
+            int      self;                     /* the current process */
+            int      exited;
+            NTSTATUS exit_code;
+            int      killed;                   /* TerminateProcess: exit code is forced */
+            NTSTATUS forced_code;
+            int      status_fd, resume_fd;
+        } process;
         wb_thread_state thread;
     } u;
 };
@@ -104,6 +115,22 @@ NTSTATUS wb_file_from_fd(int fd, int owns_fd, HANDLE *out);
 NTSTATUS wb_errno_to_status(int err);
 
 void     wb_file_destroy(wb_object *o);     /* close fd, delete-on-close, free enumeration */
+
+/* ---------------- processes (process.c) ---------------- */
+
+/* Startup data handed to a child process by its creator. */
+typedef struct {
+    WCHAR  *cmdline;
+    WCHAR  *cwd;
+    WCHAR  *env;
+    size_t  env_bytes;
+} wb_startup_info;
+
+extern wb_startup_info *wb_startup;        /* NULL: started from the Linux shell */
+int  wb_child_init(void);                  /* read WB_STARTUP_FD & co, if any */
+void wb_child_wait_resume(void);           /* CREATE_SUSPENDED: block until resumed */
+void wb_child_report_exit(int code);       /* full 32-bit exit code to the parent */
+NTSTATUS wb_resume_remote(wb_object *thread);
 
 /* ---------------- registry (registry.c) ---------------- */
 

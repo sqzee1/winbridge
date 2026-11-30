@@ -58,6 +58,10 @@ int main(int argc, char **argv)
     }
     wb_trace = getenv("WB_TRACE") != NULL;
     signal(SIGPIPE, SIG_IGN);                     /* writes to closed pipes return STATUS_PIPE_BROKEN */
+    if (wb_child_init() < 0) {                    /* started by CreateProcess in another WinBridge? */
+        fprintf(stderr, "winbridge: bad startup data from the parent process\n");
+        return 1;
+    }
     if (wb_prefix_init() < 0) {
         fprintf(stderr, "winbridge: cannot create the prefix at %s\n", wb_prefix_dir());
         return 1;
@@ -97,6 +101,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    wb_child_wait_resume();                 /* CREATE_SUSPENDED: until the parent resumes us */
     wb_thread_run_main(ldr_init, wb_peb()); /* does not return */
     return 0;
 }

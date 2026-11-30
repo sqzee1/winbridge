@@ -2,11 +2,15 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fases 5a e 5b concluídas (sistema de arquivos, ambiente, hora, registro)
+## Estado: fase 5 concluída (sistema de arquivos, registro, processos, cmd.exe)
+
+**Processos:** `CreateProcess` cria um processo Linux de verdade, com outro `winbridge` rodando o exe filho. Há pipes, código de saída de 32 bits, `CREATE_SUSPENDED`, `TerminateProcess`, `system`/`_popen`, e um **`cmd.exe` próprio** que roda scripts `.bat` (variáveis, `if`, `for`, `call`, `goto`, pipes, redirecionamento). Detalhes em [docs/processes.md](docs/processes.md).
+
+### Fases 5a e 5b: sistema de arquivos, ambiente, hora, registro
 
 Programas Windows enxergam uma máquina Windows: um `C:\` no prefixo (`~/.local/share/winbridge/default`), o `Z:\` com o Linux inteiro, nomes sem diferenciar maiúsculas, a API de arquivos completa (`CreateFile`, `FindFirstFile`, `MoveFile`…), variáveis de ambiente, hora pelo `KUSER_SHARED_DATA`, console, e `fopen`/`stat`/`time` no CRT. Detalhes em [docs/filesystem.md](docs/filesystem.md).
 
-O **registro** fica em `system.reg`/`user.reg` no prefixo e é acessado pelo `advapi32.dll` próprio (`Reg*`, `GetUserName`). Os programas veem o Windows 10 build 19045. Detalhes em [docs/registry.md](docs/registry.md). Ainda falta a 5c (processos, pipes, `cmd.exe`).
+O **registro** fica em `system.reg`/`user.reg` no prefixo e é acessado pelo `advapi32.dll` próprio (`Reg*`, `GetUserName`). Os programas veem o Windows 10 build 19045. Detalhes em [docs/registry.md](docs/registry.md).
 
 ### Fase 4: exceções + CRT
 
@@ -31,7 +35,9 @@ Programas C e C++ comuns, compilados com o toolchain mingw-w64 normal, rodam: `p
 
 ```sh
 sudo apt install build-essential gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 python3
-make test              # 9 testes, normal e relocado, saída comparada byte a byte com tests/expected/ (prefixo em build/prefix)
+make test              # 10 testes (normal e relocado) + scripts .bat no cmd.exe, saída comparada byte a byte com tests/expected/
+sh tools/stress-cmd.sh 8                          # o script .bat repetido
+build/winbridge build/lib/x86_64-windows/cmd.exe  # prompt interativo do cmd.exe
 sh tools/pe-imports.sh programa.exe               # o que um exe precisa das DLLs do WinBridge
 sh tools/stress.sh 30 build/tests/ldr_basic.exe   # repete para caçar race
 ```
@@ -50,6 +56,8 @@ dlls/ntdll/                ntdll.dll (PE): loader, heap, critical sections, rtl
 dlls/kernel32/             kernel32.dll (PE)
 dlls/msvcrt/               msvcrt.dll (PE): CRT do Windows clássico
 dlls/advapi32/             advapi32.dll (PE): registro, nome do usuário
+programs/cmd/              cmd.exe (programa Windows, instalado em system32)
+tests/scripts/             scripts .bat rodados pelo cmd.exe nos testes
 tests/                     programas e DLLs Windows de teste (sem CRT)
 tests/expected/            saídas de referência
 docs/PLANO.md              escopo, arquitetura, roadmap, decisões

@@ -22,6 +22,18 @@ EXPORTS
     SetUnhandledExceptionFilter
     UnhandledExceptionFilter
 
+    ; ---- processes / pipes ----
+    CreatePipe
+    CreateProcessA
+    CreateProcessW
+    DuplicateHandle
+    GetExitCodeProcess
+    GetHandleInformation
+    GetProcessId
+    SearchPathA
+    SearchPathW
+    SetHandleInformation
+
     ; ---- process / thread ----
     GetStartupInfoA
     GetStartupInfoW

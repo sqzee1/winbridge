@@ -36,6 +36,7 @@ __attribute__((noreturn)) void wb_process_exit(int code)
     wb_registry_save();
     wb_stats_dump();
     fflush(NULL);
+    wb_child_report_exit(code);                   /* full 32-bit code to a WinBridge parent */
     _exit(code);
 }
 
@@ -188,9 +189,11 @@ NTSTATUS wb_NtQueryInformationThread(HANDLE ThreadHandle, ULONG ThreadInformatio
     THREAD_BASIC_INFORMATION info;
     memset(&info, 0, sizeof info);
     pthread_mutex_lock(&wb_disp_lock);
-    info.ExitStatus = t->u.thread.exited ? t->u.thread.exit_code : STATUS_PENDING; /* = STILL_ACTIVE */
-    info.TebBaseAddress = t->u.thread.teb;
-    info.ClientId.UniqueProcess = (HANDLE)(uintptr_t)getpid();
+    wb_object *rp = t->u.thread.remote;              /* main thread of a child process */
+    if (rp) info.ExitStatus = rp->u.process.exited ? rp->u.process.exit_code : STATUS_PENDING;
+    else info.ExitStatus = t->u.thread.exited ? t->u.thread.exit_code : STATUS_PENDING; /* = STILL_ACTIVE */
+    info.TebBaseAddress = rp ? NULL : t->u.thread.teb;
+    info.ClientId.UniqueProcess = (HANDLE)(uintptr_t)(rp ? rp->u.process.pid : getpid());
     info.ClientId.UniqueThread = (HANDLE)(uintptr_t)t->u.thread.tid;
     info.AffinityMask = 1;
     info.Priority = info.BasePriority = 8;
@@ -209,8 +212,10 @@ NTSTATUS wb_NtResumeThread(HANDLE ThreadHandle, PULONG PreviousSuspendCount)
     if (!t) return st;
     pthread_mutex_lock(&wb_disp_lock);
     if (PreviousSuspendCount) *PreviousSuspendCount = t->u.thread.suspend_count;
-    if (t->u.thread.suspend_count && --t->u.thread.suspend_count == 0)
+    if (t->u.thread.suspend_count && --t->u.thread.suspend_count == 0) {
+        if (t->u.thread.remote) wb_resume_remote(t);  /* CREATE_SUSPENDED child process */
         wb_disp_wake_all();
+    }
     pthread_mutex_unlock(&wb_disp_lock);
     wb_obj_release(t);
     return STATUS_SUCCESS;
@@ -240,8 +245,9 @@ NTSTATUS wb_NtTerminateProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
     if (ProcessHandle == NtCurrentProcess())
         wb_process_exit(ExitStatus);
     if (ProcessHandle == NULL)
-        return STATUS_SUCCESS; /* "all threads but me": TODO(phase 5) with thread kill */
-    return STATUS_NOT_IMPLEMENTED; /* other processes: phase 5 */
+        return STATUS_SUCCESS; /* "all threads but me": TODO with thread kill */
+    extern NTSTATUS wb_terminate_other(HANDLE h, NTSTATUS code);
+    return wb_terminate_other(ProcessHandle, ExitStatus);
 }
 
 NTSTATUS wb_NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER DelayInterval)

@@ -247,6 +247,13 @@ EXPORTS
     remove
     rename
 
+    ; ---- processes ----
+    _pclose
+    _popen
+    _spawnv
+    _spawnvp
+    system
+
     ; ---- time ----
     _ctime64
     _difftime64

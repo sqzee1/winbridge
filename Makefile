@@ -16,7 +16,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/dispatch.c src/wbcore/object.c src/wbcore/sync.c src/wbcore/thread.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
              src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
-             src/wbcore/registry.c
+             src/wbcore/registry.c src/wbcore/process.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -46,12 +46,20 @@ ADVAPI32  := $(WINLIB)/advapi32.dll
 # ---------------------------------------------------------------- tests
 TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests/ldr_basic.exe \
              $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
-             $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe
-TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll
+             $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
+             $(BUILD)/tests/proc_basic.exe
+TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
-all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(TEST_EXES) $(TEST_DLLS)
+CMD_EXE := $(WINLIB)/cmd.exe
+
+all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(CMD_EXE) $(TEST_EXES) $(TEST_DLLS)
+
+# ---- programs shipped in system32 (ordinary Windows programs, normal mingw CRT)
+$(CMD_EXE): programs/cmd/cmd.c
+	@mkdir -p $(dir $@)
+	$(MINGW) -O2 -Wall -Wextra -Wno-format -o $@ $<
 
 $(GEN)/.stamp: spec/ntsvc.spec tools/gen_ntsvc.py
 	$(PYTHON) tools/gen_ntsvc.py spec/ntsvc.spec $(GEN)
@@ -163,6 +171,14 @@ $(BUILD)/tests/reg_basic.exe: tests/reg_basic.c $(LIB)/libadvapi32.a $(LIB)/libk
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
 
+$(BUILD)/tests/proc_basic.exe: tests/proc_basic.c $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
+
+$(BUILD)/tests/child.exe: tests/child.c
+	@mkdir -p $(dir $@)
+	$(MINGW) -O2 -Wno-format -o $@ $<
+
 # Ordinary programs: the normal mingw-w64 toolchain and CRT, exactly as a
 # developer would build them for Windows (imports msvcrt.dll + kernel32.dll).
 $(BUILD)/tests/crt_hello.exe: tests/crt_hello.c
@@ -193,6 +209,15 @@ test: all
 			fi; \
 			echo "== $$name ($$mode): $$res"; \
 		done; \
+	done; \
+	for s in tests/scripts/*.bat; do \
+		name=script_$$(basename $$s .bat); exp=tests/expected/$$name.out; \
+		WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_BIN="Z:$(abspath $(BUILD))/tests" \
+			./$(BUILD)/winbridge $(CMD_EXE) /c "Z:$$(pwd)/$$s" alpha beta > $(BUILD)/tests/$$name.out; rc=$$?; \
+		res="exit=$$rc"; [ $$rc -eq 0 ] || fail=1; \
+		if diff -u $$exp $(BUILD)/tests/$$name.out > $(BUILD)/tests/$$name.diff; then res="$$res output=ok"; \
+		else res="$$res output=DIFF"; fail=1; cat $(BUILD)/tests/$$name.diff; fi; \
+		echo "== $$name (cmd.exe): $$res"; \
 	done; exit $$fail
 
 clean:

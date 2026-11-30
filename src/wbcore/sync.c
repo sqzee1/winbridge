@@ -75,7 +75,8 @@ static int is_signaled(wb_object *o)
     case WB_OBJ_EVENT:     return o->u.event.signaled;
     case WB_OBJ_MUTANT:    return o->u.mutant.owner == NULL || o->u.mutant.owner == wb_cur_thread;
     case WB_OBJ_SEMAPHORE: return o->u.sem.count > 0;
-    case WB_OBJ_THREAD:    return o->u.thread.exited;
+    case WB_OBJ_THREAD:    return o->u.thread.remote ? o->u.thread.remote->u.process.exited : o->u.thread.exited;
+    case WB_OBJ_PROCESS:   return o->u.process.exited;
     default:               return 0;
     }
 }
@@ -101,7 +102,7 @@ static void satisfy(wb_object *o)
 static int waitable(wb_object *o)
 {
     return o->type == WB_OBJ_EVENT || o->type == WB_OBJ_MUTANT ||
-           o->type == WB_OBJ_SEMAPHORE || o->type == WB_OBJ_THREAD;
+           o->type == WB_OBJ_SEMAPHORE || o->type == WB_OBJ_THREAD || o->type == WB_OBJ_PROCESS;
 }
 
 static NTSTATUS wait_objects(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)

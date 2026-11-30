@@ -1,0 +1,25 @@
+proc_basic: processes and pipes
+PASS  CreateProcess
+PASS  GetProcessId matches PROCESS_INFORMATION
+PASS  exit code 42
+PASS  full 32-bit exit code (0xC0000005)
+  child said: argc=4 [one] [two words] [three]
+PASS  arguments with quotes reach argv
+PASS  stdin and stdout pipes (child upper-cases)
+PASS  reading a pipe whose writer exited -> ERROR_BROKEN_PIPE
+PASS  environment is inherited
+PASS  explicit environment block
+PASS  explicit block replaces the inherited one
+PASS  lpCurrentDirectory
+PASS  child has its own process id
+PASS  running child: STILL_ACTIVE
+PASS  TerminateProcess
+PASS  main thread handle signals at exit
+PASS  terminated child exits with the given code
+PASS  CREATE_SUSPENDED child does not run
+PASS  ResumeThread
+PASS  resumed child runs to completion
+PASS  missing program -> ERROR_FILE_NOT_FOUND
+PASS  DuplicateHandle (close source)
+PASS  duplicate handle writes into the same pipe
+proc_basic: all checks passed

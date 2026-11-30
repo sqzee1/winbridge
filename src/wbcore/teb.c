@@ -46,6 +46,24 @@ static int put_ustr(size_t *pool, unsigned field, const char *utf8)
     return 0;
 }
 
+/* same, from UTF-16 (child startup data); a directory gets its trailing '\' */
+static int put_wstr(size_t *pool, unsigned field, const WCHAR *w)
+{
+    size_t n = 0;
+    while (w[n]) n++;
+    WCHAR *dst = (WCHAR *)(the_params + *pool);
+    if ((n + 2) * 2 > PARAMS_SIZE - *pool) return -1;
+    memcpy(dst, w, n * 2);
+    if (field == PARAMS_CURRENT_DIRECTORY && n && dst[n - 1] != '\\') dst[n++] = '\\';
+    dst[n] = 0;
+    UNICODE_STRING *us = (UNICODE_STRING *)(the_params + field);
+    us->Length = (USHORT)(n * 2);
+    us->MaximumLength = (USHORT)(n * 2 + 2);
+    us->Buffer = dst;
+    *pool = (*pool + (n + 1) * 2 + 7) & ~(size_t)7;
+    return 0;
+}
+
 static int env_cmp(const void *a, const void *b)
 {
     const char *x = *(char *const *)a, *y = *(char *const *)b;
@@ -128,18 +146,31 @@ int wb_peb_init(void *image_base, int argc, char **argv)
     size_t pool = 0x400;
     if (wb_unix_to_dos_path(argv[0], dos, sizeof dos) < 0 || put_ustr(&pool, PARAMS_IMAGE_PATH_NAME, dos) < 0)
         return -1;
-    size_t o = (size_t)snprintf(buf, sizeof buf, "\"%s\"", dos);
-    for (int i = 1; i < argc && o < sizeof buf; i++)
-        o += (size_t)snprintf(buf + o, sizeof buf - o, strchr(argv[i], ' ') ? " \"%s\"" : " %s", argv[i]);
-    if (o >= sizeof buf || put_ustr(&pool, PARAMS_COMMAND_LINE, buf) < 0) return -1;
-    if (getcwd(buf, sizeof buf - 2) && wb_unix_to_dos_path(buf, dos, sizeof dos - 2) == 0) {
+    if (wb_startup) {
+        /* started by a WinBridge parent: its command line, directory, environment */
+        if (put_wstr(&pool, PARAMS_COMMAND_LINE, wb_startup->cmdline) < 0) return -1;
+        if (wb_startup->cwd[0]) put_wstr(&pool, PARAMS_CURRENT_DIRECTORY, wb_startup->cwd);
+    } else {
+        size_t o = (size_t)snprintf(buf, sizeof buf, "\"%s\"", dos);
+        for (int i = 1; i < argc && o < sizeof buf; i++)
+            o += (size_t)snprintf(buf + o, sizeof buf - o, strchr(argv[i], ' ') ? " \"%s\"" : " %s", argv[i]);
+        if (o >= sizeof buf || put_ustr(&pool, PARAMS_COMMAND_LINE, buf) < 0) return -1;
+    }
+    if ((!wb_startup || !wb_startup->cwd[0]) && getcwd(buf, sizeof buf - 2) &&
+        wb_unix_to_dos_path(buf, dos, sizeof dos - 2) == 0) {
         strcat(dos, "\\");
         put_ustr(&pool, PARAMS_CURRENT_DIRECTORY, dos);
     }
     put_ustr(&pool, PARAMS_DLL_PATH, "");
 
     size_t env_bytes = 0;
-    WCHAR *env = build_environment(&env_bytes);
+    WCHAR *env;
+    if (wb_startup && wb_startup->env) {
+        env = alloc_page(wb_startup->env_bytes + 4096);
+        if (env) { memcpy(env, wb_startup->env, wb_startup->env_bytes); env_bytes = wb_startup->env_bytes; }
+    } else {
+        env = build_environment(&env_bytes);
+    }
     if (!env) return -1;
     PUT64(the_params, PARAMS_ENVIRONMENT, env);
     PUT64(the_params, 0x3F0, env_bytes);              /* EnvironmentSize */
