@@ -1,0 +1,14 @@
+; msacm32.dll exports (WinBridge phase 8f): PCM-only ACM
+LIBRARY msacm32.dll
+EXPORTS
+    acmDriverEnum
+    acmFormatSuggest
+    acmGetVersion
+    acmMetrics
+    acmStreamClose
+    acmStreamConvert
+    acmStreamOpen
+    acmStreamPrepareHeader
+    acmStreamReset
+    acmStreamSize
+    acmStreamUnprepareHeader

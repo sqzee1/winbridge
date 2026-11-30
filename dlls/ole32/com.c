@@ -537,3 +537,127 @@ EXPORT HRESULT PropVariantClear(PROPVARIANT_ *pv)
     return S_OK;
 }
 
+
+/* ---------------- class objects ----------------
+ *
+ * In-process servers only, found the way Windows finds them:
+ * HKCR\CLSID\{clsid}\InprocServer32 names the DLL, whose DllGetClassObject
+ * hands out the class factory. WinBridge's own system classes are also in a
+ * built-in table, so prefixes made before a DLL existed still find them. */
+
+typedef HRESULT (*get_class_object_fn)(REFCLSID, REFIID, void **);
+typedef struct {
+    HRESULT (*QueryInterface)(IUnknown *, REFIID, void **);
+    ULONG   (*AddRef)(IUnknown *);
+    ULONG   (*Release)(IUnknown *);
+    HRESULT (*CreateInstance)(IUnknown *, IUnknown *outer, REFIID, void **);
+    HRESULT (*LockServer)(IUnknown *, BOOL);
+} class_factory_vtbl;
+
+IMPORT LONG RegOpenKeyExW(HANDLE, LPCWSTR, DWORD, DWORD, HANDLE *);
+IMPORT LONG RegQueryValueExW(HANDLE, LPCWSTR, DWORD *, DWORD *, BYTE *, DWORD *);
+IMPORT LONG RegCloseKey(HANDLE);
+IMPORT DWORD ExpandEnvironmentStringsW(LPCWSTR, LPWSTR, DWORD);
+
+#define REGDB_E_CLASSNOTREG_   ((HRESULT)0x80040154)
+#define CLASS_E_CLASSNOTAVAILABLE ((HRESULT)0x80040111)
+#define CLSCTX_INPROC          0x3
+#define HKCR                   ((HANDLE)(ULONG_PTR)0x80000000)
+#define KEY_READ_              0x20019
+
+static const IID IID_IClassFactory = OLE_IID(0x00000001);
+
+static const struct { CLSID clsid; const WCHAR *dll; } builtin_classes[] = {
+    /* MMDeviceEnumerator */
+    { { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E } }, u"mmdevapi.dll" },
+};
+
+/* the server DLL for a class: the registry first, then the built-in table */
+static int server_dll(REFCLSID clsid, WCHAR *out, DWORD cap)
+{
+    WCHAR key[64] = u"CLSID\\";
+    StringFromGUID2(clsid, key + 6, 40);
+    int n = 0;
+    while (key[n]) n++;
+    const WCHAR *tail = u"\\InprocServer32";
+    for (int i = 0; tail[i] && n < 62; i++) key[n++] = tail[i];
+    key[n] = 0;
+    HANDLE h;
+    if (!RegOpenKeyExW(HKCR, key, 0, KEY_READ_, &h)) {
+        WCHAR raw[260];
+        DWORD type = 0, size = sizeof raw - sizeof(WCHAR);
+        LONG r = RegQueryValueExW(h, NULL, NULL, &type, (BYTE *)raw, &size);
+        RegCloseKey(h);
+        if (!r && (type == 1 || type == 2) && size >= 2 * sizeof(WCHAR)) {
+            raw[size / sizeof(WCHAR)] = 0;
+            if (type == 2) {
+                DWORD m = ExpandEnvironmentStringsW(raw, out, cap);
+                if (m && m <= cap) return 1;
+            } else {
+                DWORD i = 0;
+                for (; raw[i] && i + 1 < cap; i++) out[i] = raw[i];
+                out[i] = 0;
+                return 1;
+            }
+        }
+    }
+    for (unsigned i = 0; i < sizeof builtin_classes / sizeof *builtin_classes; i++)
+        if (guid_eq(clsid, &builtin_classes[i].clsid)) {
+            DWORD j = 0;
+            for (; builtin_classes[i].dll[j] && j + 1 < cap; j++) out[j] = builtin_classes[i].dll[j];
+            out[j] = 0;
+            return 1;
+        }
+    return 0;
+}
+
+EXPORT HRESULT CoGetClassObject(REFCLSID clsid, DWORD ctx, void *server_info, REFIID iid, void **out)
+{
+    (void)server_info;
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!clsid || !iid) return E_INVALIDARG;
+    if (!ole32_apartment()) return CO_E_NOTINITIALIZED;
+    if (!(ctx & CLSCTX_INPROC)) return REGDB_E_CLASSNOTREG_;
+    WCHAR dll[260];
+    if (!server_dll(clsid, dll, 260)) return REGDB_E_CLASSNOTREG_;
+    HMODULE m = LoadLibraryW(dll);
+    if (!m) return REGDB_E_CLASSNOTREG_;
+    get_class_object_fn get = (get_class_object_fn)(void *)GetProcAddress(m, "DllGetClassObject");
+    if (!get) return REGDB_E_CLASSNOTREG_;
+    return get(clsid, iid, out);
+}
+
+EXPORT HRESULT CoCreateInstance(REFCLSID clsid, IUnknown *outer, DWORD ctx, REFIID iid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!iid) return E_INVALIDARG;
+    IUnknown *cf = NULL;
+    HRESULT hr = CoGetClassObject(clsid, ctx, NULL, &IID_IClassFactory, (void **)&cf);
+    if (FAILED(hr)) return hr == CLASS_E_CLASSNOTAVAILABLE ? REGDB_E_CLASSNOTREG_ : hr;
+    const class_factory_vtbl *v = (const class_factory_vtbl *)cf->lpVtbl;
+    hr = v->CreateInstance(cf, outer, iid, out);
+    v->Release(cf);
+    return hr;
+}
+
+typedef struct { const IID *pIID; IUnknown *pItf; HRESULT hr; } MULTI_QI;
+
+EXPORT HRESULT CoCreateInstanceEx(REFCLSID clsid, IUnknown *outer, DWORD ctx, void *server_info, DWORD n,
+                                  MULTI_QI *res)
+{
+    (void)server_info;
+    if (!n || !res) return E_INVALIDARG;
+    for (DWORD i = 0; i < n; i++) { res[i].pItf = NULL; res[i].hr = E_NOINTERFACE; }
+    IUnknown *obj = NULL;
+    HRESULT hr = CoCreateInstance(clsid, outer, ctx, &IID_IUnknown_, (void **)&obj);
+    if (FAILED(hr)) return hr;
+    DWORD got = 0;
+    for (DWORD i = 0; i < n; i++) {
+        res[i].hr = obj->lpVtbl->QueryInterface(obj, res[i].pIID, (void **)&res[i].pItf);
+        if (res[i].hr == S_OK) got++;
+    }
+    obj->lpVtbl->Release(obj);
+    return !got ? E_NOINTERFACE : got < n ? (HRESULT)0x00040012 /* CO_S_NOTALLINTERFACES */ : S_OK;
+}

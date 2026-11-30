@@ -1,0 +1,63 @@
+PASS  waveOutGetNumDevs >= 1
+PASS  waveOutGetDevCapsW(WAVE_MAPPER)
+PASS  waveOutGetDevCapsW bad id
+PASS  WAVE_FORMAT_QUERY 44100/16/2
+PASS  WAVE_FORMAT_QUERY unknown tag
+PASS  waveOutOpen CALLBACK_FUNCTION
+PASS  WOM_OPEN once
+PASS  waveOutWrite unprepared
+PASS  waveOutPrepareHeader x3
+PASS  waveOutWrite x3
+PASS  three WOM_DONE
+PASS  playback took real time
+PASS  headers marked WHDR_DONE
+PASS  waveOutGetPosition bytes
+PASS  unprepare while queued
+PASS  waveOutReset returns the buffer
+PASS  waveOutReset is quick
+PASS  position restarts after reset
+PASS  waveOutUnprepareHeader
+PASS  waveOutClose and WOM_CLOSE
+PASS  waveOutClose twice
+PASS  waveIn device count matches caps
+PASS  waveInGetDevCapsW bad id
+PASS  CoInitializeEx MTA
+PASS  CoCreateInstance(MMDeviceEnumerator)
+PASS  EnumAudioEndpoints(eRender) >= 1
+PASS  GetDefaultAudioEndpoint(eRender)
+PASS  IMMDevice_GetId render form
+PASS  GetDevice(id)
+PASS  device state ACTIVE
+PASS  IMMEndpoint data flow
+PASS  PKEY_Device_FriendlyName
+PASS  Activate(IAudioClient)
+PASS  GetBufferSize before Initialize
+PASS  mix format is float extensible
+PASS  GetDevicePeriod
+PASS  IsFormatSupported(mix)
+PASS  Initialize 16-bit 44.1k without autoconvert
+PASS  Initialize shared event-driven
+PASS  SetEventHandle
+PASS  GetBufferSize
+PASS  GetService(IAudioRenderClient)
+PASS  GetService(IAudioCaptureClient) on render
+PASS  GetBuffer larger than the buffer
+PASS  GetBuffer whole buffer
+PASS  ReleaseBuffer silent
+PASS  padding is the whole buffer
+PASS  Start
+PASS  Start twice
+PASS  30 buffer events while rendering
+PASS  events follow the device period
+PASS  IAudioClock frequency and position
+PASS  Reset while running
+PASS  Stop
+PASS  Stop twice is S_FALSE
+PASS  Reset empties the buffer
+PASS  ISimpleAudioVolume
+PASS  Initialize 16-bit 44.1k with AUTOCONVERTPCM
+PASS  acmStreamOpen PCM 16-bit stereo -> 8-bit mono
+PASS  acmStreamSize
+PASS  acmStreamPrepareHeader
+PASS  acmStreamConvert values
+audio_basic: all passed

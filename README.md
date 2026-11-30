@@ -2,7 +2,9 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK, 8c ✅ rede, 8d ✅ cripto e TLS, 8e ✅ COM/WinRT mínimo; próxima: 8f (áudio)
+## Estado: fase 8 ✅ (pilha do Studio): 8a Vulkan, 8b DXVK, 8c rede, 8d cripto e TLS, 8e COM/WinRT mínimo, 8f áudio; próxima: fase 9 (Roblox Studio)
+
+**Áudio (8f):** o som sai pelo servidor do host (`libpulse-simple` por `dlopen`: PulseAudio, PipeWire via `pipewire-pulse`, o servidor do WSLg) com `NtWbUnixCall(WB_UNIX_AUDIO)`; sem servidor, ou com `WB_AUDIO=null`, um dispositivo nulo consome no ritmo do relógio. Em cima vêm `waveOut*`/`waveIn*` no `winmm`, WASAPI no `mmdevapi` (enumerador, endpoints com ids e propriedades do Windows, `IAudioClient3` compartilhado com mix format float, render e captura guiados por evento, relógio, volumes e sessão), `CoCreateInstance` real no `ole32` (registro `InprocServer32` mais uma tabela embutida), o conversor PCM do `msacm32` e o que o Studio importa de `msdmo`, `mfplat` e `evr`, sem pipeline de mídia. O `audio_basic` (62 checks) dá saída idêntica à do Windows 11 nativo, com som e no dispositivo nulo, e o Studio não pede mais nenhum import de áudio ou mídia que falte (210 para 173 no inventário). Detalhes em [docs/audio.md](docs/audio.md).
 
 **COM e WinRT (8e):** `combase` (`HSTRING`, `RoInitialize`, `RoGetActivationFactory`, erros restritos) e `rpcrt4` (UUIDs) novos, e o `ole32` ganhou strings de GUID, tipo de apartamento, contexto de objeto, free-threaded marshaler, streams de interface entre threads e `PropVariantClear`. Não há catálogo de classes: uma classe WinRT não registrada pelo próprio processo responde `REGDB_E_CLASSNOTREG`, como num Windows sem aquele componente, e os frameworks seguem pelo caminho Win32. O `com_basic` (44 checks) dá saída idêntica à do Windows 11 nativo, e o Studio não pede mais nenhum import de `combase`, `ole32`, `oleaut32` ou `rpcrt4` que falte. Detalhes em [docs/com.md](docs/com.md).
 

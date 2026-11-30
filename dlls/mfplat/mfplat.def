@@ -1,0 +1,14 @@
+; mfplat.dll exports (WinBridge phase 8f): Media Foundation without a pipeline
+LIBRARY mfplat.dll
+EXPORTS
+    MFCreateAlignedMemoryBuffer
+    MFCreateAttributes
+    MFCreateDXGIDeviceManager
+    MFCreateDXGISurfaceBuffer
+    MFCreateMediaType
+    MFCreateMemoryBuffer
+    MFCreateSample
+    MFShutdown
+    MFStartup
+    MFTEnum
+    MFTEnumEx

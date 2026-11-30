@@ -1,0 +1,290 @@
+/* audio.c - NtWbUnixCall(WB_UNIX_AUDIO): sound streams on the host
+ * (phase 8f).
+ *
+ * Playback and capture go through libpulse-simple.so.0, loaded with dlopen
+ * on first use: PipeWire (pipewire-pulse), PulseAudio and WSLg all speak
+ * that protocol. Nothing links against it. Without a server, or with
+ * WB_AUDIO=null, streams fall back to a null device that runs on the
+ * monotonic clock: writes block once more than the buffer is queued, reads
+ * return silence at the real rate, and the delay is what a real device
+ * would still have queued. Either way callers see the same pacing.
+ *
+ * pa_simple serializes its own calls on an internal threaded main loop, so
+ * DELAY from one thread while another thread is blocked in WRITE is safe.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#include "wbcore.h"
+#include "wb/audioinfo.h"
+
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+/* ---------------- the few libpulse declarations we use ---------------- */
+
+enum { PA_SAMPLE_U8 = 0, PA_SAMPLE_S16LE = 3, PA_SAMPLE_FLOAT32LE = 5, PA_SAMPLE_S32LE = 7, PA_SAMPLE_S24LE = 9 };
+enum { PA_STREAM_PLAYBACK = 1, PA_STREAM_RECORD = 2 };
+
+typedef struct { int format; uint32_t rate; uint8_t channels; } pa_sample_spec;
+typedef struct { uint32_t maxlength, tlength, prebuf, minreq, fragsize; } pa_buffer_attr;
+typedef struct pa_simple pa_simple;
+
+static pa_simple *(*p_pa_simple_new)(const char *server, const char *name, int dir, const char *dev,
+                                     const char *stream_name, const pa_sample_spec *ss, const void *map,
+                                     const pa_buffer_attr *attr, int *error);
+static void      (*p_pa_simple_free)(pa_simple *s);
+static int       (*p_pa_simple_write)(pa_simple *s, const void *data, size_t bytes, int *error);
+static int       (*p_pa_simple_read)(pa_simple *s, void *data, size_t bytes, int *error);
+static int       (*p_pa_simple_drain)(pa_simple *s, int *error);
+static int       (*p_pa_simple_flush)(pa_simple *s, int *error);
+static uint64_t  (*p_pa_simple_get_latency)(pa_simple *s, int *error);
+
+static pthread_once_t pa_once = PTHREAD_ONCE_INIT;
+static int pa_ok;                       /* library loaded */
+static wb_audio_probe probe;            /* filled once */
+
+static void pa_load(void)
+{
+    const char *force = getenv("WB_AUDIO");
+    if (force && !strcmp(force, "null")) return;
+    void *h = dlopen("libpulse-simple.so.0", RTLD_NOW | RTLD_LOCAL);
+    if (!h) return;
+#define SYM(name) if (!(*(void **)&p_##name = dlsym(h, #name))) { dlclose(h); return; }
+    SYM(pa_simple_new) SYM(pa_simple_free) SYM(pa_simple_write) SYM(pa_simple_read)
+    SYM(pa_simple_drain) SYM(pa_simple_flush) SYM(pa_simple_get_latency)
+#undef SYM
+    pa_ok = 1;
+}
+
+static int pa_format(uint32_t f)
+{
+    switch (f) {
+    case WB_AFMT_U8:  return PA_SAMPLE_U8;
+    case WB_AFMT_S16: return PA_SAMPLE_S16LE;
+    case WB_AFMT_S24: return PA_SAMPLE_S24LE;
+    case WB_AFMT_S32: return PA_SAMPLE_S32LE;
+    case WB_AFMT_F32: return PA_SAMPLE_FLOAT32LE;
+    }
+    return -1;
+}
+
+static uint32_t sample_bytes(uint32_t f)
+{
+    static const uint32_t n[] = { 1, 2, 3, 4, 4 };
+    return f <= WB_AFMT_F32 ? n[f] : 0;
+}
+
+static const char *app_name(void)
+{
+    const char *n = getenv("WB_AUDIO_NAME");
+    return n && *n ? n : "WinBridge";
+}
+
+/* is there a server, and does it have a sink / a source? A short-lived
+ * stream answers both; the result is kept for the process. */
+static void probe_once(void)
+{
+    pthread_once(&pa_once, pa_load);
+    probe.out_rate = 48000;
+    probe.out_channels = 2;
+    probe.in_rate = 48000;
+    probe.in_channels = 2;
+    if (pa_ok) {
+        pa_sample_spec ss = { PA_SAMPLE_FLOAT32LE, 48000, 2 };
+        int err = 0;
+        pa_simple *s = p_pa_simple_new(NULL, app_name(), PA_STREAM_PLAYBACK, NULL, "probe", &ss, NULL, NULL, &err);
+        if (s) {
+            probe.backend = WB_AUDIO_PULSE;
+            p_pa_simple_free(s);
+            s = p_pa_simple_new(NULL, app_name(), PA_STREAM_RECORD, NULL, "probe", &ss, NULL, NULL, &err);
+            if (s) p_pa_simple_free(s);
+            else probe.in_channels = 0;
+        }
+    }
+    strcpy(probe.out_name, "Speakers");
+    strcpy(probe.in_name, "Microphone");
+}
+
+static pthread_once_t probe_ctl = PTHREAD_ONCE_INIT;
+
+/* ---------------- streams ---------------- */
+
+typedef struct {
+    pa_simple *pa;              /* NULL = null device */
+    uint32_t   capture, rate, frame, buffer_frames;
+    /* null device clock */
+    pthread_mutex_t lock;
+    uint64_t   start_ns;        /* when the first frame was queued (0 = idle) */
+    uint64_t   frames;          /* written (playback) or read (capture) since start */
+} stream;
+
+static uint64_t now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+static void sleep_ns(uint64_t ns)
+{
+    struct timespec t = { (time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull) };
+    while (nanosleep(&t, &t) == -1) {}
+}
+
+/* frames the null device has consumed (playback) or produced (capture) */
+static uint64_t null_played(stream *s, uint64_t now)
+{
+    if (!s->start_ns) return 0;
+    return (now - s->start_ns) * s->rate / 1000000000ull;
+}
+
+static NTSTATUS st_open(wb_audio_stream *p)
+{
+    pthread_once(&probe_ctl, probe_once);
+    int fmt = pa_format(p->format);
+    if (fmt < 0 || !p->rate || !p->channels || p->channels > 32 || p->rate > 384000) return STATUS_INVALID_PARAMETER;
+    stream *s = calloc(1, sizeof *s);
+    if (!s) return STATUS_NO_MEMORY;
+    s->capture = p->capture;
+    s->rate = p->rate;
+    s->frame = sample_bytes(p->format) * p->channels;
+    s->buffer_frames = p->buffer_frames ? p->buffer_frames : p->rate / 10;
+    pthread_mutex_init(&s->lock, NULL);
+    if (probe.backend == WB_AUDIO_PULSE && !(p->capture && !probe.in_channels)) {
+        pa_sample_spec ss = { fmt, p->rate, (uint8_t)p->channels };
+        uint32_t bytes = s->buffer_frames * s->frame;
+        pa_buffer_attr a;
+        a.maxlength = (uint32_t)-1;
+        a.tlength = p->capture ? (uint32_t)-1 : bytes;
+        a.prebuf = (uint32_t)-1;
+        a.minreq = (uint32_t)-1;
+        a.fragsize = p->capture ? bytes / 2 : (uint32_t)-1;
+        int err = 0;
+        s->pa = p_pa_simple_new(NULL, app_name(), p->capture ? PA_STREAM_RECORD : PA_STREAM_PLAYBACK, NULL,
+                                p->capture ? "capture" : "playback", &ss, NULL, &a, &err);
+    }
+    p->backend = s->pa ? WB_AUDIO_PULSE : WB_AUDIO_NULL;
+    p->handle = (uint64_t)(uintptr_t)s;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS st_write(stream *s, wb_audio_io *p)
+{
+    if (s->capture) return STATUS_INVALID_PARAMETER;
+    uint32_t n = p->bytes - p->bytes % s->frame;
+    if (!n) return STATUS_SUCCESS;
+    if (s->pa) {
+        int err = 0;
+        return p_pa_simple_write(s->pa, p->data, n, &err) < 0 ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    }
+    pthread_mutex_lock(&s->lock);
+    uint64_t now = now_ns();
+    uint64_t played = null_played(s, now);
+    if (!s->start_ns || played >= s->frames) {          /* idle or underrun: the clock restarts at the queue */
+        s->start_ns = now;
+        s->frames = 0;
+        played = 0;
+    }
+    s->frames += n / s->frame;
+    uint64_t queued = s->frames - played;
+    uint64_t start = s->start_ns, target = s->frames;
+    pthread_mutex_unlock(&s->lock);
+    if (queued > s->buffer_frames) {                    /* wait for room, like a full device buffer */
+        uint64_t due = start + (target - s->buffer_frames) * 1000000000ull / s->rate;
+        if (due > now) sleep_ns(due - now);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS st_read(stream *s, wb_audio_io *p)
+{
+    if (!s->capture) return STATUS_INVALID_PARAMETER;
+    uint32_t n = p->bytes - p->bytes % s->frame;
+    if (!n) return STATUS_SUCCESS;
+    if (s->pa) {
+        int err = 0;
+        return p_pa_simple_read(s->pa, p->data, n, &err) < 0 ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    }
+    pthread_mutex_lock(&s->lock);
+    if (!s->start_ns) { s->start_ns = now_ns(); s->frames = 0; }
+    s->frames += n / s->frame;
+    uint64_t due = s->start_ns + s->frames * 1000000000ull / s->rate;
+    pthread_mutex_unlock(&s->lock);
+    uint64_t now = now_ns();
+    if (due > now) sleep_ns(due - now);
+    memset(p->data, 0, n);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS st_delay(stream *s, wb_audio_io *p)
+{
+    if (s->pa) {
+        int err = 0;
+        uint64_t us = p_pa_simple_get_latency(s->pa, &err);
+        p->usec = us == (uint64_t)-1 ? 0 : us;
+        return STATUS_SUCCESS;
+    }
+    pthread_mutex_lock(&s->lock);
+    uint64_t played = null_played(s, now_ns());
+    uint64_t q = s->capture || played >= s->frames ? 0 : s->frames - played;
+    pthread_mutex_unlock(&s->lock);
+    p->usec = q * 1000000ull / s->rate;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS st_drain(stream *s)
+{
+    if (s->pa) {
+        int err = 0;
+        if (!s->capture) p_pa_simple_drain(s->pa, &err);
+        return STATUS_SUCCESS;
+    }
+    wb_audio_io d = { 0 };
+    st_delay(s, &d);
+    if (d.usec) sleep_ns(d.usec * 1000ull);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS st_flush(stream *s)
+{
+    if (s->pa) {
+        int err = 0;
+        p_pa_simple_flush(s->pa, &err);
+        return STATUS_SUCCESS;
+    }
+    pthread_mutex_lock(&s->lock);
+    s->start_ns = 0;
+    s->frames = 0;
+    pthread_mutex_unlock(&s->lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_audio_call(ULONG func, void *params)
+{
+    if (!params) return STATUS_INVALID_PARAMETER;
+    if (func == WB_AUDIO_PROBE) {
+        pthread_once(&probe_ctl, probe_once);
+        *(wb_audio_probe *)params = probe;
+        return STATUS_SUCCESS;
+    }
+    if (func == WB_AUDIO_OPEN) return st_open(params);
+    wb_audio_io *p = params;
+    stream *s = (stream *)(uintptr_t)p->handle;
+    if (!s) return STATUS_INVALID_HANDLE;
+    switch (func) {
+    case WB_AUDIO_WRITE: return st_write(s, p);
+    case WB_AUDIO_READ:  return st_read(s, p);
+    case WB_AUDIO_DELAY: return st_delay(s, p);
+    case WB_AUDIO_DRAIN: return st_drain(s);
+    case WB_AUDIO_FLUSH: return st_flush(s);
+    case WB_AUDIO_CLOSE:
+        if (s->pa) p_pa_simple_free(s->pa);
+        pthread_mutex_destroy(&s->lock);
+        free(s);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}

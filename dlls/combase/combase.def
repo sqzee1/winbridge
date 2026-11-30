@@ -46,8 +46,10 @@ EXPORTS
     CoCreateFreeThreadedMarshaler = ole32.CoCreateFreeThreadedMarshaler
     CoCreateGuid = ole32.CoCreateGuid
     CoCreateInstance = ole32.CoCreateInstance
+    CoCreateInstanceEx = ole32.CoCreateInstanceEx
     CoDecrementMTAUsage = ole32.CoDecrementMTAUsage
     CoGetApartmentType = ole32.CoGetApartmentType
+    CoGetClassObject = ole32.CoGetClassObject
     CoGetContextToken = ole32.CoGetContextToken
     CoGetInterfaceAndReleaseStream = ole32.CoGetInterfaceAndReleaseStream
     CoGetMalloc = ole32.CoGetMalloc

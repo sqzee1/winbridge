@@ -1,4 +1,4 @@
-; winmm.dll exports (WinBridge phase 7c)
+; winmm.dll exports (WinBridge phases 7c, 8f)
 LIBRARY winmm.dll
 EXPORTS
     PlaySoundW
@@ -8,3 +8,34 @@ EXPORTS
     timeGetTime
     timeKillEvent
     timeSetEvent
+    waveInAddBuffer
+    waveInClose
+    waveInGetDevCapsA
+    waveInGetDevCapsW
+    waveInGetID
+    waveInGetNumDevs
+    waveInGetPosition
+    waveInMessage
+    waveInOpen
+    waveInPrepareHeader
+    waveInReset
+    waveInStart
+    waveInStop
+    waveInUnprepareHeader
+    waveOutBreakLoop
+    waveOutClose
+    waveOutGetDevCapsA
+    waveOutGetDevCapsW
+    waveOutGetID
+    waveOutGetNumDevs
+    waveOutGetPosition
+    waveOutGetVolume
+    waveOutMessage
+    waveOutOpen
+    waveOutPause
+    waveOutPrepareHeader
+    waveOutReset
+    waveOutRestart
+    waveOutSetVolume
+    waveOutUnprepareHeader
+    waveOutWrite

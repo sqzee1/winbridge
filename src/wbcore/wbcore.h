@@ -246,6 +246,9 @@ int wb_signal_thread_init(void);                /* alternate stack, per thread *
 /* crypto.c (phase 8d): NtWbUnixCall(WB_UNIX_CRYPTO) */
 NTSTATUS wb_crypto_call(ULONG func, void *params);
 
+/* audio.c (phase 8f): NtWbUnixCall(WB_UNIX_AUDIO) */
+NTSTATUS wb_audio_call(ULONG func, void *params);
+
 extern int wb_trace;   /* WB_TRACE=1: log every gate call */
 void wb_stats_dump(void);
 

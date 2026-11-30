@@ -1,8 +1,7 @@
 /* ole32.c - the COM runtime corner GUI frameworks use: apartment
- * bookkeeping (no marshalling, no class registry: CoCreateInstance finds
- * nothing), the task allocator, GUIDs, and an OLE clipboard bridged to the
- * user32 clipboard (CF_UNICODETEXT). Drag and drop is accepted and never
- * starts.
+ * bookkeeping (no marshalling; class objects are in com.c), the task
+ * allocator, GUIDs, and an OLE clipboard bridged to the user32 clipboard
+ * (CF_UNICODETEXT). Drag and drop is accepted and never starts.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #define WB_MINIDLL_MAIN
@@ -105,14 +104,6 @@ EXPORT HRESULT OleInitialize(LPVOID reserved)
 }
 
 EXPORT void OleUninitialize(void) { CoUninitialize(); }
-
-EXPORT HRESULT CoCreateInstance(REFCLSID clsid, IUnknown *outer, DWORD ctx, REFIID iid, void **out)
-{
-    (void)clsid; (void)outer; (void)ctx; (void)iid;
-    if (!out) return E_POINTER;
-    *out = NULL;
-    return REGDB_E_CLASSNOTREG;
-}
 
 EXPORT HRESULT CoLockObjectExternal(IUnknown *obj, BOOL lock, BOOL last) { (void)obj; (void)lock; (void)last; return S_OK; }
 

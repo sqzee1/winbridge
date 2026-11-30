@@ -1,0 +1,10 @@
+; msdmo.dll exports (WinBridge phase 8f)
+LIBRARY msdmo.dll
+EXPORTS
+    DMOEnum
+    MoCopyMediaType
+    MoCreateMediaType
+    MoDeleteMediaType
+    MoDuplicateMediaType
+    MoFreeMediaType
+    MoInitMediaType

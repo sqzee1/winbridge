@@ -20,7 +20,8 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/wbcore/registry*.c`, `server*.c` | registro e wbserver (objetos nomeados entre processos via SCM_RIGHTS) |
 | `src/wbcore/sock.c`, `iocp.c`, `netinfo.c`, `include/wb/afd.h` | sockets (`\Device\Afd` + ioctls privados, reactor epoll), portas de completion, info de rede do host; DLLs em `dlls/ws2_32`, `iphlpapi`, `dnsapi`, `mswsock` |
 | `src/wbcore/crypto.c`, `include/wb/cryptinfo.h` | cripto no host (OpenSSL por dlopen: RNG, hash, PKCS#12, TLS por memory BIOs); DLLs em `dlls/bcrypt`, `crypt32`, `secur32` (Schannel), `advapi32/crypt.c` |
-| `dlls/combase/`, `dlls/ole32/com.c`, `dlls/rpcrt4/` | WinRT base (`HSTRING`, `Ro*`), runtime COM em processo (FTM, streams entre threads), UUIDs |
+| `dlls/combase/`, `dlls/ole32/com.c`, `dlls/rpcrt4/` | WinRT base (`HSTRING`, `Ro*`), runtime COM em processo (FTM, streams entre threads, `CoCreateInstance`), UUIDs |
+| `src/wbcore/audio.c`, `include/wb/audioinfo.h` | áudio no host (`libpulse-simple` por dlopen, dispositivo nulo); DLLs em `dlls/winmm/wave.c`, `mmdevapi` (WASAPI), `msacm32`, `msdmo`, `mfplat`, `evr` |
 | `src/wbcore/window.c`, `win_*.c` | gerenciador de janelas (papel do win32k) |
 | `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType, EGL, Vulkan) |
 | `spec/vk.spec`, `dlls/vulkan-1/`, `src/wbcore/win_vk.c` | Vulkan: comandos gerados do `vk.xml` (`tools/vk_spec.py`, `tools/gen_vk.py`), WSI no host |
@@ -31,7 +32,7 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `programs/cmd/` | `cmd.exe` próprio |
 | `tests/*.c` | programas de teste Windows; saída esperada byte a byte em `tests/expected/<nome>.out` |
 | `tools/` | gerador, `missing_imports.py` / `pe-imports.sh` (imports que faltam num exe), scripts de stress |
-| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `direct3d`, `network`, `crypto`, `com`, `compat/` |
+| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `direct3d`, `network`, `crypto`, `com`, `audio`, `compat/` |
 
 ## Receitas de busca
 

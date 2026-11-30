@@ -1,0 +1,5 @@
+; mmdevapi.dll exports (WinBridge phase 8f): the MMDeviceEnumerator class
+LIBRARY mmdevapi.dll
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE

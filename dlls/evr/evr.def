@@ -1,0 +1,4 @@
+; evr.dll exports (WinBridge phase 8f)
+LIBRARY evr.dll
+EXPORTS
+    MFCreateVideoSampleFromSurface

@@ -3,6 +3,8 @@ LIBRARY ole32.dll
 EXPORTS
     CoCreateGuid
     CoCreateInstance
+    CoCreateInstanceEx
+    CoGetClassObject
     CoGetMalloc
     CoInitialize
     CoInitializeEx
