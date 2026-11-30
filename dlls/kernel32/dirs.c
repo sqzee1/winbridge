@@ -229,3 +229,12 @@ K32 BOOL GetDiskFreeSpaceExW(LPCWSTR dir, LARGE_INTEGER *avail, LARGE_INTEGER *t
     if (free_bytes) free_bytes->QuadPart = q[2] * unit;
     return TRUE;
 }
+
+K32 BOOL GetDiskFreeSpaceExA(LPCSTR dir, LARGE_INTEGER *avail, LARGE_INTEGER *total, LARGE_INTEGER *free_bytes)
+{
+    WCHAR *w = dir ? k32_a_to_w(dir) : NULL;
+    if (dir && !w) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    BOOL r = GetDiskFreeSpaceExW(w, avail, total, free_bytes);
+    if (w) k32_free(w);
+    return r;
+}

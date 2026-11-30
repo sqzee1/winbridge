@@ -24,10 +24,12 @@ typedef enum {
     WB_OBJ_KEY,
     WB_OBJ_PROCESS,
     WB_OBJ_IOCP,
+    WB_OBJ_TIMER,
 } wb_obj_type;
 
 struct wb_sock;
 struct wb_iocp_pkt;
+struct wb_apc;
 
 typedef struct wb_object wb_object;
 
@@ -45,7 +47,16 @@ typedef struct {
     size_t      stack_size;
     jmp_buf     exit_jmp;     /* NtTerminateThread(self) unwinds to here */
     wb_object  *remote;       /* main thread of a child process (process object) */
+    wb_object  *next_live;    /* list of running threads of this process (thread.c) */
+    int         entered;      /* between entering user mode and its return (thread.c) */
+    struct wb_apc *apc_head, *apc_tail;   /* queued user APCs (wb_disp_lock) */
+    /* suspension of a running thread (thread.c, signal.c) */
+    _Atomic uint32_t susp_req, susp_ack;  /* request / acknowledge sequence numbers */
+    int         susp_state;   /* WB_SUSP_*: where the signal found the thread */
+    void       *susp_ctx;     /* CONTEXT captured there (malloc'd by the suspender) */
 } wb_thread_state;
+
+enum { WB_SUSP_NONE, WB_SUSP_PE, WB_SUSP_SERVICE, WB_SUSP_HOST };
 
 struct wb_object {
     wb_obj_type type;
@@ -77,6 +88,14 @@ struct wb_object {
             ULONG      cflags;             /* FILE_SKIP_COMPLETION_PORT_ON_SUCCESS... */
         } file;
         struct { int manual; int signaled; } event;
+        struct {                               /* timer.c */
+            int        manual, signaled, active;
+            int64_t    due;                    /* CLOCK_MONOTONIC, 100 ns units */
+            uint32_t   period;                 /* ms, 0 = one-shot */
+            void      *apc, *apc_ctx;
+            wb_object *owner;                  /* thread that gets the APC */
+            wb_object *next;                   /* armed list */
+        } timer;
         struct { struct wb_iocp_pkt *head, *tail; ULONG count; } iocp;   /* iocp.c */
         struct { wb_object *owner; uint32_t recursion; } mutant;
         struct { int32_t count, max; } sem;
@@ -118,6 +137,22 @@ int  wb_disp_wait_until(const struct timespec *abs_mono_or_null); /* returns ETI
 void wb_event_signal(wb_object *ev, int state);                  /* host-internal event objects */
 int  wb_event_wait(wb_object *ev, const struct timespec *abs_mono_or_null);
 void wb_event_set_obj(wb_object *ev);                            /* NtSetEvent on an object, local or named */
+
+/* ---------------- threads, APCs, timers (thread.c, timer.c, signal.c) ---------------- */
+
+struct wb_apc { struct wb_apc *next; void *routine, *a1, *a2, *a3; };
+void wb_apc_queue_locked(wb_object *thread, void *routine, void *a1, void *a2, void *a3); /* wb_disp_lock held */
+int  wb_apc_pending_locked(void);       /* the current thread has user APCs queued */
+void wb_timer_destroy(wb_object *t);
+wb_object *wb_thread_find(uint32_t tid);
+void wb_thread_enum_locked(void (*cb)(wb_object *t, void *ctx), void *ctx);   /* live threads; wb_disp_lock held */
+NTSTATUS wb_sysinfo_query(ULONG cls, PVOID buf, ULONG len, PULONG ret);       /* sysinfo.c */  /* live thread of this process by id, referenced */
+extern void *wb_rtl_user_thread_start;
+extern __thread const uint64_t *wb_gate_regs;  /* innermost gate frame (gate.S layout), NULL outside services */
+void wb_thread_service_exit(void);      /* dispatch.c: park here if the thread was suspended */
+int  wb_suspend_signal(void);           /* the signal SuspendThread sends */
+void wb_context_from_gate(void *ctx, const uint64_t *regs);       /* CONTEXT of the caller of a service */
+void wb_context_from_ucontext(void *ctx, const void *uc);         /* CONTEXT of interrupted PE code */
 
 /* ---------------- asynchronous I/O (iocp.c, sock.c) ---------------- */
 

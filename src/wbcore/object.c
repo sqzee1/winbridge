@@ -44,6 +44,7 @@ void wb_obj_release(wb_object *o)
         /* a running thread holds its own reference, so we only get here
          * after it exited; the pthread was created detached */
         if (o->u.thread.remote) wb_obj_release(o->u.thread.remote);
+        free(o->u.thread.susp_ctx);
         break;
     case WB_OBJ_PROCESS:
         if (o->u.process.resume_fd >= 0) close(o->u.process.resume_fd);   /* never resumed: dies with EOF */
@@ -57,6 +58,9 @@ void wb_obj_release(wb_object *o)
         break;
     case WB_OBJ_IOCP:
         wb_iocp_destroy(o);
+        break;
+    case WB_OBJ_TIMER:
+        wb_timer_destroy(o);
         break;
     default:
         break;

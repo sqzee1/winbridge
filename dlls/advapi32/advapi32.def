@@ -91,3 +91,43 @@ SystemFunction036
     CryptReleaseContext
     CryptSetHashParam
     CryptSetProvParam
+; ---- ACLs and SDDL (acl.c) ----
+    AddAccessAllowedAce
+    AddAccessAllowedAceEx
+    AddAccessDeniedAce
+    AddAccessDeniedAceEx
+    BuildExplicitAccessWithNameW
+    BuildSecurityDescriptorW
+    ConvertStringSecurityDescriptorToSecurityDescriptorA
+    ConvertStringSecurityDescriptorToSecurityDescriptorW
+    ConvertStringSidToSidW
+    EqualSid
+    GetAce
+    GetNamedSecurityInfoA
+    GetSecurityDescriptorDacl
+    GetSecurityDescriptorGroup
+    GetSecurityDescriptorLength
+    GetSecurityDescriptorOwner
+    InitializeAcl
+    InitializeSecurityDescriptor
+    IsValidAcl
+    IsValidSecurityDescriptor
+    IsValidSid
+    LookupAccountSidA
+    MakeSelfRelativeSD
+    SetSecurityDescriptorDacl
+    SetSecurityDescriptorGroup
+    SetSecurityDescriptorOwner
+    SetSecurityDescriptorSacl
+; ---- phase 9a additions ----
+    CryptSignHashA
+    CryptSignHashW
+    CryptVerifySignatureA
+    CryptVerifySignatureW
+    RegConnectRegistryA
+    RegConnectRegistryW
+    RegisterEventSourceA
+    RegisterEventSourceW
+    DeregisterEventSource
+    ReportEventA
+    ReportEventW

@@ -19,7 +19,7 @@ extern "C" {
 typedef int32_t   NTSTATUS;
 typedef void     *HANDLE, **PHANDLE;
 typedef void     *PVOID,  **PPVOID;
-typedef uint8_t   BOOLEAN;
+typedef uint8_t   BOOLEAN, *PBOOLEAN;
 typedef uint16_t  USHORT;
 typedef int32_t   LONG,  *PLONG;
 typedef uint32_t  ULONG, *PULONG;
@@ -117,6 +117,7 @@ _Static_assert(sizeof(RTL_CRITICAL_SECTION) == 40, "RTL_CRITICAL_SECTION");
 #define STATUS_WAIT_0                   ((NTSTATUS)0x00000000)
 #define STATUS_ABANDONED_WAIT_0         ((NTSTATUS)0x00000080)
 #define STATUS_TIMEOUT                  ((NTSTATUS)0x00000102)
+#define STATUS_USER_APC                 ((NTSTATUS)0x000000C0)
 #define STATUS_PENDING                  ((NTSTATUS)0x00000103)
 #define STATUS_IMAGE_NOT_AT_BASE        ((NTSTATUS)0x40000003)
 #define STATUS_BUFFER_OVERFLOW          ((NTSTATUS)0x80000005)

@@ -189,3 +189,18 @@ K32 BOOL IsWow64Process(HANDLE process, LPBOOL wow64)
     *wow64 = FALSE;                                   /* 64-bit only */
     return TRUE;
 }
+
+typedef struct {
+    TIME_ZONE_INFORMATION tz;
+    WCHAR   TimeZoneKeyName[128];
+    BOOLEAN DynamicDaylightTimeDisabled;
+} DYNAMIC_TIME_ZONE_INFORMATION;
+
+K32 DWORD GetDynamicTimeZoneInformation(DYNAMIC_TIME_ZONE_INFORMATION *d)
+{
+    memset(d, 0, sizeof *d);
+    DWORD r = GetTimeZoneInformation(&d->tz);
+    memcpy(d->TimeZoneKeyName, d->tz.StandardName, sizeof d->tz.StandardName);
+    d->DynamicDaylightTimeDisabled = TRUE;
+    return r;
+}

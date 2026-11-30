@@ -727,3 +727,31 @@ ADV BOOL CredGetSessionTypes(DWORD n, DWORD *types)
     for (DWORD i = 0; i < n; i++) types[i] = i && i <= CRED_TYPE_MAXIMUM ? 2 /* LOCAL_MACHINE */ : 0;
     return TRUE;
 }
+
+/* there are no CAPI keys (CryptGenKey/CryptImportKey fail), so nothing can sign */
+ADV BOOL CryptSignHashW(HCRYPTHASH h, DWORD spec, LPCWSTR desc, DWORD flags, BYTE *sig, DWORD *len)
+{
+    (void)h; (void)spec; (void)desc; (void)flags; (void)sig;
+    if (len) *len = 0;
+    SetLastError(NTE_NO_KEY);
+    return FALSE;
+}
+
+ADV BOOL CryptSignHashA(HCRYPTHASH h, DWORD spec, const char *desc, DWORD flags, BYTE *sig, DWORD *len)
+{
+    (void)desc;
+    return CryptSignHashW(h, spec, NULL, flags, sig, len);
+}
+
+ADV BOOL CryptVerifySignatureW(HCRYPTHASH h, const BYTE *sig, DWORD len, HCRYPTKEY key, LPCWSTR desc, DWORD flags)
+{
+    (void)h; (void)sig; (void)len; (void)key; (void)desc; (void)flags;
+    SetLastError(NTE_BAD_KEY);
+    return FALSE;
+}
+
+ADV BOOL CryptVerifySignatureA(HCRYPTHASH h, const BYTE *sig, DWORD len, HCRYPTKEY key, const char *desc, DWORD flags)
+{
+    (void)desc;
+    return CryptVerifySignatureW(h, sig, len, key, NULL, flags);
+}

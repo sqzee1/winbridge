@@ -67,3 +67,15 @@ int __stdcall DllMainCRTStartup(void *module, uint32_t reason, void *reserved)
     (void)module; (void)reason; (void)reserved;
     return 1;
 }
+
+/* User APCs: the host keeps the queue (src/wbcore/thread_ctl.c); an
+ * alertable wait returns STATUS_USER_APC and the caller runs them here. */
+NTSTATUS NtTestAlert(void)
+{
+    void *apc[4];
+    while (NtWbDequeueApc(apc) == STATUS_SUCCESS) {
+        void (*fn)(void *, void *, void *) = (void (*)(void *, void *, void *))apc[0];
+        fn(apc[1], apc[2], apc[3]);
+    }
+    return STATUS_SUCCESS;
+}

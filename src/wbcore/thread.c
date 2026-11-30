@@ -21,6 +21,9 @@
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <linux/futex.h>
+#include <time.h>
+#include "wb/context.h"
 
 int wb_call_entry(void *entry, void *arg1, void *arg2); /* call_entry.S: entry(rcx=arg1, rdx=arg2) */
 
@@ -28,6 +31,35 @@ void *wb_rtl_user_thread_start;
 
 __thread wb_object *wb_cur_thread;
 static int alive_threads;                 /* protected by wb_disp_lock */
+static wb_object *live_threads;           /* running threads, through u.thread.next_live; wb_disp_lock */
+
+static void live_add_locked(wb_object *t)
+{
+    t->u.thread.next_live = live_threads;
+    live_threads = t;
+}
+
+/* thread_ctl.c: NtOpenThread by id; returns a new reference or NULL */
+wb_object *wb_thread_find(uint32_t tid)
+{
+    wb_object *found = NULL;
+    pthread_mutex_lock(&wb_disp_lock);
+    for (wb_object *t = live_threads; t; t = t->u.thread.next_live)
+        if (t->u.thread.tid == tid) { found = t; wb_obj_ref(t); break; }
+    pthread_mutex_unlock(&wb_disp_lock);
+    return found;
+}
+
+void wb_thread_enum_locked(void (*cb)(wb_object *t, void *ctx), void *ctx)
+{
+    for (wb_object *t = live_threads; t; t = t->u.thread.next_live) cb(t, ctx);
+}
+
+static void live_remove_locked(wb_object *t)
+{
+    for (wb_object **p = &live_threads; *p; p = &(*p)->u.thread.next_live)
+        if (*p == t) { *p = t->u.thread.next_live; return; }
+}
 
 #define DEFAULT_STACK (1u << 20)
 
@@ -47,6 +79,10 @@ static void thread_finish(wb_object *t, NTSTATUS code)
     pthread_mutex_lock(&wb_disp_lock);
     t->u.thread.exited = 1;
     t->u.thread.exit_code = code;
+    t->u.thread.entered = 0;
+    live_remove_locked(t);
+    for (struct wb_apc *a = t->u.thread.apc_head, *n; a; a = n) { n = a->next; free(a); }
+    t->u.thread.apc_head = t->u.thread.apc_tail = NULL;
     wb_thread_on_exit_locked(t);
     int last = --alive_threads == 0;
     pthread_mutex_unlock(&wb_disp_lock);
@@ -67,6 +103,7 @@ int wb_thread_init_main(void)
     if (!t->u.thread.teb || wb_signal_thread_init() < 0) { wb_obj_release(t); return -1; }
     wb_cur_thread = t;
     alive_threads = 1;
+    live_add_locked(t);
     return 0;
 }
 
@@ -75,6 +112,7 @@ NTSTATUS wb_thread_run_main(void *entry, void *peb)
     wb_object *t = wb_cur_thread;
     volatile NTSTATUS code;
 
+    t->u.thread.entered = 1;
     if (setjmp(t->u.thread.exit_jmp) == 0)
         code = wb_call_entry(entry, peb, NULL);   /* ntdll!LdrInitializeThunk */
     else
@@ -100,6 +138,7 @@ static void *thread_main(void *p)
 
     pthread_mutex_lock(&wb_disp_lock);
     t->u.thread.started = 1;             /* creator waits for this: tid/TEB are now valid */
+    live_add_locked(t);
     wb_disp_wake_all();
     /* On Windows a new thread first goes through LdrInitializeThunk and the
      * DLL_THREAD_ATTACH calls, so the creator is nearly always back from
@@ -107,6 +146,7 @@ static void *thread_main(void *p)
      * starts threads in a constructor's initializer list and they read
      * members initialized after them. Hold the start routine until then. */
     while (t->u.thread.suspend_count || !t->u.thread.released) wb_disp_wait_until(NULL);
+    t->u.thread.entered = 1;
     pthread_mutex_unlock(&wb_disp_lock);
 
     /* Like Windows: every thread enters user mode through
@@ -222,6 +262,14 @@ NTSTATUS wb_NtQueryInformationThread(HANDLE ThreadHandle, ULONG ThreadInformatio
     info.ClientId.UniqueProcess = (HANDLE)(uintptr_t)(rp ? rp->u.process.pid : getpid());
     info.ClientId.UniqueThread = (HANDLE)(uintptr_t)t->u.thread.tid;
     info.AffinityMask = 1;
+    {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        if (!rp && sched_getaffinity((pid_t)t->u.thread.tid, sizeof set, &set) == 0) {
+            info.AffinityMask = 0;
+            for (int i = 0; i < 64; i++) if (CPU_ISSET(i, &set)) info.AffinityMask |= 1ULL << i;
+        }
+    }
     info.Priority = info.BasePriority = 8;
     pthread_mutex_unlock(&wb_disp_lock);
     wb_obj_release(t);
@@ -241,6 +289,7 @@ NTSTATUS wb_NtResumeThread(HANDLE ThreadHandle, PULONG PreviousSuspendCount)
     if (t->u.thread.suspend_count && --t->u.thread.suspend_count == 0) {
         if (t->u.thread.remote) wb_resume_remote(t);  /* CREATE_SUSPENDED child process */
         wb_disp_wake_all();
+        syscall(SYS_futex, &t->u.thread.suspend_count, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
     }
     pthread_mutex_unlock(&wb_disp_lock);
     wb_obj_release(t);
@@ -278,10 +327,19 @@ NTSTATUS wb_NtTerminateProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
 
 NTSTATUS wb_NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER DelayInterval)
 {
-    (void)Alertable;
     if (!DelayInterval) return STATUS_ACCESS_VIOLATION;
     struct timespec deadline;
-    wb_timeout_deadline(DelayInterval, &deadline);
+    int timed = wb_timeout_deadline(DelayInterval, &deadline);
+    if (Alertable && wb_cur_thread) {           /* SleepEx(..., TRUE): wake up for APCs */
+        NTSTATUS st = STATUS_SUCCESS;
+        pthread_mutex_lock(&wb_disp_lock);
+        for (;;) {
+            if (wb_apc_pending_locked()) { st = STATUS_USER_APC; break; }
+            if (wb_disp_wait_until(timed ? &deadline : NULL) == ETIMEDOUT) break;
+        }
+        pthread_mutex_unlock(&wb_disp_lock);
+        return st;
+    }
     while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL) == EINTR) {}
     return STATUS_SUCCESS;
 }

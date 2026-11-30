@@ -14,6 +14,7 @@ K32 BOOL CloseHandle(HANDLE h)
 static DWORD wait_result(NTSTATUS st)
 {
     if (st == STATUS_TIMEOUT) return WAIT_TIMEOUT;
+    if (st == STATUS_USER_APC) { NtTestAlert(); return WAIT_IO_COMPLETION; }
     if (NT_SUCCESS(st)) return (DWORD)st;   /* WAIT_OBJECT_0 + i / WAIT_ABANDONED + i */
     k32_fail(st);
     return WAIT_FAILED;

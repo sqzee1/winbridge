@@ -107,7 +107,11 @@ K32 BOOL FlsFree(DWORD i)
 
 K32 PVOID FlsGetValue(DWORD i)          { return TlsGetValue(i); }
 K32 BOOL  FlsSetValue(DWORD i, PVOID v) { return TlsSetValue(i, v); }
-K32 BOOL  IsThreadAFiber(void)          { return FALSE; }
+K32 BOOL  IsThreadAFiber(void)
+{
+    void *f = *(void **)(k32_teb() + 0x20);         /* NtTib.FiberData; 0x1E00 = not a fiber */
+    return f && f != (void *)(uintptr_t)0x1E00;
+}
 
 /* kernel32 DLL_THREAD_DETACH: run the callbacks of this thread's values */
 void k32_fls_thread_detach(void)

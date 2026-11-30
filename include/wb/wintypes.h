@@ -49,6 +49,7 @@ typedef struct {
 #define WAIT_OBJECT_0        0x00000000u
 #define WAIT_ABANDONED       0x00000080u
 #define WAIT_TIMEOUT         0x00000102u
+#define WAIT_IO_COMPLETION        0x000000C0
 #define WAIT_FAILED          0xFFFFFFFFu
 #define STILL_ACTIVE         0x00000103u
 #define TLS_OUT_OF_INDEXES   0xFFFFFFFFu

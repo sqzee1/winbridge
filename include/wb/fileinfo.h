@@ -64,7 +64,9 @@ enum {
     FileModeInformation = 16, FileAllInformation = 18, FileAllocationInformation = 19,
     FileEndOfFileInformation = 20, FileNetworkOpenInformation = 34, FileAttributeTagInformation = 35,
     FileIdBothDirectoryInformation = 37, FileIdFullDirectoryInformation = 38,
-    FileDispositionInformationEx = 64,
+    FileNormalizedNameInformation = 48, FileDispositionInformationEx = 64,
+    /* private: the full DOS path with its drive letter (GetFinalPathNameByHandleW) */
+    FileWbDosPathInformation = 0x5742,
 };
 
 enum {
@@ -140,6 +142,17 @@ typedef struct {
     ULONG_PTR ActiveProcessorsAffinityMask;
     uint8_t   NumberOfProcessors;
 } SYSTEM_BASIC_INFORMATION;
+
+#define SystemProcessInformation               5
+#define SystemProcessorPerformanceInformation  8
+#define SystemLogicalProcessorInformation      73
+/* private class (outside the range Windows uses): physical memory and commit
+ * for GlobalMemoryStatusEx, read from the host's /proc/meminfo */
+#define SystemWbMemoryInformation              0x57420001
+
+typedef struct {
+    uint64_t TotalPhys, AvailPhys, TotalCommit, AvailCommit;
+} WB_MEMORY_INFORMATION;
 
 /* ---- KUSER_SHARED_DATA (fixed at 0x7FFE0000 in every process) ---- */
 #define KUSER_SHARED_DATA_ADDR   0x7FFE0000ULL

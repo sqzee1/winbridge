@@ -42,6 +42,8 @@ EXPORTS
     ; ---- threads / process ----
     RtlExitUserProcess
     RtlExitUserThread
+    NtTestAlert
+    ZwTestAlert = NtTestAlert
     RtlGetCurrentPeb
     RtlGetProcessHeaps
 

@@ -98,8 +98,12 @@ K32 void Sleep(DWORD ms)
 
 K32 DWORD SleepEx(DWORD ms, BOOL alertable)
 {
-    (void)alertable;
-    Sleep(ms);
+    if (!alertable) { Sleep(ms); return 0; }
+    LARGE_INTEGER t;
+    NTSTATUS st;
+    do st = NtDelayExecution(TRUE, k32_timeout(ms == INFINITE ? 0x7FFFFFFF : ms, &t));
+    while (st != STATUS_USER_APC && ms == INFINITE);
+    if (st == STATUS_USER_APC) { NtTestAlert(); return WAIT_IO_COMPLETION; }
     return 0;
 }
 

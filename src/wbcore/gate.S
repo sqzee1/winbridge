@@ -24,7 +24,12 @@ wb_gate_entry:
     mov     %rsp, %rbp
     push    %rdi
     push    %rsi                /* aligned again */
-    sub     $192, %rsp          /* 32 regargs + 160 xmm6-15; stays aligned */
+    sub     $240, %rsp          /* 32 regargs + 160 xmm6-15 + 48 rbx/r12-r15; stays aligned */
+    mov     %rbx, 192(%rsp)     /* the caller's nonvolatiles, for NtGetContextThread */
+    mov     %r12, 200(%rsp)     /* on a thread suspended inside a service (thread.c) */
+    mov     %r13, 208(%rsp)
+    mov     %r14, 216(%rsp)
+    mov     %r15, 224(%rsp)
 
     movaps  %xmm6,   32(%rsp)
     movaps  %xmm7,   48(%rsp)
@@ -58,7 +63,7 @@ wb_gate_entry:
     movaps  160(%rsp), %xmm14
     movaps  176(%rsp), %xmm15
 
-    add     $192, %rsp
+    add     $240, %rsp
     pop     %rsi
     pop     %rdi
     pop     %rbp

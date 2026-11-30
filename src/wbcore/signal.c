@@ -26,6 +26,10 @@
 #include <sys/mman.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <errno.h>
+#include <linux/futex.h>
+#include <stdatomic.h>
+#include <sys/syscall.h>
 
 void *wb_ki_user_exception_dispatcher;   /* ntdll export, set at boot */
 
@@ -152,6 +156,107 @@ static void handler(int sig, siginfo_t *si, void *ucv)
     g[REG_EFL] &= ~(greg_t)0x400;   /* clear DF, both ABIs expect it */
 }
 
+/* ---------------- thread suspension (SuspendThread / GetThreadContext) ----------------
+ *
+ * NtSuspendThread sends wb_suspend_signal() to the thread. The handler
+ * records where it found the thread and the matching CONTEXT:
+ *   - in PE code: the interrupted registers; it parks right here, in the
+ *     handler, until the suspend count drops to zero (PE code holds no
+ *     host locks, so this is safe);
+ *   - inside a service: the registers the service was entered with (the
+ *     gate frame); it keeps running and parks when the service returns
+ *     (dispatch.c), so a thread blocked in a wait stays where it is;
+ *   - anywhere else in host code (thread start/exit): nothing usable, the
+ *     suspender tries again a little later.
+ */
+
+static int susp_sig;
+
+int wb_suspend_signal(void) { return susp_sig; }
+
+static void futex_wait_u32(_Atomic uint32_t *w, uint32_t v)
+{
+    syscall(SYS_futex, (uint32_t *)w, FUTEX_WAIT_PRIVATE, v, NULL, NULL, 0);
+}
+
+static void ctx_common(CONTEXT *c)
+{
+    c->ContextFlags = CONTEXT_FULL | CONTEXT_SEGMENTS;
+    c->SegCs = 0x33; c->SegSs = c->SegDs = c->SegEs = c->SegGs = 0x2b; c->SegFs = 0x53;
+}
+
+/* gate.S frame: regs[0..3] = rcx(r10) rdx r8 r9, +32 xmm6-15, +192 rbx r12-r15,
+ * +240 rsi, +248 rdi, +256 rbp, +264 return address; the caller's rsp
+ * after the return is +272. */
+void wb_context_from_gate(void *ctx, const uint64_t *regs)
+{
+    CONTEXT *c = ctx;
+    const uint8_t *b = (const uint8_t *)regs;
+    memset(c, 0, sizeof *c);
+    ctx_common(c);
+    c->Rcx = regs[0]; c->Rdx = regs[1]; c->R8 = regs[2]; c->R9 = regs[3]; c->R10 = regs[0];
+    memcpy(&c->Rbx, b + 192, 8);
+    memcpy(&c->R12, b + 200, 8); memcpy(&c->R13, b + 208, 8);
+    memcpy(&c->R14, b + 216, 8); memcpy(&c->R15, b + 224, 8);
+    memcpy(&c->Rsi, b + 240, 8); memcpy(&c->Rdi, b + 248, 8);
+    memcpy(&c->Rbp, b + 256, 8); memcpy(&c->Rip, b + 264, 8);
+    c->Rsp = (uint64_t)(uintptr_t)(b + 272);
+    c->EFlags = 0x202;
+    c->MxCsr = c->FltSave.MxCsr = 0x1f80;
+    c->FltSave.ControlWord = 0x27f;
+    for (int i = 0; i < 10; i++) memcpy(&c->FltSave.XmmRegisters[6 + i], b + 32 + 16 * i, 16);
+}
+
+void wb_context_from_ucontext(void *ctx, const void *ucv)
+{
+    CONTEXT *c = ctx;
+    const ucontext_t *uc = ucv;
+    const greg_t *g = uc->uc_mcontext.gregs;
+    memset(c, 0, sizeof *c);
+    ctx_common(c);
+    c->Rax = (uint64_t)g[REG_RAX]; c->Rcx = (uint64_t)g[REG_RCX];
+    c->Rdx = (uint64_t)g[REG_RDX]; c->Rbx = (uint64_t)g[REG_RBX];
+    c->Rsp = (uint64_t)g[REG_RSP]; c->Rbp = (uint64_t)g[REG_RBP];
+    c->Rsi = (uint64_t)g[REG_RSI]; c->Rdi = (uint64_t)g[REG_RDI];
+    c->R8  = (uint64_t)g[REG_R8];  c->R9  = (uint64_t)g[REG_R9];
+    c->R10 = (uint64_t)g[REG_R10]; c->R11 = (uint64_t)g[REG_R11];
+    c->R12 = (uint64_t)g[REG_R12]; c->R13 = (uint64_t)g[REG_R13];
+    c->R14 = (uint64_t)g[REG_R14]; c->R15 = (uint64_t)g[REG_R15];
+    c->Rip = (uint64_t)g[REG_RIP];
+    c->EFlags = (uint32_t)g[REG_EFL];
+    if (uc->uc_mcontext.fpregs) {
+        memcpy(&c->FltSave, uc->uc_mcontext.fpregs, sizeof c->FltSave);
+        c->MxCsr = c->FltSave.MxCsr;
+    }
+}
+
+static void susp_handler(int sig, siginfo_t *si, void *ucv)
+{
+    (void)sig; (void)si;
+    wb_object *t = wb_cur_thread;
+    if (!t) return;
+    int saved = errno;
+    uint32_t req = atomic_load(&t->u.thread.susp_req);
+    if (wb_gate_regs) {
+        if (t->u.thread.susp_ctx) wb_context_from_gate(t->u.thread.susp_ctx, wb_gate_regs);
+        t->u.thread.susp_state = WB_SUSP_SERVICE;
+    } else if (t->u.thread.entered) {
+        if (t->u.thread.susp_ctx) wb_context_from_ucontext(t->u.thread.susp_ctx, ucv);
+        t->u.thread.susp_state = WB_SUSP_PE;
+    } else {
+        t->u.thread.susp_state = WB_SUSP_HOST;
+    }
+    int park = t->u.thread.susp_state == WB_SUSP_PE;
+    atomic_store(&t->u.thread.susp_ack, req);
+    syscall(SYS_futex, (uint32_t *)&t->u.thread.susp_ack, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
+    if (park) {
+        uint32_t n;
+        while ((n = __atomic_load_n(&t->u.thread.suspend_count, __ATOMIC_ACQUIRE)) != 0)
+            futex_wait_u32((_Atomic uint32_t *)&t->u.thread.suspend_count, n);
+    }
+    errno = saved;
+}
+
 int wb_signal_thread_init(void)
 {
     stack_t ss;
@@ -169,8 +274,16 @@ int wb_signal_init(void)
     sa.sa_sigaction = handler;
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&sa.sa_mask);
+    susp_sig = SIGRTMIN + 3;
+    sigaddset(&sa.sa_mask, susp_sig);           /* no suspension in the middle of dispatching a fault */
     static const int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };
     for (size_t i = 0; i < sizeof sigs / sizeof *sigs; i++)
         if (sigaction(sigs[i], &sa, NULL) != 0) return -1;
-    return 0;
+
+    struct sigaction ss;
+    memset(&ss, 0, sizeof ss);
+    ss.sa_sigaction = susp_handler;
+    ss.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+    sigemptyset(&ss.sa_mask);
+    return sigaction(susp_sig, &ss, NULL);
 }

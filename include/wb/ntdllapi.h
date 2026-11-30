@@ -171,6 +171,8 @@ NTDLL_API NTSTATUS LdrFindEntryForAddress(PVOID Address, LDR_DATA_TABLE_ENTRY **
 /* ---- threads / process ---- */
 NTDLL_API __attribute__((noreturn)) void RtlExitUserThread(NTSTATUS status);
 NTDLL_API __attribute__((noreturn)) void RtlExitUserProcess(NTSTATUS status);
+/* runs the APCs queued to this thread (NtQueueApcThread, timer routines) */
+NTDLL_API NTSTATUS NtTestAlert(void);
 
 #ifdef __cplusplus
 }

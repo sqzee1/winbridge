@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 int wb_trace;
+__thread const uint64_t *wb_gate_regs;
 static atomic_ulong stub_calls[WB_NTSVC_COUNT];
 
 uint64_t wb_dispatch(uint32_t num, const uint64_t *regs, const uint64_t *stack);
@@ -26,7 +27,11 @@ uint64_t wb_dispatch(uint32_t num, const uint64_t *regs, const uint64_t *stack)
 
     if (s->stub) atomic_fetch_add(&stub_calls[num], 1);
 
+    const uint64_t *prev = wb_gate_regs;
+    wb_gate_regs = regs;
     NTSTATUS st = s->fn(a);
+    wb_thread_service_exit();            /* SuspendThread while inside the service: park now */
+    wb_gate_regs = prev;
 
     if (wb_trace || (s->stub && getenv("WB_STUBS"))) {
         fprintf(stderr, "[gate] %s(", s->name);

@@ -391,11 +391,11 @@ NTSTATUS wb_NtFlushBuffersFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock
 /* ------------------------------------------------------------------ */
 /* information                                                         */
 
-static NTSTATUS dos_name_of(const wb_object *o, WCHAR *out, ULONG cap_chars, ULONG *chars)
+static NTSTATUS dos_name_of(const wb_object *o, WCHAR *out, ULONG cap_chars, ULONG *chars, int with_drive)
 {
     char dos[PATH_MAX];
     if (!o->u.file.path || wb_unix_to_dos_path(o->u.file.path, dos, sizeof dos) < 0) return STATUS_INVALID_PARAMETER;
-    int n = wb_utf8_to_utf16(dos + 2, out, cap_chars);   /* without "C:" */
+    int n = wb_utf8_to_utf16(with_drive ? dos : dos + 2, out, cap_chars);   /* normally without "C:" */
     if (n < 0) return STATUS_BUFFER_OVERFLOW;
     *chars = (ULONG)n;
     return STATUS_SUCCESS;
@@ -456,11 +456,13 @@ NTSTATUS wb_NtQueryInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusB
         ((ULONG *)FileInformation)[0] = f.attrs;
         ((ULONG *)FileInformation)[1] = 0;
         break;
-    case FileNameInformation: {
+    case FileNameInformation:
+    case FileNormalizedNameInformation:
+    case FileWbDosPathInformation: {
         if (Length < 4) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
         WCHAR name[1024];
         ULONG chars;
-        st = dos_name_of(o, name, 1024, &chars);
+        st = dos_name_of(o, name, 1024, &chars, FileInformationClass == FileWbDosPathInformation);
         if (!NT_SUCCESS(st)) break;
         ULONG bytes = chars * 2;
         *(ULONG *)FileInformation = bytes;

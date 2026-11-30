@@ -640,3 +640,20 @@ ADV LSTATUS RegNotifyChangeKeyValue(HKEY key, BOOL subtree, DWORD filter, HANDLE
     if (async && !event) return ERROR_INVALID_PARAMETER;
     return async ? ERROR_SUCCESS : ERROR_CALL_NOT_IMPLEMENTED;
 }
+
+/* only the local registry exists: a NULL or empty machine name gives the key back */
+ADV LSTATUS RegConnectRegistryW(LPCWSTR machine, HKEY key, PHKEY out)
+{
+    if (!out) return ERROR_INVALID_PARAMETER;
+    if (machine && machine[0]) { *out = NULL; return 53; }   /* ERROR_BAD_NETPATH */
+    if (predef_index(key) < 0) { *out = NULL; return ERROR_INVALID_HANDLE; }
+    *out = key;
+    return ERROR_SUCCESS;
+}
+
+ADV LSTATUS RegConnectRegistryA(LPCSTR machine, HKEY key, PHKEY out)
+{
+    if (!out) return ERROR_INVALID_PARAMETER;
+    if (machine && machine[0]) { *out = NULL; return 53; }
+    return RegConnectRegistryW(NULL, key, out);
+}

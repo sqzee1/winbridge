@@ -91,3 +91,70 @@ K32 BOOL ReadConsoleA(HANDLE h, LPVOID buf, DWORD chars, LPDWORD read, LPVOID ct
     (void)ctl;
     return ReadFile(h, buf, chars, read, NULL);
 }
+
+/* ---- cursor and fills: an ANSI terminal has no readable screen buffer ---- */
+
+typedef struct { DWORD dwSize; BOOL bVisible; } CONSOLE_CURSOR_INFO;
+
+static BOOL cursor_visible = TRUE;
+
+K32 BOOL GetConsoleCursorInfo(HANDLE h, CONSOLE_CURSOR_INFO *info)
+{
+    if (!is_console(h)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    info->dwSize = 25;
+    info->bVisible = cursor_visible;
+    return TRUE;
+}
+
+K32 BOOL SetConsoleCursorInfo(HANDLE h, const CONSOLE_CURSOR_INFO *info)
+{
+    if (!is_console(h)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (!info || info->dwSize < 1 || info->dwSize > 100) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    cursor_visible = !!info->bVisible;
+    static const char show[] = "\x1b[?25h", hide[] = "\x1b[?25l";
+    return WriteFile(h, cursor_visible ? show : hide, 6, NULL, NULL);
+}
+
+K32 BOOL SetConsoleCursorPosition(HANDLE h, COORD pos)
+{
+    if (!is_console(h)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (pos.X < 0 || pos.Y < 0) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    char seq[32];
+    int n = 0, v;
+    char digits[8];
+    seq[n++] = 0x1B; seq[n++] = '[';
+    v = pos.Y + 1; int k = 0; do digits[k++] = (char)('0' + v % 10); while ((v /= 10)); while (k) seq[n++] = digits[--k];
+    seq[n++] = ';';
+    v = pos.X + 1; k = 0; do digits[k++] = (char)('0' + v % 10); while ((v /= 10)); while (k) seq[n++] = digits[--k];
+    seq[n++] = 'H';
+    return WriteFile(h, seq, (DWORD)n, NULL, NULL);
+}
+
+K32 BOOL FillConsoleOutputCharacterW(HANDLE h, WCHAR ch, DWORD len, COORD pos, LPDWORD written)
+{
+    (void)ch; (void)pos;
+    if (!is_console(h)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (written) *written = len;
+    return TRUE;
+}
+
+K32 BOOL FillConsoleOutputCharacterA(HANDLE h, char ch, DWORD len, COORD pos, LPDWORD written)
+{
+    return FillConsoleOutputCharacterW(h, (WCHAR)(unsigned char)ch, len, pos, written);
+}
+
+K32 BOOL FillConsoleOutputAttribute(HANDLE h, WORD attr, DWORD len, COORD pos, LPDWORD written)
+{
+    (void)attr; (void)pos;
+    if (!is_console(h)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (written) *written = len;
+    return TRUE;
+}
+
+K32 BOOL WriteConsoleInputW(HANDLE h, LPCVOID records, DWORD len, LPDWORD written)
+{
+    (void)records;
+    if (!is_console(h)) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (written) *written = len;                   /* no input buffer to receive them */
+    return TRUE;
+}

@@ -507,3 +507,77 @@ TzSpecificLocalTimeToSystemTime
 UnlockFileEx
 WTSGetActiveConsoleSessionId
 WriteFileEx
+
+; ---- phase 9a: thread control, APCs, timers, fibers (thread_ext.c) ----
+CancelWaitableTimer
+ConvertFiberToThread
+ConvertThreadToFiber
+ConvertThreadToFiberEx
+CreateFiber
+CreateFiberEx
+CreateWaitableTimerA
+CreateWaitableTimerExW
+CreateWaitableTimerW
+DebugBreak
+DeleteFiber
+FlushInstructionCache
+GetCurrentThreadStackLimits
+GetThreadContext
+OpenThread
+OpenWaitableTimerW
+PrefetchVirtualMemory
+QueueUserAPC
+SetThreadAffinityMask
+SetThreadStackGuarantee
+SetWaitableTimer
+SetWaitableTimerEx
+SuspendThread
+SwitchToFiber
+; ---- phase 9a: system and process information ----
+CreateToolhelp32Snapshot
+GetActiveProcessorCount
+GetActiveProcessorGroupCount
+GetLogicalProcessorInformation
+GetMaximumProcessorCount
+GetMaximumProcessorGroupCount
+GetPhysicallyInstalledSystemMemory
+GetSystemPowerStatus
+GlobalMemoryStatusEx
+K32GetModuleFileNameExA
+K32GetModuleFileNameExW
+K32GetProcessImageFileNameA
+K32GetProcessImageFileNameW
+K32GetProcessMemoryInfo
+MulDiv
+Process32First
+Process32FirstW
+Process32Next
+Process32NextW
+SetSearchPathMode
+Thread32First
+Thread32Next
+; ---- phase 9a: files, console, locale, time ----
+FillConsoleOutputAttribute
+FillConsoleOutputCharacterA
+FillConsoleOutputCharacterW
+FindNLSStringEx
+GetConsoleCursorInfo
+GetDiskFreeSpaceExA
+GetDynamicTimeZoneInformation
+GetFinalPathNameByHandleA
+GetFinalPathNameByHandleW
+GetNamedPipeHandleStateA
+GetNamedPipeHandleStateW
+ReadDirectoryChangesW
+ReplaceFileA
+ReplaceFileW
+SetConsoleCursorInfo
+SetConsoleCursorPosition
+WriteConsoleInputW
+; ---- forwarders to advapi32, as on Windows ----
+RegCloseKey = advapi32.RegCloseKey
+RegOpenKeyExA = advapi32.RegOpenKeyExA
+RegOpenKeyExW = advapi32.RegOpenKeyExW
+RegQueryValueExA = advapi32.RegQueryValueExA
+RegQueryValueExW = advapi32.RegQueryValueExW
+SystemFunction036 = advapi32.SystemFunction036

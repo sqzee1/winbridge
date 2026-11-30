@@ -20,7 +20,8 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
              src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c \
-             src/wbcore/win_vk.c src/wbcore/iocp.c src/wbcore/sock.c src/wbcore/netinfo.c src/wbcore/crypto.c src/wbcore/audio.c
+             src/wbcore/win_vk.c src/wbcore/iocp.c src/wbcore/sock.c src/wbcore/netinfo.c src/wbcore/crypto.c src/wbcore/audio.c \
+             src/wbcore/timer.c src/wbcore/thread_ctl.c src/wbcore/sysinfo.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -65,7 +66,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe \
              $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe \
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
-             $(BUILD)/tests/audio_basic.exe
+             $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -414,6 +415,10 @@ $(BUILD)/tests/reg_basic.exe: tests/reg_basic.c $(LIB)/libadvapi32.a $(LIB)/libk
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
 
 $(BUILD)/tests/proc_basic.exe: tests/proc_basic.c $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
+
+$(BUILD)/tests/thread_ext.exe: tests/thread_ext.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
 

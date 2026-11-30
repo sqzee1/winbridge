@@ -10,6 +10,7 @@
 __declspec(dllimport) DWORD GetEnvironmentVariableW(LPCWSTR, LPWSTR, DWORD);
 __declspec(dllimport) void  SetLastError(DWORD);
 __declspec(dllimport) DWORD GetCurrentProcessId(void);
+__declspec(dllimport) HANDLE GetProcessHeap(void);
 
 typedef struct { DWORD LowPart; LONG HighPart; } LUID;
 
@@ -56,4 +57,55 @@ ADV BOOL AllocateLocallyUniqueId(LUID *luid)
     luid->LowPart = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
     luid->HighPart = (LONG)GetCurrentProcessId();
     return TRUE;
+}
+
+/* ---------------- event log ----------------
+ * There is no event log service: sources open and reports are accepted and
+ * dropped (WB_DEBUG shows nothing either; they are diagnostics for admins). */
+
+#define EVENTLOG_MAGIC 0x45764C67u
+
+ADV HANDLE RegisterEventSourceW(LPCWSTR server, LPCWSTR source)
+{
+    (void)source;
+    if (server && server[0]) { SetLastError(53); return NULL; }   /* ERROR_BAD_NETPATH */
+    DWORD *h = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(DWORD));
+    if (!h) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return NULL; }
+    *h = EVENTLOG_MAGIC;
+    return h;
+}
+
+ADV HANDLE RegisterEventSourceA(LPCSTR server, LPCSTR source)
+{
+    (void)source;
+    if (server && server[0]) { SetLastError(53); return NULL; }
+    return RegisterEventSourceW(NULL, NULL);
+}
+
+static BOOL eventlog_ok(HANDLE h)
+{
+    if (!h || *(DWORD *)h != EVENTLOG_MAGIC) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    return TRUE;
+}
+
+ADV BOOL DeregisterEventSource(HANDLE h)
+{
+    if (!eventlog_ok(h)) return FALSE;
+    *(DWORD *)h = 0;
+    RtlFreeHeap(GetProcessHeap(), 0, h);
+    return TRUE;
+}
+
+ADV BOOL ReportEventW(HANDLE h, WORD type, WORD category, DWORD id, PVOID sid, WORD nstrings, DWORD size,
+                      LPCWSTR *strings, LPVOID data)
+{
+    (void)type; (void)category; (void)id; (void)sid; (void)nstrings; (void)size; (void)strings; (void)data;
+    return eventlog_ok(h);
+}
+
+ADV BOOL ReportEventA(HANDLE h, WORD type, WORD category, DWORD id, PVOID sid, WORD nstrings, DWORD size,
+                      LPCSTR *strings, LPVOID data)
+{
+    (void)type; (void)category; (void)id; (void)sid; (void)nstrings; (void)size; (void)strings; (void)data;
+    return eventlog_ok(h);
 }

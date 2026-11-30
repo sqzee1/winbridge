@@ -91,6 +91,7 @@ static int is_signaled(wb_object *o)
     case WB_OBJ_THREAD:    return o->u.thread.remote ? o->u.thread.remote->u.process.exited : o->u.thread.exited;
     case WB_OBJ_PROCESS:   return o->u.process.exited;
     case WB_OBJ_IOCP:      return o->u.iocp.count > 0;
+    case WB_OBJ_TIMER:     return o->u.timer.signaled;
     default:               return 0;
     }
 }
@@ -108,6 +109,9 @@ static void satisfy(wb_object *o)
     case WB_OBJ_SEMAPHORE:
         o->u.sem.count--;
         break;
+    case WB_OBJ_TIMER:
+        if (!o->u.timer.manual) o->u.timer.signaled = 0;
+        break;
     default:
         break;
     }
@@ -117,10 +121,10 @@ static int waitable(wb_object *o)
 {
     return o->type == WB_OBJ_EVENT || o->type == WB_OBJ_MUTANT ||
            o->type == WB_OBJ_SEMAPHORE || o->type == WB_OBJ_THREAD || o->type == WB_OBJ_PROCESS ||
-           o->type == WB_OBJ_IOCP;
+           o->type == WB_OBJ_IOCP || o->type == WB_OBJ_TIMER;
 }
 
-static NTSTATUS wait_local(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
+static NTSTATUS wait_local(wb_object **objs, ULONG n, int wait_all, int alertable, const LARGE_INTEGER *timeout)
 {
     struct timespec deadline;
     int has_deadline = wb_timeout_deadline(timeout, &deadline);
@@ -145,6 +149,7 @@ static NTSTATUS wait_local(wb_object **objs, ULONG n, int wait_all, const LARGE_
                 break;
             }
         }
+        if (alertable && wb_apc_pending_locked()) { st = STATUS_USER_APC; break; }
         if (wb_disp_wait_until(has_deadline ? &deadline : NULL) == ETIMEDOUT) {
             st = STATUS_TIMEOUT;
             break;
@@ -211,7 +216,7 @@ static NTSTATUS server_try(wb_object **objs, const ULONG *idx, ULONG k, int wait
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
+static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, int alertable, const LARGE_INTEGER *timeout)
 {
     struct timespec deadline;
     int has_deadline = wb_timeout_deadline(timeout, &deadline);
@@ -256,6 +261,7 @@ static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, const LARGE_
                 st = STATUS_WAIT_0 + (NTSTATUS)first_local;
             }
         }
+        if (st == STATUS_TIMEOUT && alertable && wb_apc_pending_locked()) st = STATUS_USER_APC;
         pthread_mutex_unlock(&wb_disp_lock);
         if (st != STATUS_TIMEOUT) break;
         if (futex_sleep(w, ns + 1, has_deadline ? &deadline : NULL) == ETIMEDOUT) { st = STATUS_TIMEOUT; break; }
@@ -264,21 +270,27 @@ static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, const LARGE_
     return st;
 }
 
-static NTSTATUS wait_objects(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
+static NTSTATUS wait_objects(wb_object **objs, ULONG n, int wait_all, int alertable, const LARGE_INTEGER *timeout)
 {
+    /* an APC already queued wins over signaled objects, as on Windows */
+    if (alertable) {
+        pthread_mutex_lock(&wb_disp_lock);
+        int pending = wb_apc_pending_locked();
+        pthread_mutex_unlock(&wb_disp_lock);
+        if (pending) return STATUS_USER_APC;
+    }
     for (ULONG i = 0; i < n; i++)
-        if (objs[i]->sid > 0) return wait_mixed(objs, n, wait_all, timeout);
-    return wait_local(objs, n, wait_all, timeout);
+        if (objs[i]->sid > 0) return wait_mixed(objs, n, wait_all, alertable, timeout);
+    return wait_local(objs, n, wait_all, alertable, timeout);
 }
 
 NTSTATUS wb_NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
-    (void)Alertable; /* no APCs yet: alertable waits behave as non-alertable */
     NTSTATUS st;
     wb_object *o = wb_handle_ref(Handle, 0, &st);
     if (!o) return st;
     if (!waitable(o)) { wb_obj_release(o); return STATUS_OBJECT_TYPE_MISMATCH; }
-    st = wait_objects(&o, 1, 0, Timeout);
+    st = wait_objects(&o, 1, 0, Alertable, Timeout);
     wb_obj_release(o);
     return st;
 }
@@ -286,7 +298,6 @@ NTSTATUS wb_NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEG
 NTSTATUS wb_NtWaitForMultipleObjects(ULONG Count, PHANDLE Handles, WAIT_TYPE WaitType,
                                      BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
-    (void)Alertable;
     if (Count == 0 || Count > MAX_WAIT_OBJECTS) return STATUS_INVALID_PARAMETER_1;
     if (WaitType != WaitAll && WaitType != WaitAny) return STATUS_INVALID_PARAMETER;
 
@@ -299,7 +310,7 @@ NTSTATUS wb_NtWaitForMultipleObjects(ULONG Count, PHANDLE Handles, WAIT_TYPE Wai
         if (!waitable(objs[got])) { wb_obj_release(objs[got]); st = STATUS_OBJECT_TYPE_MISMATCH; break; }
     }
     if (got == Count)
-        st = wait_objects(objs, Count, WaitType == WaitAll, Timeout);
+        st = wait_objects(objs, Count, WaitType == WaitAll, Alertable, Timeout);
     for (ULONG i = 0; i < got; i++) wb_obj_release(objs[i]);
     return st;
 }

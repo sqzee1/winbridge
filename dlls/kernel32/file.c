@@ -586,3 +586,99 @@ K32 BOOL FindNextFileA(HANDLE h, WIN32_FIND_DATAA *data)
     find_w_to_a(&wd, data);
     return TRUE;
 }
+
+/* ---------------- final path, replace, change notifications ---------------- */
+
+#define VOLUME_NAME_DOS  0x0
+#define VOLUME_NAME_GUID 0x1
+#define VOLUME_NAME_NT   0x2
+#define VOLUME_NAME_NONE 0x4
+
+DWORD k32_nt_device_path(const WCHAR *dos, WCHAR *out, DWORD cap);   /* thread_ext.c */
+
+K32 DWORD GetFinalPathNameByHandleW(HANDLE h, LPWSTR buf, DWORD size, DWORD flags)
+{
+    if (flags & ~0xFu) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
+    uint8_t info[4 + 1024 * 2];
+    IO_STATUS_BLOCK iosb;
+    NTSTATUS st = NtQueryInformationFile(h, &iosb, info, sizeof info - 2, FileWbDosPathInformation);
+    if (!NT_SUCCESS(st)) { k32_fail(st); return 0; }
+    ULONG chars = *(ULONG *)info / 2;
+    WCHAR *dos = (WCHAR *)(info + 4);
+    dos[chars] = 0;
+    WCHAR *out = k32_alloc(1100 * sizeof(WCHAR));
+    if (!out) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return 0; }
+    DWORD n = 0;
+    switch (flags & 0x7) {
+    case VOLUME_NAME_DOS:
+        out[0] = '\\'; out[1] = '\\'; out[2] = '?'; out[3] = '\\';
+        memcpy(out + 4, dos, (chars + 1) * sizeof(WCHAR));
+        n = chars + 4;
+        break;
+    case VOLUME_NAME_NT:
+        n = k32_nt_device_path(dos, out, 1100);
+        break;
+    case VOLUME_NAME_NONE:
+        n = chars > 2 ? chars - 2 : 0;
+        memcpy(out, dos + 2, (n + 1) * sizeof(WCHAR));
+        break;
+    default:                                         /* volume GUIDs: no volume manager */
+        break;
+    }
+    if (!n) SetLastError(ERROR_PATH_NOT_FOUND);
+    else if (n + 1 > size) n = n + 1;                /* required size, terminator included */
+    else memcpy(buf, out, (n + 1) * sizeof(WCHAR));
+    k32_free(out);
+    return n;
+}
+
+K32 DWORD GetFinalPathNameByHandleA(HANDLE h, LPSTR buf, DWORD size, DWORD flags)
+{
+    WCHAR w[1024];
+    DWORD n = GetFinalPathNameByHandleW(h, w, 1024, flags);
+    if (!n || n > 1024) return n;
+    int need = WideCharToMultiByte(CP_UTF8, 0, w, (int)n, NULL, 0, NULL, NULL);
+    if ((DWORD)need + 1 > size) return (DWORD)need + 1;
+    WideCharToMultiByte(CP_UTF8, 0, w, (int)n, buf, need, NULL, NULL);
+    buf[need] = 0;
+    return (DWORD)need;
+}
+
+#define ERROR_UNABLE_TO_MOVE_REPLACEMENT 1176
+
+/* ReplaceFile: the replaced file keeps its name and is backed up if asked;
+ * attributes and ACLs are not merged (the replacement's are kept). */
+K32 BOOL ReplaceFileW(LPCWSTR replaced, LPCWSTR replacement, LPCWSTR backup, DWORD flags, LPVOID excl, LPVOID res)
+{
+    (void)flags; (void)excl; (void)res;
+    if (!replaced || !replacement) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (GetFileAttributesW(replaced) == INVALID_FILE_ATTRIBUTES) { SetLastError(ERROR_FILE_NOT_FOUND); return FALSE; }
+    if (GetFileAttributesW(replacement) == INVALID_FILE_ATTRIBUTES) { SetLastError(ERROR_FILE_NOT_FOUND); return FALSE; }
+    if (backup && !MoveFileExW(replaced, backup, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) return FALSE;
+    if (!MoveFileExW(replacement, replaced, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+        SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+K32 BOOL ReplaceFileA(LPCSTR replaced, LPCSTR replacement, LPCSTR backup, DWORD flags, LPVOID excl, LPVOID res)
+{
+    WCHAR *a = replaced ? k32_a_to_w(replaced) : NULL, *b = replacement ? k32_a_to_w(replacement) : NULL;
+    WCHAR *c = backup ? k32_a_to_w(backup) : NULL;
+    BOOL r = ReplaceFileW(a, b, c, flags, excl, res);
+    k32_free(a); k32_free(b); k32_free(c);
+    return r;
+}
+
+/* Directory change notifications need a host watcher (inotify); until then
+ * this answers like a file system without them, which callers handle by
+ * polling. */
+K32 BOOL ReadDirectoryChangesW(HANDLE h, LPVOID buf, DWORD len, BOOL subtree, DWORD filter, LPDWORD ret,
+                               LPVOID overlapped, LPVOID completion)
+{
+    (void)h; (void)buf; (void)len; (void)subtree; (void)filter; (void)overlapped; (void)completion;
+    if (ret) *ret = 0;
+    SetLastError(ERROR_INVALID_FUNCTION);
+    return FALSE;
+}

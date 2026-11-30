@@ -1,0 +1,122 @@
+PASS  QueueUserAPC
+PASS  QueueUserAPC second
+PASS  non-alertable sleep runs no APC
+PASS  SleepEx alertable = WAIT_IO_COMPLETION
+PASS  both APCs ran, in one wait
+PASS  non-alertable wait keeps the APC
+PASS  alertable wait on unsignaled event runs it
+signaled event + pending APC: apc
+PASS  APC delivered at last
+PASS  WaitForMultipleObjectsEx alertable
+PASS  QueueUserAPC to another thread
+PASS  sleeping thread woke for its APC
+PASS  CreateWaitableTimerW manual
+PASS  new timer is unsignaled
+PASS  SetWaitableTimer relative
+PASS  not yet due
+PASS  manual timer fires
+PASS  manual timer stays signaled
+PASS  setting again resets the state
+PASS  CancelWaitableTimer
+PASS  cancelled timer never fires
+PASS  CreateWaitableTimerExW auto reset
+PASS  auto timer fires
+PASS  auto timer reset by the wait
+PASS  periodic timer with routine
+PASS  routine runs each period with its context
+PASS  no routine after cancel
+PASS  absolute due time in the past
+PASS  CreateWaitableTimerA
+PASS  SuspendThread first = 0
+PASS  SuspendThread second = 1
+PASS  suspended thread does not run
+PASS  GetThreadContext of suspended thread
+PASS  context has rip and rsp
+PASS  ContextFlags kept
+PASS  OpenThread by id
+PASS  opened handle names the same thread
+PASS  suspend count shared through both handles
+PASS  ResumeThread = 3
+PASS  ResumeThread = 2
+PASS  ResumeThread = 1
+PASS  ResumeThread on running thread = 0
+PASS  resumed thread runs again
+PASS  spinner exit code
+PASS  suspend a waiting thread
+PASS  context of a waiting thread
+PASS  suspended waiter does not return
+PASS  resumed waiter finishes
+PASS  CREATE_SUSPENDED count = 1
+PASS  resume back to 1
+PASS  OpenThread bad id fails
+PASS    ERROR_INVALID_PARAMETER
+PASS  SetThreadAffinityMask returns the old mask
+PASS  mask was applied
+PASS  GetCurrentThreadStackLimits brackets a local
+PASS  SetThreadStackGuarantee returns 0 first
+PASS  FlushInstructionCache
+PASS  thread is not a fiber yet
+PASS  ConvertThreadToFiber
+PASS  now a fiber
+PASS  GetFiberData of the main fiber
+PASS  converting twice fails
+PASS  CreateFiberEx
+PASS  fiber ran with its parameter
+PASS  back on the main fiber
+PASS  fiber resumed where it stopped
+PASS  locals survive switches
+PASS  ConvertFiberToThread
+PASS  no longer a fiber
+PASS  CreateToolhelp32Snapshot
+PASS  own process has threads
+PASS  own exe name
+PASS  own process listed
+PASS  process walk ends with ERROR_NO_MORE_FILES
+PASS  own thread listed
+PASS  ANSI process walk
+PASS  K32GetProcessMemoryInfo
+PASS  K32GetModuleFileNameExW = GetModuleFileNameW
+PASS  K32GetProcessImageFileNameA is a device path
+PASS  GetLogicalProcessorInformation sizing
+PASS  size is whole entries
+PASS  GetLogicalProcessorInformation
+PASS  cores and packages reported
+PASS  core masks cover every logical processor
+PASS  caches reported
+PASS  GetActiveProcessorCount
+PASS  GlobalMemoryStatusEx checks dwLength
+PASS  GlobalMemoryStatusEx
+PASS  physical memory
+PASS  commit limit >= physical
+PASS  128 TiB user address space
+PASS  available virtual
+PASS  GetPhysicallyInstalledSystemMemory
+PASS  GetSystemPowerStatus
+PASS  MulDiv 10*3/2
+PASS  MulDiv rounds 3.5 up
+MulDiv(-7,1,2) = -4
+MulDiv(7,-1,2) = -4
+PASS  MulDiv by zero = -1
+PASS  MulDiv overflow = -1
+PASS  MulDiv at the edge
+MulDiv(0x40000000,4,2) = -1
+PASS  FindNLSStringEx is case sensitive by default
+PASS  FIND_FROMSTART ignore case
+PASS  FIND_FROMEND
+PASS  FIND_STARTSWITH miss
+PASS  FIND_ENDSWITH
+PASS  empty source finds nothing
+FindNLSStringEx empty source error = 0
+PASS  dynamic time zone matches
+PASS  GetDiskFreeSpaceExA
+PASS  GetFinalPathNameByHandleW DOS
+PASS  small buffer returns the size with terminator
+PASS  VOLUME_NAME_NONE drops the drive
+PASS  VOLUME_NAME_NT is a device path
+PASS  ReplaceFileW
+PASS  replaced file has the new data
+PASS  backup has the old data
+PASS  replacement is gone
+PASS  replacing a missing file fails
+ReplaceFileW missing target error = 2
+thread_ext: all passed

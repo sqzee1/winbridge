@@ -92,11 +92,15 @@ def load_defs(root):
     have = {}
     paths = glob.glob(os.path.join(root, "*", "*.def"))
     # the Nt*/Zw* stubs come from spec/ntsvc.spec, not dlls/ntdll/ntdll.def
-    gen = os.path.join(os.path.dirname(os.path.abspath(root)), "build", "gen", "ntdll_services.def")
-    if os.path.exists(gen):
-        paths.append(gen)
+    gendir = os.path.join(os.path.dirname(os.path.abspath(root)), "build", "gen")
+    gen = os.path.join(gendir, "ntdll_services.def")
+    # generated export lists: Nt*/Zw* stubs, GL and Vulkan entry points
+    generated = {gen: "ntdll.dll",
+                 os.path.join(gendir, "opengl32_gl.def"): "opengl32.dll",
+                 os.path.join(gendir, "vulkan-1_vk.def"): "vulkan-1.dll"}
+    paths += [g for g in generated if os.path.exists(g)]
     for d in paths:
-        dll = "ntdll.dll" if d == gen else None
+        dll = generated.get(d)
         names = set()
         for line in open(d):
             w = line.split(";")[0].split()

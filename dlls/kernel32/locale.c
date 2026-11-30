@@ -912,3 +912,58 @@ K32 int GetCurrencyFormatW(LCID lcid, DWORD flags, LPCWSTR value, const CURRENCY
     if (!lcid_ok(lcid)) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
     return format_currency(value, f, buf, cap);
 }
+
+/* ---------------- FindNLSStringEx (ordinal, optionally case-insensitive) ---------------- */
+
+#define FIND_STARTSWITH       0x00100000
+#define FIND_ENDSWITH         0x00200000
+#define FIND_FROMSTART        0x00400000
+#define FIND_FROMEND          0x00800000
+
+static int nls_match(LPCWSTR s, LPCWSTR v, int n, BOOL icase)
+{
+    for (int i = 0; i < n; i++) {
+        WCHAR x = s[i], y = v[i];
+        if (icase) { x = RtlUpcaseUnicodeChar(x); y = RtlUpcaseUnicodeChar(y); }
+        if (x != y) return 0;
+    }
+    return 1;
+}
+
+K32 int FindNLSStringEx(LPCWSTR name, DWORD flags, LPCWSTR src, int nsrc, LPCWSTR val, int nval, int *found,
+                        PVOID ver, PVOID res, LPARAM sort)
+{
+    (void)ver; (void)sort;
+    if (!name_ok(name, 0) || !src || !val || nsrc < -1 || !nval || nval < -1 || res) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return -1;
+    }
+    if (nsrc < 0) nsrc = (int)wlen(src);
+    if (!nsrc) return -1;                            /* nothing to search: no error */
+    if (nval < 0) nval = (int)wlen(val);
+    BOOL icase = (flags & (NORM_IGNORECASE | LINGUISTIC_IGNORECASE)) != 0;
+    int pos = -1;
+    if (nval <= nsrc) {
+        switch (flags & (FIND_STARTSWITH | FIND_ENDSWITH | FIND_FROMSTART | FIND_FROMEND)) {
+        case FIND_STARTSWITH:
+            if (nls_match(src, val, nval, icase)) pos = 0;
+            break;
+        case FIND_ENDSWITH:
+            if (nls_match(src + nsrc - nval, val, nval, icase)) pos = nsrc - nval;
+            break;
+        case FIND_FROMEND:
+            for (int i = nsrc - nval; i >= 0 && pos < 0; i--) if (nls_match(src + i, val, nval, icase)) pos = i;
+            break;
+        case 0:
+        case FIND_FROMSTART:
+            for (int i = 0; i + nval <= nsrc && pos < 0; i++) if (nls_match(src + i, val, nval, icase)) pos = i;
+            break;
+        default:
+            SetLastError(ERROR_INVALID_FLAGS);
+            return -1;
+        }
+    }
+    if (pos >= 0 && found) *found = nval;
+    if (pos < 0) SetLastError(0);
+    return pos;
+}

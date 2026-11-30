@@ -197,3 +197,25 @@ K32 BOOL CallNamedPipeA(LPCSTR name, LPVOID in, DWORD in_size, LPVOID out, DWORD
     SetLastError(e);
     return r;
 }
+
+#define FILE_TYPE_PIPE 3
+
+K32 BOOL GetNamedPipeHandleStateW(HANDLE h, LPDWORD state, LPDWORD instances, LPDWORD max_collect,
+                                  LPDWORD collect_timeout, LPWSTR user, DWORD user_size)
+{
+    if (GetFileType(h) != FILE_TYPE_PIPE) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    if (state) *state = 0;                         /* PIPE_WAIT | PIPE_READMODE_BYTE */
+    if (instances) *instances = 1;
+    if (max_collect) *max_collect = 0;
+    if (collect_timeout) *collect_timeout = 0;
+    if (user && user_size) user[0] = 0;
+    return TRUE;
+}
+
+K32 BOOL GetNamedPipeHandleStateA(HANDLE h, LPDWORD state, LPDWORD instances, LPDWORD max_collect,
+                                  LPDWORD collect_timeout, LPSTR user, DWORD user_size)
+{
+    if (!GetNamedPipeHandleStateW(h, state, instances, max_collect, collect_timeout, NULL, 0)) return FALSE;
+    if (user && user_size) user[0] = 0;
+    return TRUE;
+}

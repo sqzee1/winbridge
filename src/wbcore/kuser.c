@@ -112,7 +112,8 @@ NTSTATUS wb_NtQuerySystemTime(PLARGE_INTEGER SystemTime)
 NTSTATUS wb_NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemInformation,
                                      ULONG SystemInformationLength, PULONG ReturnLength)
 {
-    if (SystemInformationClass != SystemBasicInformation) return STATUS_NOT_IMPLEMENTED;
+    if (SystemInformationClass != SystemBasicInformation)        /* sysinfo.c */
+        return wb_sysinfo_query(SystemInformationClass, SystemInformation, SystemInformationLength, ReturnLength);
     if (SystemInformationLength < sizeof(SYSTEM_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (!SystemInformation) return STATUS_ACCESS_VIOLATION;
     SYSTEM_BASIC_INFORMATION *b = SystemInformation;
