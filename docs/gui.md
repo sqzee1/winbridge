@@ -220,8 +220,8 @@ O `opengl32.dll` é uma DLL PE própria (`dlls/opengl32/`). O GL roda no host, n
   - `gl_host.c` (driver): um wrapper por assinatura distinta (460) que desempacota e chama a função nativa. O compilador de cada lado cuida da ABI (Windows x64 no thunk, System V no wrapper).
   - `opengl32_gl.def`: os exports.
   As entradas são resolvidas sob demanda com `eglGetProcAddress`. Funções que recebem callback (`glDebugMessageCallback` & cia.) não fazem nada, porque o host receberia uma função com ABI Windows.
-- **EGL.** Plataforma surfaceless do Mesa, `EGL_KHR_no_config_context` (qualquer contexto vale em qualquer janela, como pixel formats iguais no WGL). O framebuffer padrão de cada janela é um pbuffer do tamanho da área cliente, criado no primeiro `wglMakeCurrent`. Depois de um resize ele é recriado no `SwapBuffers`, valendo a partir do quadro seguinte.
-- **`SwapBuffers`.** Lê o pbuffer com `glReadPixels` (BGRA, linhas invertidas para top-down), preservando o estado de pack, o PBO, o read framebuffer e o read buffer do app. Copia o resultado para os pixels do top-level, na posição da janela (filhos também), e apresenta como qualquer quadro. A 7c-6 troca isso por `wl_subsurface`.
+- **EGL.** `EGL_KHR_no_config_context` (qualquer contexto vale em qualquer janela, como pixel formats iguais no WGL). O framebuffer padrão de cada janela nasce no primeiro `wglMakeCurrent`. Sem display, é um pbuffer do tamanho da área cliente na plataforma surfaceless do Mesa; com display, um `wl_subsurface` (7c-6).
+- **`SwapBuffers` em pbuffer.** Lê o pbuffer com `glReadPixels` (BGRA, linhas invertidas para top-down), preservando o estado de pack, o PBO, o read framebuffer e o read buffer do app. Copia o resultado para os pixels do top-level, na posição da janela (filhos também), e apresenta como qualquer quadro.
 - **WGL.**
   - Cinco pixel formats RGBA8:
     1. D24S8, double buffer
@@ -232,15 +232,36 @@ O `opengl32.dll` é uma DLL PE própria (`dlls/opengl32/`). O GL roda no host, n
   - O formato é por janela, no host, e não muda depois de definido.
   - Os `HGLRC` vêm de uma tabela do host; o contexto e o DC corrente são por thread.
   - `wglGetProcAddress` devolve NULL sem contexto corrente, como no Windows.
-  - Extensões: `WGL_ARB_extensions_string`, `WGL_EXT_extensions_string`, `WGL_ARB_create_context(_profile)` (core por padrão a partir do 3.2), `WGL_ARB_pixel_format`, `WGL_ARB_multisample` e `WGL_EXT_swap_control` (o intervalo é só guardado; o vsync vem na 7c-6).
+  - Extensões: `WGL_ARB_extensions_string`, `WGL_EXT_extensions_string`, `WGL_ARB_create_context(_profile)` (core por padrão a partir do 3.2), `WGL_ARB_pixel_format`, `WGL_ARB_multisample` e `WGL_EXT_swap_control` (vsync só com `WB_GL_VSYNC=1`, ver 7c-6).
   - `wglShareLists` recria o contexto de destino no grupo do de origem.
   - O gdi32 (`ChoosePixelFormat`, `DescribePixelFormat`, `SetPixelFormat`, `GetPixelFormat`, `SwapBuffers`) carrega o `opengl32` e chama os `wgl*`, como no Windows.
   - `WindowFromDC` passou a funcionar (export privado `WbGdiDCWindow`).
 - **Driver (`WB_GUI_VERSION` 6).** Ganhou `unix_call`.
 - **Limites.**
   - Cada chamada GL passa pelo gate de serviço: o custo é baixo, mas não zero.
-  - A leitura do pbuffer custa uma cópia por quadro (até a 7c-6).
+  - Sem display, a leitura do pbuffer custa uma cópia por quadro.
   - `wglUseFont*`, overlays e `wglCopyContext` não existem.
+
+### 7c-6: janelas GL como `wl_subsurface`, resize sincronizado
+
+Com display, o EGL usa a plataforma Wayland sobre o próprio `wl_display` do driver, e cada janela GL (top-level ou filha) vira um `wl_subsurface` do seu top-level com um `wl_egl_window`. O `eglSwapBuffers` apresenta direto, sem cópia. Sem display, ou com `WB_GL_READBACK=1`, fica o pbuffer da 7c-5.
+
+- **Subsurface** (`wb_wl_sub_*` em `src/gui/wayland.c`):
+  - modo sincronizado: o quadro GL só aparece no próximo commit do top-level;
+  - região de input vazia: mouse e teclado continuam no top-level, que já roteia para os HWND filhos;
+  - região opaca (configs sem alpha têm preferência, `EGL_EXT_present_opaque` quando existe);
+  - posição e recorte pelo `wp_viewporter`, na escala do top-level: a parte fora da área cliente do pai é cortada; sem nada visível, o subsurface sai da tela.
+- **Resize atômico.** Uma janela que muda de lugar ou tamanho (`SetWindowPos`) marca as janelas GL como desatualizadas. A thread com contexto corrente acerta o framebuffer na hora se foi ela que mudou o tamanho (o `MoveWindow` do filho no `WM_SIZE`), ou então no próximo `GetMessage`/`PeekMessage`, `SwapBuffers` ou `wglMakeCurrent`. Assim, o primeiro quadro desenhado depois do `WM_SIZE` já tem o tamanho novo:
+  - o subsurface só muda de tamanho e lugar (`wl_egl_window_resize` + viewport), sem recriar a superfície EGL;
+  - enquanto esse quadro não sai, o top-level segura o próprio present (no máximo 100 ms, `gl_waiting`);
+  - depois do swap, o driver faz commit do top-level só se o tamanho apresentado dele já é o do quadro. Senão, o próximo present do top-level leva o estado do subsurface junto. Pai e filho mudam de tamanho no mesmo quadro do compositor.
+- **DCs que duram.** Programas GL guardam o DC da janela para sempre (`CS_OWNDC`). O `wb_surface` ganhou um contador `layout`, que o host incrementa a cada mudança de posição, tamanho, visibilidade ou pai. Um DC de janela relê origem e região visível quando o contador muda. Antes, um DC guardado continuava recortado no tamanho da janela da hora do `GetDC`.
+- **Vsync.** O intervalo do `wglSwapIntervalEXT` vai para o host, por janela, mas só é aplicado com `WB_GL_VSYNC=1`. O padrão é 0, porque o Mesa espera o frame callback sem timeout e uma janela escondida travaria o `SwapBuffers`.
+- **Limites.**
+  - Com subsurface, os pixels GL não passam pelos pixels GDI da janela: `GetPixel`, `BitBlt` de um DC de janela e `PrintWindow` não enxergam o quadro GL (no Windows enxergam). Quem precisar disso pode usar `WB_GL_READBACK=1`.
+  - Uma janela GL coberta por uma irmã fica por cima dela: subsurfaces não recortam por z-order de HWND.
+  - O WSLg só foi exercitado com demo e captura do log (plataforma Wayland, 60 resizes sem travar). A conferência pixel a pixel no compositor fica para o CachyOS.
+  - `QOpenGLContext` do Qt não foi exercitado: o Studio desenha o viewport em D3D11, que vem na fase 8.
 
 ## Testes
 
@@ -263,6 +284,7 @@ O `opengl32.dll` é uma DLL PE própria (`dlls/opengl32/`). O GL roda no host, n
   - `wglChoosePixelFormatARB`, contexto 3.3 core;
   - `SwapBuffers` conferido com `GetPixel`.
   A saída esperada foi gravada rodando o mesmo `.exe` no Windows 11 nativo.
+- **Resize GL (7c-6).** `tests/gl_resize.c` tem 10 checks e roda no `make test`. Um top-level com um filho GL muda de tamanho 20 vezes. O `WM_SIZE` move o filho e desenha um quadro na hora (azul com borda verde de 1 px pelo scissor). Cada quadro confere os cantos e o centro no back buffer e na janela (`GetPixel` depois do `SwapBuffers`). Também cobre o filho redimensionado sozinho e o `wglMakeCurrent` depois de um resize. Resultado: zero quadros ruins, com saída igual à do Windows 11 nativo (lá, `GetPixel` espera até 100 ms pelo present assíncrono).
 - **Qt do Studio (7c).** `tests/qt_core.c` e `tests/qt_hello.c` rodam no `make test` quando há um Studio instalado (`STUDIO_DIR`, detectado em `/mnt/c/Users/*/AppData/Local/Roblox/Versions`); sem ele imprimem `SKIP`.
 - **Demo manual da 7b.** `tests/gui_demo7b.c`: moldura própria (arrastar a barra, duplo clique, bordas, botões), dois filhos sobrepostos com cursores próprios (mão, texto), popup no botão direito, Ctrl+C/Ctrl+V pelo clipboard e as formas do gdi32:
   ```sh

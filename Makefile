@@ -61,7 +61,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
              $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe \
-             $(BUILD)/tests/gl_basic.exe
+             $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -111,7 +111,7 @@ WL_PROTO := /usr/share/wayland-protocols
 GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
             $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c
 GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/egl.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
-GUI_PKGS := wayland-client wayland-cursor xkbcommon freetype2 fontconfig
+GUI_PKGS := wayland-client wayland-egl wayland-cursor xkbcommon freetype2 fontconfig
 
 $(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
 	@mkdir -p $(dir $@)
@@ -411,6 +411,6 @@ clean:
 
 -include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d) $(GDI32_OBJS:.o=.d) $(USER32_OBJS:.o=.d)
 
-$(BUILD)/tests/gl_basic.exe: tests/gl_basic.c $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+$(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a

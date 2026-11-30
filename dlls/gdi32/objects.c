@@ -621,21 +621,42 @@ static void dc_free_lists(gdiobj *o)
     o->u.dc.cbuf = NULL;
 }
 
+/* a window DC's surface, origin and visible region, from the window manager now */
+static int dc_load(gdiobj *o)
+{
+    const volatile uint32_t *gen = o->u.dc.surf ? o->u.dc.surf->layout : NULL;
+    uint32_t seen = gen ? *gen : 0;              /* read first: a change during the call is seen next time */
+    wb_surface_info si;
+    if (!NT_SUCCESS(NtUserGetSurface(o->u.dc.hwnd, &si))) return 0;
+    int n = si.nclip > WB_MAX_CLIP ? WB_MAX_CLIP : (int)si.nclip;
+    RECT *base = n ? rects_dup((const RECT *)si.clips, n) : NULL;
+    gdi_free(o->u.dc.base);
+    o->u.dc.surf = si.surface;
+    o->u.dc.org_x = si.org_x;
+    o->u.dc.org_y = si.org_y;
+    o->u.dc.base = base;
+    o->u.dc.nbase = base ? n : 0;
+    if (!gen && si.surface && si.surface->layout) seen = *si.surface->layout;
+    o->u.dc.layout = seen;
+    return 1;
+}
+
+/* window DCs live on (CS_OWNDC, GL programs keep one for good): catch up
+ * with moves, resizes and visibility changes since the DC last looked */
+void dc_refresh(gdiobj *o)
+{
+    if (o->u.dc.memory || !o->u.dc.hwnd || o->u.dc.has_paint) return;
+    wb_surface *s = o->u.dc.surf;
+    if (s && s->layout && *s->layout == o->u.dc.layout) return;
+    dc_load(o);
+}
+
 HDC WbGdiGetDC(HWND hwnd, const RECT *paint)
 {
     gdiobj *o = make(OBJ_DC);
     if (!o) return NULL;
     o->u.dc.hwnd = hwnd;
-    if (hwnd) {
-        wb_surface_info si;
-        if (!NT_SUCCESS(NtUserGetSurface(hwnd, &si))) { gdi_free(o); return NULL; }
-        o->u.dc.surf = si.surface;
-        o->u.dc.org_x = si.org_x;
-        o->u.dc.org_y = si.org_y;
-        int n = si.nclip > WB_MAX_CLIP ? WB_MAX_CLIP : (int)si.nclip;
-        o->u.dc.base = rects_dup((const RECT *)si.clips, n);
-        o->u.dc.nbase = o->u.dc.base ? n : 0;
-    }
+    if (hwnd && !dc_load(o)) { gdi_free(o); return NULL; }
     if (paint) { o->u.dc.paint = *paint; o->u.dc.has_paint = 1; }
     dc_defaults(o);
     return gdi_alloc(o);

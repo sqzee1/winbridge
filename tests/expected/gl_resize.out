@@ -1,0 +1,10 @@
+PASS  SetPixelFormat on the child
+PASS  wglCreateContext, wglMakeCurrent
+PASS  first frame at 120x90
+PASS  WM_SIZE drew one frame per size
+PASS  MoveWindow in WM_SIZE: the child has the new size
+PASS  every frame at the new size (back buffer corners and center)
+PASS  every frame shown at the new size (GetPixel after SwapBuffers)
+PASS  child resized alone: next frame at 77x55
+PASS  wglMakeCurrent after a resize
+PASS  made current after a resize: frame at 133x66

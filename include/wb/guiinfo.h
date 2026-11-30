@@ -36,6 +36,7 @@ typedef struct {
     wb_rect   dirty;           /* surface coordinates; empty = left >= right */
     uint32_t  generation;      /* bumped on resize */
     uint32_t  alpha;           /* 1: pixels carry premultiplied alpha (layered windows, ULW_ALPHA) */
+    const volatile uint32_t *layout;  /* bumped when any window moves, resizes, shows or hides: window DCs re-read their origin and clip */
 } wb_surface;
 
 /* NtUserGetSurface: where a window draws */

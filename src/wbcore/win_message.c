@@ -90,6 +90,7 @@ NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULO
     wb_msg *out = Msg;
     uint32_t tid = cur_tid();
     uint64_t hfilter = (uint64_t)Window;
+    gl_thread_sync();
     flush_thread(tid);
 
     for (;;) {

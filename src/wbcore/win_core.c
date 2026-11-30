@@ -18,6 +18,7 @@ uint8_t keystate[256];     /* bit 7 down, bit 0 toggled */
 uint32_t last_click_time, last_click_hwnd, last_click_msg;
 wb_point last_click_pt;
 int next_x = 100, next_y = 100;
+uint32_t win_layout = 1;          /* see wb_surface.layout */
 int win_hi = 1;            /* windows[] slots in use are below this */
 int64_t z_top, z_bottom;   /* z counters: new top-levels above, new children below */
 

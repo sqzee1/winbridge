@@ -58,6 +58,7 @@ int dc_view(gdiobj *dc, pixview *v, int *ox, int *oy, clipset *cs)
         cs->r[0] = (RECT){ 0, 0, v->w, v->h };
         cs->n = 1;
     } else {
+        dc_refresh(dc);
         wb_surface *s = dc->u.dc.surf;
         if (!s || !s->bits) return 0;
         v->bits = s->bits;

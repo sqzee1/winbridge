@@ -33,6 +33,7 @@ enum {
     WB_WGL_SWAP,               /* wb_wgl_current: hwnd */
     WB_WGL_SHARE,              /* wb_wgl_context: rc shares share's objects */
     WB_WGL_PROC,               /* wb_wgl_proc: does the host have it */
+    WB_WGL_SWAP_INTERVAL,      /* wb_wgl_current: rc = the interval, for the current window (7c-6) */
 };
 
 typedef struct {
@@ -70,6 +71,15 @@ enum {
     WB_EGL_MAKE_CURRENT,       /* wb_egl_current: ctx NULL releases */
     WB_EGL_READBACK,           /* wb_egl_readback: the current default framebuffer, top-down BGRA */
     WB_EGL_PROC,               /* wb_wgl_proc */
+    WB_EGL_PLACE_SURFACE,      /* wb_egl_surface: a subsurface's new size/position (7c-6) */
+    WB_EGL_SWAP,               /* wb_egl_swap: present a subsurface (7c-6) */
+};
+
+/* default framebuffers (wb_egl_surface.kind) */
+enum {
+    WB_GLSURF_NONE = 0,        /* no surface could be made: current without one */
+    WB_GLSURF_PBUFFER,         /* offscreen; SwapBuffers reads it back into the window's pixels */
+    WB_GLSURF_SUBSURFACE,      /* a wl_subsurface of the top-level, presented by EGL itself */
 };
 
 typedef struct {
@@ -82,7 +92,18 @@ typedef struct {
     void    *surf;             /* out (create) / in */
     int32_t  width, height;
     int32_t  alpha, depth, stencil, samples;
+    void    *parent;           /* the top-level's driver surface: try a subsurface; NULL: pbuffer */
+    int32_t  x, y;             /* position in the top-level, pixels */
+    int32_t  scale120;         /* the top-level's render scale */
+    int32_t  parent_w, parent_h;   /* the top-level's size: the subsurface is cropped to it */
+    int32_t  kind;             /* out: WB_GLSURF_* */
 } wb_egl_surface;
+
+typedef struct {
+    void    *surf;
+    int32_t  parent_w, parent_h;   /* the top-level's size this frame belongs with */
+    int32_t  interval;         /* swap interval */
+} wb_egl_swap;
 
 typedef struct {
     void *ctx, *surf;

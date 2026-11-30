@@ -274,6 +274,8 @@ extern uint8_t keystate[256];
 extern uint32_t last_click_time, last_click_hwnd, last_click_msg;
 extern wb_point last_click_pt;
 extern int next_x, next_y;
+extern uint32_t win_layout;
+static inline void layout_changed(void) { __atomic_add_fetch(&win_layout, 1, __ATOMIC_RELEASE); }
 extern int win_hi;
 extern int64_t z_top, z_bottom;
 extern uint32_t track_hwnd, track_flags, track_hover_ms;
@@ -304,6 +306,9 @@ LONG system_metric(int index, uint32_t dpi);
 void dpi_scale_changed(wwin *w, uint32_t scale);
 /* win_gl.c */
 void gl_window_destroyed(uint32_t hwnd);
+void gl_window_moved(uint32_t hwnd);
+void gl_thread_sync(void);
+int gl_waiting(uint32_t top);
 uint32_t now_ms(void);
 wwin *get_win(uint64_t h);
 wwin *top_of(wwin *w);

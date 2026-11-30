@@ -1,12 +1,18 @@
-/* egl.c - OpenGL for opengl32.dll on EGL (phase 7c-5), part of
+/* egl.c - OpenGL for opengl32.dll on EGL (phases 7c-5, 7c-6), part of
  * winbridge-gui.so. Reached through NtWbUnixCall (include/wb/glinfo.h).
  *
- * libEGL is dlopen'ed on the first GL call, so programs that never touch GL
- * never load it. The EGL display is Mesa's surfaceless platform: windows get
- * an offscreen default framebuffer (a pbuffer at the client size) and
- * SwapBuffers reads it back into the window's pixels, which go to the
- * compositor like any other frame. Phase 7c-6 replaces the read-back with
- * wl_subsurfaces.
+ * libEGL is dlopen'ed when the first GL context is made, so programs that
+ * never touch GL never load it. The EGL display depends on the session:
+ *
+ *   - with a Wayland connection, the Wayland platform on the driver's own
+ *     wl_display. A GL window is a wl_subsurface of its top-level (see
+ *     wb_wl_sub_* in wayland.c) with a wl_egl_window, presented by
+ *     eglSwapBuffers in synchronized mode: the frame shows with the
+ *     top-level's next commit, so the top-level and its GL children change
+ *     size in the same compositor frame.
+ *   - without one (tests, WB_NO_DISPLAY) or with WB_GL_READBACK=1, the
+ *     surfaceless platform of Mesa: the default framebuffer is a pbuffer at
+ *     the client size and SwapBuffers reads it back into the window pixels.
  *
  * Contexts are created without a config (EGL_KHR_no_config_context), so any
  * context can be made current on any window's surface, as with WGL pixel
@@ -22,6 +28,8 @@
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <wayland-client.h>
+#include <wayland-egl.h>
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -30,6 +38,17 @@
 
 #include "gl_host.c"
 
+#ifndef EGL_PRESENT_OPAQUE_EXT
+#define EGL_PRESENT_OPAQUE_EXT 0x31DF
+#endif
+
+/* wayland.c */
+struct wl_display *wb_wl_display(void);
+void *wb_wl_sub_create(void *parent, struct wl_surface **out);
+void wb_wl_sub_place(void *sub, int x, int y, int w, int h, int pw, int ph, int scale);
+void wb_wl_sub_commit_parent(void *sub, int pw, int ph);
+void wb_wl_sub_destroy(void *sub);
+
 static void *(*p_eglGetProcAddress)(const char *);
 static EGLDisplay (*p_eglGetDisplay)(EGLNativeDisplayType);
 static EGLDisplay (*p_eglGetPlatformDisplay)(EGLenum, void *, const EGLAttrib *);
@@ -37,20 +56,35 @@ static EGLBoolean (*p_eglInitialize)(EGLDisplay, EGLint *, EGLint *);
 static const char *(*p_eglQueryString)(EGLDisplay, EGLint);
 static EGLBoolean (*p_eglBindAPI)(EGLenum);
 static EGLBoolean (*p_eglChooseConfig)(EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *);
+static EGLBoolean (*p_eglGetConfigAttrib)(EGLDisplay, EGLConfig, EGLint, EGLint *);
 static EGLContext (*p_eglCreateContext)(EGLDisplay, EGLConfig, EGLContext, const EGLint *);
 static EGLBoolean (*p_eglDestroyContext)(EGLDisplay, EGLContext);
 static EGLSurface (*p_eglCreatePbufferSurface)(EGLDisplay, EGLConfig, const EGLint *);
+static EGLSurface (*p_eglCreateWindowSurface)(EGLDisplay, EGLConfig, EGLNativeWindowType, const EGLint *);
 static EGLBoolean (*p_eglDestroySurface)(EGLDisplay, EGLSurface);
 static EGLBoolean (*p_eglMakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
+static EGLBoolean (*p_eglSwapBuffers)(EGLDisplay, EGLSurface);
+static EGLBoolean (*p_eglSwapInterval)(EGLDisplay, EGLint);
 static EGLint (*p_eglGetError)(void);
 
 static EGLDisplay dpy = EGL_NO_DISPLAY;
+static int wl_mode;                    /* Wayland platform: GL windows are subsurfaces */
 static int no_config;                  /* EGL_KHR_no_config_context */
+static int present_opaque;             /* EGL_EXT_present_opaque */
 static EGLConfig any_config;           /* contexts without no_config_context */
 static int egl_state;                  /* 0 untried, 1 ok, -1 failed */
 static pthread_once_t egl_once = PTHREAD_ONCE_INIT;
 
 static void *gl_fp[GL_NFUNCS];         /* resolved entry points; (void *)1: missing */
+
+/* a window's default framebuffer (wb_egl_surface.surf) */
+typedef struct {
+    EGLSurface egl;                    /* EGL_NO_SURFACE: WB_GLSURF_NONE */
+    int        kind;                   /* WB_GLSURF_* */
+    struct wl_egl_window *ew;
+    void      *sub;                    /* wayland.c glsub */
+    int        w, h, interval;
+} gsurf;
 
 static int has_ext(const char *list, const char *ext)
 {
@@ -60,52 +94,77 @@ static int has_ext(const char *list, const char *ext)
     return 0;
 }
 
-static EGLConfig choose_config(int alpha, int depth, int stencil, int samples, int pbuffer)
+static EGLConfig choose_config(int alpha, int depth, int stencil, int samples, EGLint surface_type)
 {
     EGLint attrs[] = {
-        EGL_SURFACE_TYPE, pbuffer ? EGL_PBUFFER_BIT : 0,
+        EGL_SURFACE_TYPE, surface_type,
         EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, alpha,
         EGL_DEPTH_SIZE, depth, EGL_STENCIL_SIZE, stencil,
         EGL_SAMPLE_BUFFERS, samples > 1, EGL_SAMPLES, samples > 1 ? samples : 0,
         EGL_NONE
     };
-    EGLConfig c = NULL;
+    EGLConfig c[16];
     EGLint n = 0;
-    if (!p_eglChooseConfig(dpy, attrs, &c, 1, &n) || n < 1) return NULL;
-    return c;
+    if (!p_eglChooseConfig(dpy, attrs, c, 16, &n) || n < 1) return NULL;
+    if (alpha || !p_eglGetConfigAttrib) return c[0];
+    /* no alpha asked: prefer a config that really has none (XRGB on Wayland) */
+    for (EGLint i = 0; i < n; i++) {
+        EGLint a = -1;
+        if (p_eglGetConfigAttrib(dpy, c[i], EGL_ALPHA_SIZE, &a) && a == 0) return c[i];
+    }
+    return c[0];
+}
+
+static int egl_init_display(EGLDisplay d, EGLint *maj, EGLint *min)
+{
+    dpy = d;
+    if (dpy == EGL_NO_DISPLAY || !p_eglInitialize(dpy, maj, min)) { dpy = EGL_NO_DISPLAY; return 0; }
+    return 1;
 }
 
 static void egl_load(void)
 {
-    egl_state = -1;
+    int state = -1;
     void *h = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
-    if (!h) { fprintf(stderr, "winbridge: no libEGL.so.1: %s\n", dlerror()); return; }
+    if (!h) { fprintf(stderr, "winbridge: no libEGL.so.1: %s\n", dlerror()); goto out; }
 #define SYM(n) p_##n = (__typeof__(p_##n))dlsym(h, #n)
     SYM(eglGetProcAddress); SYM(eglGetDisplay); SYM(eglInitialize); SYM(eglQueryString); SYM(eglBindAPI);
-    SYM(eglChooseConfig); SYM(eglCreateContext); SYM(eglDestroyContext); SYM(eglCreatePbufferSurface);
-    SYM(eglDestroySurface); SYM(eglMakeCurrent); SYM(eglGetError); SYM(eglGetPlatformDisplay);
+    SYM(eglChooseConfig); SYM(eglGetConfigAttrib); SYM(eglCreateContext); SYM(eglDestroyContext);
+    SYM(eglCreatePbufferSurface); SYM(eglCreateWindowSurface); SYM(eglDestroySurface); SYM(eglMakeCurrent);
+    SYM(eglSwapBuffers); SYM(eglSwapInterval); SYM(eglGetError); SYM(eglGetPlatformDisplay);
 #undef SYM
-    if (!p_eglGetProcAddress || !p_eglInitialize || !p_eglCreateContext || !p_eglMakeCurrent) return;
+    if (!p_eglGetProcAddress || !p_eglInitialize || !p_eglCreateContext || !p_eglMakeCurrent) goto out;
     if (!p_eglGetPlatformDisplay) p_eglGetPlatformDisplay = (__typeof__(p_eglGetPlatformDisplay))p_eglGetProcAddress("eglGetPlatformDisplayEXT");
     const char *client = p_eglQueryString(EGL_NO_DISPLAY, EGL_EXTENSIONS);
-    if (p_eglGetPlatformDisplay && has_ext(client, "EGL_MESA_platform_surfaceless"))
-        dpy = p_eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
-    if (dpy == EGL_NO_DISPLAY && p_eglGetDisplay) dpy = p_eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLint maj = 0, min = 0;
-    if (dpy == EGL_NO_DISPLAY || !p_eglInitialize(dpy, &maj, &min)) {
+    struct wl_display *wd = wb_wl_display();
+    const char *rb = getenv("WB_GL_READBACK");
+    if (wd && !(rb && *rb == '1') && p_eglGetPlatformDisplay && p_eglCreateWindowSurface && p_eglSwapBuffers &&
+        (has_ext(client, "EGL_KHR_platform_wayland") || has_ext(client, "EGL_EXT_platform_wayland")) &&
+        egl_init_display(p_eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, wd, NULL), &maj, &min))
+        wl_mode = 1;
+    if (!wl_mode && p_eglGetPlatformDisplay && has_ext(client, "EGL_MESA_platform_surfaceless"))
+        egl_init_display(p_eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL), &maj, &min);
+    if (dpy == EGL_NO_DISPLAY && p_eglGetDisplay) egl_init_display(p_eglGetDisplay(EGL_DEFAULT_DISPLAY), &maj, &min);
+    if (dpy == EGL_NO_DISPLAY) {
         fprintf(stderr, "winbridge: EGL initialization failed (0x%x)\n", p_eglGetError ? p_eglGetError() : 0);
-        return;
+        goto out;
     }
-    if (!p_eglBindAPI(EGL_OPENGL_API)) { fprintf(stderr, "winbridge: EGL without desktop OpenGL\n"); return; }
+    if (!p_eglBindAPI(EGL_OPENGL_API)) { fprintf(stderr, "winbridge: EGL without desktop OpenGL\n"); goto out; }
     const char *ext = p_eglQueryString(dpy, EGL_EXTENSIONS);
     no_config = has_ext(ext, "EGL_KHR_no_config_context");
-    if (!no_config && !(any_config = choose_config(8, 24, 8, 0, 1))) {
+    present_opaque = has_ext(ext, "EGL_EXT_present_opaque");
+    if (!no_config && !(any_config = choose_config(8, 24, 8, 0, wl_mode ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT))) {
         fprintf(stderr, "winbridge: no EGL config for OpenGL\n");
-        return;
+        goto out;
     }
-    if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge: EGL %d.%d (%s)\n", maj, min, p_eglQueryString(dpy, EGL_VENDOR));
-    egl_state = 1;
+    if (getenv("WB_DEBUG"))
+        fprintf(stderr, "winbridge: EGL %d.%d (%s), %s\n", maj, min, p_eglQueryString(dpy, EGL_VENDOR),
+                wl_mode ? "Wayland subsurfaces" : "surfaceless, read-back");
+    state = 1;
+out:
+    __atomic_store_n(&egl_state, state, __ATOMIC_RELEASE);
 }
 
 static int egl_ready(void)
@@ -121,6 +180,9 @@ static void *gl_get(const char *name) { return egl_ready() ? p_eglGetProcAddress
 static int gl_call(uint32_t id, uint64_t *s)
 {
     if (id >= GL_NFUNCS || !s) return -1;
+    /* no context was ever made: nothing to call (EGL starts with the first
+     * context, which picks the platform) */
+    if (__atomic_load_n(&egl_state, __ATOMIC_ACQUIRE) <= 0) return 0;
     void *fn = __atomic_load_n(&gl_fp[id], __ATOMIC_ACQUIRE);
     if (!fn) {
         fn = gl_get(gl_names[id]);
@@ -186,6 +248,57 @@ static int readback(const wb_egl_readback *r)
     return tmp ? 0 : -1;
 }
 
+/* ---------------- default framebuffers ---------------- */
+
+static gsurf *create_surface(wb_egl_surface *s)
+{
+    gsurf *g = calloc(1, sizeof *g);
+    if (!g) return NULL;
+    g->egl = EGL_NO_SURFACE;
+    int w = s->width > 0 ? s->width : 1, h = s->height > 0 ? s->height : 1;
+    g->w = w;
+    g->h = h;
+    g->interval = -1;
+    if (wl_mode && s->parent) {
+        struct wl_surface *ws = NULL;
+        EGLConfig cfg = any_config;
+        if (no_config) cfg = choose_config(present_opaque ? s->alpha : 0, s->depth, s->stencil, s->samples, EGL_WINDOW_BIT);
+        if (no_config && !cfg) cfg = choose_config(0, s->depth, s->stencil, 0, EGL_WINDOW_BIT);
+        if (cfg && (g->sub = wb_wl_sub_create(s->parent, &ws)) && (g->ew = wl_egl_window_create(ws, w, h))) {
+            EGLint attrs[] = { EGL_PRESENT_OPAQUE_EXT, EGL_TRUE, EGL_NONE };
+            g->egl = p_eglCreateWindowSurface(dpy, cfg, (EGLNativeWindowType)(uintptr_t)g->ew,
+                                              present_opaque ? attrs : attrs + 2);
+        }
+        if (g->egl != EGL_NO_SURFACE) {
+            g->kind = WB_GLSURF_SUBSURFACE;
+            wb_wl_sub_place(g->sub, s->x, s->y, w, h, s->parent_w, s->parent_h, s->scale120);
+            return g;
+        }
+        if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge: no GL subsurface (0x%x), trying a pbuffer\n", p_eglGetError());
+        if (g->ew) wl_egl_window_destroy(g->ew);
+        if (g->sub) wb_wl_sub_destroy(g->sub);
+        g->ew = NULL;
+        g->sub = NULL;
+    }
+    EGLConfig cfg = no_config ? choose_config(s->alpha, s->depth, s->stencil, s->samples, EGL_PBUFFER_BIT) : any_config;
+    if (!cfg && no_config) cfg = choose_config(0, s->depth, s->stencil, 0, EGL_PBUFFER_BIT);
+    if (cfg) {
+        EGLint attrs[] = { EGL_WIDTH, w, EGL_HEIGHT, h, EGL_NONE };
+        g->egl = p_eglCreatePbufferSurface(dpy, cfg, attrs);
+    }
+    g->kind = g->egl != EGL_NO_SURFACE ? WB_GLSURF_PBUFFER : WB_GLSURF_NONE;   /* NONE: current without a surface */
+    return g;
+}
+
+static void destroy_surface(gsurf *g)
+{
+    if (!g) return;
+    if (g->egl != EGL_NO_SURFACE) p_eglDestroySurface(dpy, g->egl);
+    if (g->ew) wl_egl_window_destroy(g->ew);
+    if (g->sub) wb_wl_sub_destroy(g->sub);
+    free(g);
+}
+
 /* ---------------- EGL calls from the host ---------------- */
 
 static int egl_call(uint32_t op, void *params)
@@ -216,22 +329,46 @@ static int egl_call(uint32_t op, void *params)
         return 0;
     case WB_EGL_CREATE_SURFACE: {
         wb_egl_surface *s = params;
-        EGLConfig cfg = no_config ? choose_config(s->alpha, s->depth, s->stencil, s->samples, 1) : any_config;
-        if (!cfg && no_config) cfg = choose_config(0, s->depth, s->stencil, 0, 1);
-        if (!cfg) return -1;
-        EGLint attrs[] = { EGL_WIDTH, s->width > 0 ? s->width : 1, EGL_HEIGHT, s->height > 0 ? s->height : 1, EGL_NONE };
-        s->surf = p_eglCreatePbufferSurface(dpy, cfg, attrs);
-        if (s->surf == EGL_NO_SURFACE) { s->surf = NULL; return -1; }
+        gsurf *g = create_surface(s);
+        if (!g) return -1;
+        s->surf = g;
+        s->kind = g->kind;
         return 0;
     }
     case WB_EGL_DESTROY_SURFACE:
-        p_eglDestroySurface(dpy, ((wb_egl_surface *)params)->surf);
+        destroy_surface(((wb_egl_surface *)params)->surf);
         return 0;
+    case WB_EGL_PLACE_SURFACE: {
+        wb_egl_surface *s = params;
+        gsurf *g = s->surf;
+        if (!g || g->kind != WB_GLSURF_SUBSURFACE) return -1;
+        int w = s->width > 0 ? s->width : 1, h = s->height > 0 ? s->height : 1;
+        if (w != g->w || h != g->h) wl_egl_window_resize(g->ew, w, h, 0, 0);   /* the next frame has the new size */
+        g->w = w;
+        g->h = h;
+        wb_wl_sub_place(g->sub, s->x, s->y, w, h, s->parent_w, s->parent_h, s->scale120);
+        return 0;
+    }
     case WB_EGL_MAKE_CURRENT: {
         wb_egl_current *c = params;
         if (!c->ctx) return p_eglMakeCurrent(dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT) ? 0 : -1;
-        EGLSurface s = c->surf ? c->surf : EGL_NO_SURFACE;
-        return p_eglMakeCurrent(dpy, s, s, c->ctx) ? 0 : -1;
+        gsurf *g = c->surf;
+        EGLSurface s = g ? g->egl : EGL_NO_SURFACE;
+        if (!p_eglMakeCurrent(dpy, s, s, c->ctx)) return -1;
+        if (g) g->interval = -1;                         /* set again on the next swap */
+        return 0;
+    }
+    case WB_EGL_SWAP: {
+        wb_egl_swap *sw = params;
+        gsurf *g = sw->surf;
+        if (!g || g->kind != WB_GLSURF_SUBSURFACE) return -1;
+        if (sw->interval != g->interval && p_eglSwapInterval) {
+            p_eglSwapInterval(dpy, sw->interval);
+            g->interval = sw->interval;
+        }
+        if (!p_eglSwapBuffers(dpy, g->egl)) return -1;
+        wb_wl_sub_commit_parent(g->sub, sw->parent_w, sw->parent_h);
+        return 0;
     }
     case WB_EGL_READBACK:
         return readback(params);

@@ -106,6 +106,7 @@ static const wb_gui_host *host;
 static struct wl_display *display;
 static struct wl_registry *registry;
 static struct wl_compositor *compositor;
+static struct wl_subcompositor *subcompositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
 static uint32_t wm_base_version;
@@ -737,7 +738,9 @@ static const struct wl_output_listener output_listener = { out_geometry, out_mod
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
 {
     (void)d;
-    if (!strcmp(iface, wl_compositor_interface.name))
+    if (!strcmp(iface, wl_subcompositor_interface.name))
+        subcompositor = wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
+    else if (!strcmp(iface, wl_compositor_interface.name))
         compositor = wl_registry_bind(r, name, &wl_compositor_interface, ver < 4 ? ver : 4);
     else if (!strcmp(iface, wl_shm_interface.name))
         shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
@@ -1157,6 +1160,101 @@ static void drv_set_decorations(void *p, int on)
     surf *s = p;
     set_deco(s, on);
     wl_display_flush(display);
+}
+
+/* ---------------- GL subsurfaces (egl.c, phase 7c-6) ----------------
+ * A GL window is a wl_subsurface of its top-level in synchronized mode: a
+ * frame it commits shows with the top-level's next commit, so a resize
+ * lands in one compositor frame. Input goes to the top-level (empty input
+ * region), whose host-side hit testing finds the child window. */
+
+typedef struct {
+    surf *parent;
+    struct wl_surface *surface;
+    struct wl_subsurface *sub;
+    struct wp_viewport *viewport;
+} glsub;
+
+struct wl_display *wb_wl_display(void) { return display; }
+
+void *wb_wl_sub_create(void *parent, struct wl_surface **out)
+{
+    surf *p = parent;
+    if (!display || !subcompositor || !p || !p->surface) return NULL;
+    glsub *g = calloc(1, sizeof *g);
+    if (!g) return NULL;
+    g->parent = p;
+    g->surface = wl_compositor_create_surface(compositor);
+    g->sub = wl_subcompositor_get_subsurface(subcompositor, g->surface, p->surface);
+    wl_subsurface_set_sync(g->sub);
+    struct wl_region *none = wl_compositor_create_region(compositor);
+    wl_surface_set_input_region(g->surface, none);
+    wl_region_destroy(none);
+    if (viewporter) g->viewport = wp_viewporter_get_viewport(viewporter, g->surface);
+    *out = g->surface;
+    return g;
+}
+
+/* x, y, w, h: the GL window in the top-level's pixels; cropped to pw x ph */
+void wb_wl_sub_place(void *p, int x, int y, int w, int h, int pw, int ph, int scale)
+{
+    glsub *g = p;
+    if (!g) return;
+    if (scale < 60 || (!g->viewport && scale % 120)) scale = 120;
+    int l = x < 0 ? 0 : x, t = y < 0 ? 0 : y;
+    int r = x + w > pw ? pw : x + w, b = y + h > ph ? ph : y + h;
+    surf tmp = { 0 };
+    tmp.rscale = scale;
+    if (r <= l || b <= t) {                          /* nothing visible: park it outside */
+        wl_subsurface_set_position(g->sub, -100000, -100000);
+    } else {
+        wl_subsurface_set_position(g->sub, to_units(&tmp, l), to_units(&tmp, t));
+        if (g->viewport) {
+            if (l == x && t == y && r == x + w && b == y + h && scale == 120) {
+                wp_viewport_set_source(g->viewport, wl_fixed_from_int(-1), wl_fixed_from_int(-1),
+                                       wl_fixed_from_int(-1), wl_fixed_from_int(-1));
+                wp_viewport_set_destination(g->viewport, -1, -1);
+            } else {
+                wp_viewport_set_source(g->viewport, wl_fixed_from_int(l - x), wl_fixed_from_int(t - y),
+                                       wl_fixed_from_int(r - l), wl_fixed_from_int(b - t));
+                int uw = to_units(&tmp, r - l), uh = to_units(&tmp, b - t);
+                wp_viewport_set_destination(g->viewport, uw > 0 ? uw : 1, uh > 0 ? uh : 1);
+            }
+        } else {
+            wl_surface_set_buffer_scale(g->surface, scale / 120);
+        }
+    }
+    struct wl_region *opaque = wl_compositor_create_region(compositor);
+    wl_region_add(opaque, 0, 0, 0x7FFFFFFF, 0x7FFFFFFF);
+    wl_surface_set_opaque_region(g->surface, opaque);
+    wl_region_destroy(opaque);
+}
+
+/* after the GL frame was committed: apply it now if the top-level already
+ * shows the size it belongs with; otherwise the top-level's next present does */
+void wb_wl_sub_commit_parent(void *p, int pw, int ph)
+{
+    glsub *g = p;
+    if (!g) return;
+    pthread_mutex_lock(&lock);
+    surf *s = g->parent;
+    int alive = 0;
+    for (surf *x = surfaces; x; x = x->next) if (x == s) { alive = 1; break; }
+    int now = alive && s->mapped && s->w == pw && s->h == ph;
+    pthread_mutex_unlock(&lock);
+    if (now) wl_surface_commit(s->surface);
+    wl_display_flush(display);
+}
+
+void wb_wl_sub_destroy(void *p)
+{
+    glsub *g = p;
+    if (!g) return;
+    if (g->viewport) wp_viewport_destroy(g->viewport);
+    wl_subsurface_destroy(g->sub);
+    wl_surface_destroy(g->surface);
+    wl_display_flush(display);
+    free(g);
 }
 
 static const wb_gui_driver driver = {

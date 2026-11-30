@@ -2,14 +2,14 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 7c em andamento (Qt real do Roblox Studio)
+## Estado: fase 7 concluída (GUI e Qt real do Roblox Studio); próxima: fase 8 (pilha do Studio: Vulkan, DXVK, rede)
 
-**Qt do Studio (7c-1 a 7c-5):** as DLLs Qt 5.15 e o CRT MSVC que vêm com o Roblox Studio rodam no WinBridge:
+**Qt do Studio (7c):** as DLLs Qt 5.15 e o CRT MSVC que vêm com o Roblox Studio rodam no WinBridge:
 - CRT e Qt inicializam; `ucrtbase` sai da pasta do Studio.
 - Funcionam `QString`, PCRE2, `QCoreApplication` e exceções C++ atravessando frames `__CxxFrameHandler4`.
 - `QApplication` sobe com o plugin `qwindows` e mostra uma janela real; clique e teclado chegam aos widgets.
 
-A saída dos testes (`qt_core`, `qt_hello`) é idêntica à do Windows nativo. Para isso vieram DLLs mínimas (`ole32`, `oleaut32`, `shell32`, `imm32`, `winmm`, `version`…) e o caminho de busca de DLLs (`SetDllDirectory`/`AddDllDirectory`/`LOAD_WITH_ALTERED_SEARCH_PATH`). DPI por monitor (7c-4): a awareness vem do manifesto (`PerMonitorV2` no Studio), as janelas recebem `WM_DPICHANGED` e o driver Wayland mostra o buffer com `wp_viewporter` na escala fracionária da saída. OpenGL (7c-5): `opengl32.dll` próprio sobre EGL, com as 2971 funções GL geradas de um spec, WGL com `WGL_ARB_create_context`/`pixel_format` e um thunk PE→host genérico (`NtWbUnixCall`) que o Vulkan vai reusar; `gl_basic` dá a mesma saída do Windows nativo. Próximo: subsurfaces GL e resize (7c-6). Detalhes em [docs/gui.md](docs/gui.md) e [docs/compat/minidlls.md](docs/compat/minidlls.md).
+A saída dos testes (`qt_core`, `qt_hello`) é idêntica à do Windows nativo. Para isso vieram DLLs mínimas (`ole32`, `oleaut32`, `shell32`, `imm32`, `winmm`, `version`…) e o caminho de busca de DLLs (`SetDllDirectory`/`AddDllDirectory`/`LOAD_WITH_ALTERED_SEARCH_PATH`). DPI por monitor (7c-4): a awareness vem do manifesto (`PerMonitorV2` no Studio), as janelas recebem `WM_DPICHANGED` e o driver Wayland mostra o buffer com `wp_viewporter` na escala fracionária da saída. OpenGL (7c-5): `opengl32.dll` próprio sobre EGL, com as 2971 funções GL geradas de um spec, WGL com `WGL_ARB_create_context`/`pixel_format` e um thunk PE→host genérico (`NtWbUnixCall`) que o Vulkan vai reusar; `gl_basic` dá a mesma saída do Windows nativo. Subsurfaces GL (7c-6): com display, cada janela GL é um `wl_subsurface` sincronizado do top-level, apresentado direto pelo EGL; no resize, pai e filho GL mudam de tamanho no mesmo quadro do compositor (`gl_resize`: 20 resizes, zero quadros ruins). Os controles padrão e diálogos de template (7d) ficam para quando um alvo pedir: o Studio desenha tudo pelo Qt. Detalhes em [docs/gui.md](docs/gui.md) e [docs/compat/minidlls.md](docs/compat/minidlls.md).
 
 **GUI (7b):** popups, filhos com recorte, moldura própria, clipboard, cursores, ícones, monitores, regiões e paths: o que o Qt pede ao Windows.
 

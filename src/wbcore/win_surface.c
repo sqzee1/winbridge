@@ -36,6 +36,8 @@ int surface_resize(wwin *w, int cw, int ch)
     s->stride = cw;
     s->dirty = (wb_rect){ 0, 0, cw, ch };
     s->generation++;
+    s->layout = &win_layout;
+    layout_changed();
     w->bits_size = size;
     return 0;
 }
@@ -63,6 +65,7 @@ static int take_present(wwin *w, present_job *j)
 {
     wb_surface *s = w->surf;
     if (!s || !w->drv || !w->drv_shown || rect_empty(&s->dirty)) return 0;
+    if (gl_waiting(w->hwnd)) return 0;            /* a GL child draws at the new size first */
     if (tree_paint_pending(w)) {                  /* the tree's last EndPaint presents */
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);

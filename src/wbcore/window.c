@@ -179,6 +179,7 @@ NTSTATUS wb_NtUserDestroyWindow(HANDLE Window)
     wwin *w = get_win((uint64_t)Window);
     if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
     uint32_t h = w->hwnd;
+    layout_changed();
     void *d = w->drv;
     /* forget everything that points at it */
     for (int i = 0; i < MAX_QUEUES; i++) {
@@ -333,6 +334,7 @@ NTSTATUS wb_NtUserSetWindowPos(HANDLE Window, HANDLE After, LONG X, LONG Y, LONG
         if (w->z != oz) ch |= 4;
     }
     w->wr = r;
+    if (ch) layout_changed();
     if ((ch & 2) && w->surf) surface_resize(w, client_w(w), client_h(w));
     if (ch & 2) invalidate(w, NULL, 1);
     if (is_child(w) && w->visible && (ch & 7)) {
@@ -353,6 +355,7 @@ NTSTATUS wb_NtUserSetWindowPos(HANDLE Window, HANDLE After, LONG X, LONG Y, LONG
     }
     pthread_mutex_unlock(&win_lock);
     if (d && drv) drv->move_popup(d, px, py, pw, ph);
+    if (ch & 3) gl_window_moved((uint32_t)(uint64_t)Window);
     if (Changed) *Changed = ch & 3;
     return STATUS_SUCCESS;
 }
@@ -364,6 +367,7 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
     int was = w->visible, show = Cmd != SW_HIDE;
     w->visible = show;
+    if (show != was) layout_changed();
     if (show && !was) {
         w->has_update = 1;
         w->erase = 1;
@@ -633,6 +637,7 @@ NTSTATUS wb_NtUserWbSetParent(HANDLE Window, HANDLE Parent, PHANDLE Old)
     }
     z_place(w, NULL);
     invalidate(w, NULL, 1);
+    layout_changed();
     int show_top = !p && w->visible;
     if (show_top) w->visible = 0;                  /* ShowWindow below maps it */
     pthread_mutex_unlock(&win_lock);

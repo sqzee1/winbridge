@@ -429,7 +429,9 @@ static int swap_interval = 1;                   /* per process: no TLS in this D
 static BOOL wglSwapIntervalEXT(int interval)
 {
     if (interval < 0) return fail(ERROR_INVALID_PARAMETER);
-    swap_interval = interval;                        /* 7c-6: frame callbacks */
+    wb_wgl_current c = { 0, 0, (uint32_t)interval, 0 };
+    if (!wgl(WB_WGL_SWAP_INTERVAL, &c)) return fail(c.error ? (DWORD)c.error : ERROR_INVALID_OPERATION);
+    swap_interval = interval;
     return TRUE;
 }
 static int wglGetSwapIntervalEXT(void) { return swap_interval; }

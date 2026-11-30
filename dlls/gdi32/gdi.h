@@ -85,6 +85,7 @@ struct gdiobj {
             RECT    *base;     /* visible region in surface coordinates (window DCs, heap) */
             RECT     paint;    /* BeginPaint clip, client coordinates; empty = none */
             int      has_paint;
+            uint32_t layout;   /* wb_surface.layout when surf/org/base were read */
             dcstate  st;
             dcstate  saved[16];
             int      nsaved;
@@ -108,6 +109,7 @@ HRGN    rgn_from_rects(RECT *r, int n);                                 /* takes
 
 /* draw.c */
 int      dc_view(gdiobj *dc, pixview *v, int *ox, int *oy, clipset *cs);
+void     dc_refresh(gdiobj *dc);
 void     clip_and_rect(clipset *cs, const RECT *r);
 int      clip_has(const clipset *cs, int x, int y);
 RECT    *rects_op(const RECT *a, int na, const RECT *b, int nb, int op, int *n);   /* heap result; NULL + n=-1 on failure */
