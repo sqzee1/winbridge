@@ -26,6 +26,10 @@ WaitForSingleObject / GetExitCodeProcess
 - `TerminateProcess(filho, código)` envia `SIGKILL` e fixa o código pedido.
 - `CREATE_SUSPENDED`: o filho espera um byte no pipe de resume antes de entrar no `ntdll`. `ResumeThread` na thread principal dele envia esse byte.
 
+## Threads
+
+Cada thread Windows é uma pthread com TEB próprio em GS (`src/wbcore/thread.c`). O `NtCreateThreadEx` espera a thread nova publicar o id e o TEB (o `CreateThread` devolve o id), e a thread nova espera o criador voltar antes de entrar no `RtlUserThreadStart`. No Windows o criador quase sempre volta primeiro, porque a thread nova ainda passa pelo loader e pelos `DLL_THREAD_ATTACH`; há código que depende disso (o DXVK lê membros que o construtor inicializa depois de criar a thread, [direct3d.md](direct3d.md)). `CREATE_SUSPENDED` segura a thread no mesmo ponto até o `ResumeThread`.
+
 ## Pipes e handles
 
 - `CreatePipe` vira `pipe2`. Ler um pipe cujo escritor fechou dá `ERROR_BROKEN_PIPE`, como no Windows. O `msvcrt` trata isso como fim de arquivo.

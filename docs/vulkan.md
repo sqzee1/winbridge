@@ -6,8 +6,8 @@
 
 | Onde | O que é |
 |---|---|
-| `tools/vk_spec.py` | lê o `vk.xml` (pacote `libvulkan-dev`) e escreve `spec/vk.spec` |
-| `spec/vk.spec` | fonte única: 572 comandos e as extensões (`ok` ou `hide` com o motivo) |
+| `tools/vk_spec.py` | lê o `vk.xml` (o dos Vulkan-Headers do submódulo do DXVK, 1.4.363) e escreve `spec/vk.spec` |
+| `spec/vk.spec` | fonte única: 730 comandos e as extensões (`ok` ou `hide` com o motivo) |
 | `tools/gen_vk.py` | gera do spec os thunks PE, o `.def`, a tabela do driver e os ids |
 | `dlls/vulkan-1/` | `vkGetInstanceProcAddr`/`vkGetDeviceProcAddr` e o `vkthunk.h` |
 | `src/gui/vulkan.c` | driver (`winbridge-gui.so`): carrega o `libvulkan.so.1`, chama os comandos, faz à mão os que precisam parecer Windows |
@@ -17,8 +17,10 @@
 Regerar o spec quando o `vk.xml` mudar:
 
 ```sh
-python3 tools/vk_spec.py /usr/share/vulkan/registry/vk.xml > spec/vk.spec
+python3 tools/vk_spec.py third_party/dxvk/include/vulkan/registry/vk.xml > spec/vk.spec
 ```
+
+O `vk.xml` do Ubuntu 24.04 (1.3.275) é velho demais: não conhece `VK_KHR_load_store_op_none`, que o DXVK 3.2 exige, e uma extensão fora do spec não aparece para o programa. A partir do 1.4.3xx o registro divide cada versão em partes internas (`VK_BASE_VERSION_1_0`, `VK_COMPUTE_…`, `VK_GRAPHICS_…`); o `vk_spec.py` as trata como `VK_VERSION_1_0`, senão os comandos do núcleo deixam de ser exportados.
 
 ## Caminho de uma chamada
 

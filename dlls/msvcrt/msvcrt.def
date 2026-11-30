@@ -286,3 +286,16 @@ EXPORTS
     qsort
     rand
     srand
+    _filelengthi64
+    _wfopen
+    _wfopen_s
+    fgetwc
+    fputwc
+    fwprintf
+    getwc
+    putwc
+    strxfrm
+    ungetwc
+    wcscoll
+    wcsftime
+    wcsxfrm

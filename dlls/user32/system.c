@@ -713,3 +713,54 @@ USER BOOL  SetMenuInfo(HMENU m, const void *mi) { (void)m; (void)mi; return TRUE
 USER BOOL  TrackPopupMenuEx(HMENU m, UINT f, int x, int y, HWND hwnd, void *p) { (void)m; (void)f; (void)x; (void)y; (void)hwnd; (void)p; return 0; }
 USER BOOL  TrackPopupMenu(HMENU m, UINT f, int x, int y, int r, HWND hwnd, const RECT *rc) { (void)r; (void)rc; return TrackPopupMenuEx(m, f, x, y, hwnd, NULL); }
 USER BOOL  EndMenu(void) { return TRUE; }
+
+/* ---- QueryDisplayConfig & co (CCD): not there yet. DXVK reads the monitor's
+ * device path through them for its EDID and logs the error; nothing else
+ * depends on them. */
+#define ERROR_NOT_SUPPORTED_CCD 50
+USER LONG GetDisplayConfigBufferSizes(uint32_t flags, uint32_t *npaths, uint32_t *nmodes)
+{
+    (void)flags;
+    if (npaths) *npaths = 0;
+    if (nmodes) *nmodes = 0;
+    return ERROR_NOT_SUPPORTED_CCD;
+}
+
+USER LONG QueryDisplayConfig(uint32_t flags, uint32_t *npaths, void *paths, uint32_t *nmodes, void *modes, void *topology)
+{
+    (void)flags; (void)paths; (void)modes; (void)topology;
+    if (npaths) *npaths = 0;
+    if (nmodes) *nmodes = 0;
+    return ERROR_NOT_SUPPORTED_CCD;
+}
+
+USER LONG DisplayConfigGetDeviceInfo(void *header)
+{
+    (void)header;
+    return ERROR_NOT_SUPPORTED_CCD;
+}
+
+typedef struct { DWORD cb; char DeviceName[32], DeviceString[128]; DWORD StateFlags; char DeviceID[128], DeviceKey[128]; } DISPLAY_DEVICEA;
+
+USER BOOL EnumDisplayDevicesA(LPCSTR device, DWORD i, DISPLAY_DEVICEA *dd, DWORD flags)
+{
+    if (!dd || dd->cb < sizeof(DWORD) + 32 + 128 + 4) return FALSE;
+    WCHAR wdev[64];
+    int k = 0;
+    if (device) for (; k < 63 && device[k]; k++) wdev[k] = (WCHAR)(BYTE)device[k];
+    wdev[k] = 0;
+    DISPLAY_DEVICEW w;
+    w.cb = sizeof w;
+    if (!EnumDisplayDevicesW(device ? wdev : NULL, i, &w, flags)) return FALSE;
+    DWORD cb = dd->cb;
+    memset(dd, 0, cb);
+    dd->cb = cb;
+    for (k = 0; k < 31 && w.DeviceName[k]; k++) dd->DeviceName[k] = (char)w.DeviceName[k];
+    for (k = 0; k < 127 && w.DeviceString[k]; k++) dd->DeviceString[k] = (char)w.DeviceString[k];
+    dd->StateFlags = w.StateFlags;
+    if (cb >= sizeof *dd) {
+        for (k = 0; k < 127 && w.DeviceID[k]; k++) dd->DeviceID[k] = (char)w.DeviceID[k];
+        for (k = 0; k < 127 && w.DeviceKey[k]; k++) dd->DeviceKey[k] = (char)w.DeviceKey[k];
+    }
+    return TRUE;
+}

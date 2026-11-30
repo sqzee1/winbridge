@@ -101,7 +101,12 @@ static void *thread_main(void *p)
     pthread_mutex_lock(&wb_disp_lock);
     t->u.thread.started = 1;             /* creator waits for this: tid/TEB are now valid */
     wb_disp_wake_all();
-    while (t->u.thread.suspend_count) wb_disp_wait_until(NULL);
+    /* On Windows a new thread first goes through LdrInitializeThunk and the
+     * DLL_THREAD_ATTACH calls, so the creator is nearly always back from
+     * CreateThread before the start routine runs. Code relies on that: DXVK
+     * starts threads in a constructor's initializer list and they read
+     * members initialized after them. Hold the start routine until then. */
+    while (t->u.thread.suspend_count || !t->u.thread.released) wb_disp_wait_until(NULL);
     pthread_mutex_unlock(&wb_disp_lock);
 
     /* Like Windows: every thread enters user mode through
@@ -169,6 +174,8 @@ NTSTATUS wb_NtCreateThreadEx(PHANDLE ThreadHandle, ACCESS_MASK DesiredAccess,
      * query ClientId right away (CreateThread returns the thread id) */
     pthread_mutex_lock(&wb_disp_lock);
     while (!t->u.thread.started && !t->u.thread.exited) wb_disp_wait_until(NULL);
+    t->u.thread.released = 1;
+    wb_disp_wake_all();
     pthread_mutex_unlock(&wb_disp_lock);
 
     *ThreadHandle = h;

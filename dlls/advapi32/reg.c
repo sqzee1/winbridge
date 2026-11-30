@@ -630,3 +630,13 @@ ADV LSTATUS RegGetValueA(HKEY key, LPCSTR sub, LPCSTR name, DWORD flags, LPDWORD
     release(wn);
     return r;
 }
+
+/* change notification: accepted, never signaled (the registry has no
+ * watchers yet; DXVK asks only to follow OpenVR's key) */
+ADV LSTATUS RegNotifyChangeKeyValue(HKEY key, BOOL subtree, DWORD filter, HANDLE event, BOOL async)
+{
+    (void)subtree; (void)filter;
+    if (!key) return ERROR_INVALID_HANDLE;
+    if (async && !event) return ERROR_INVALID_PARAMETER;
+    return async ? ERROR_SUCCESS : ERROR_CALL_NOT_IMPLEMENTED;
+}

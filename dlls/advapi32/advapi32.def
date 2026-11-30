@@ -58,3 +58,5 @@ MapGenericMask
 OpenProcessToken
 OpenThreadToken
 SystemFunction036
+    AllocateLocallyUniqueId
+    RegNotifyChangeKeyValue

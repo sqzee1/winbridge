@@ -63,7 +63,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
              $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe \
              $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe \
-             $(BUILD)/tests/vk_basic.exe
+             $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -248,7 +248,12 @@ $(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libuxtheme.a -o $@ $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 
 # ---- small DLLs (phase 7c): one directory each, sources + <name>.def
-SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore d3d11 dxgi
+SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore setupapi
+# Direct3D: DXVK when its source is there (phase 8b), else the placeholders that fail
+DXVK_SRC   ?= third_party/dxvk
+ifeq ($(wildcard $(DXVK_SRC)/meson.build),)
+SIMPLE_DLLS += d3d11 dxgi
+endif
 BASE_LIBS   := $(LIB)/libkernel32.a $(LIB)/libntdll.a
 $(foreach d,$(SIMPLE_DLLS),$(eval $(d)_LIBS := $(BASE_LIBS)))
 ole32_LIBS   := $(LIB)/libuser32.a $(LIB)/libadvapi32.a $(BASE_LIBS)
@@ -268,6 +273,37 @@ endef
 $(foreach d,$(SIMPLE_DLLS),$(eval $(call simple_dll,$(d))))
 SIMPLE_DLL_FILES := $(SIMPLE_DLLS:%=$(WINLIB)/%.dll)
 all: $(SIMPLE_DLL_FILES)
+
+# ---- DXVK (phase 8b): d3d11, dxgi, d3d10core, d3d9, d3d8 built from the
+# third_party/dxvk submodule with its own meson cross file, unchanged. A
+# first build takes ~10 min with -j3; each job needs ~1 GB, so DXVK_JOBS stays
+# low. Under WSL a build directory on the Linux disk is much faster than one
+# on /mnt (DXVK_BUILD=$$HOME/wb-dxvk).
+ifneq ($(wildcard $(DXVK_SRC)/meson.build),)
+DXVK_BUILD ?= $(BUILD)/dxvk
+DXVK_JOBS  ?= 3
+DXVK_DLLS  := d3d11 dxgi d3d10core d3d9 d3d8
+DXVK_DIR_d3d11 := d3d11
+DXVK_DIR_dxgi := dxgi
+DXVK_DIR_d3d10core := d3d10
+DXVK_DIR_d3d9 := d3d9
+DXVK_DIR_d3d8 := d3d8
+$(DXVK_BUILD)/build.ninja:
+	meson setup --cross-file $(DXVK_SRC)/build-win64.txt --buildtype release $(DXVK_BUILD) $(DXVK_SRC)
+# ninja decides what is out of date; the copies below only change when a DLL does
+.PHONY: dxvk-build
+dxvk-build: $(DXVK_BUILD)/build.ninja
+	ninja -C $(DXVK_BUILD) -j$(DXVK_JOBS) $(foreach d,$(DXVK_DLLS),src/$(DXVK_DIR_$(d))/$(d).dll)
+define dxvk_dll
+$$(WINLIB)/$(1).dll: dxvk-build
+	@mkdir -p $$(WINLIB) $$(LIB)
+	@cmp -s $$(DXVK_BUILD)/src/$$(DXVK_DIR_$(1))/$(1).dll $$@ || cp $$(DXVK_BUILD)/src/$$(DXVK_DIR_$(1))/$(1).dll $$@
+	@cmp -s $$(DXVK_BUILD)/src/$$(DXVK_DIR_$(1))/$(1).dll.a $$(LIB)/lib$(1).a || cp $$(DXVK_BUILD)/src/$$(DXVK_DIR_$(1))/$(1).dll.a $$(LIB)/lib$(1).a
+$$(LIB)/lib$(1).a: $$(WINLIB)/$(1).dll
+endef
+$(foreach d,$(DXVK_DLLS),$(eval $(call dxvk_dll,$(d))))
+all: $(DXVK_DLLS:%=$(WINLIB)/%.dll)
+endif
 
 # ---- opengl32.dll (phase 7c-5): wgl.c + the generated GL thunks; exports = opengl32.def + the GL 1.1 names
 OPENGL32 := $(WINLIB)/opengl32.dll
@@ -425,7 +461,7 @@ test: all
 		name=$$(basename $$t .exe); exp=tests/expected/$$name.out; \
 		for mode in normal relocated; do \
 			if [ $$mode = relocated ]; then env="WB_FORCE_RELOC=1"; else env=""; fi; \
-			env $$env WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_STUDIO="$(STUDIO_DIR)" \
+			env $$env WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_DXVK_LOG_LEVEL=none WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_STUDIO="$(STUDIO_DIR)" \
 				./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
 			res="exit=$$rc"; [ $$rc -eq 0 ] || fail=1; \
 			if [ -f $$exp ]; then \
@@ -453,6 +489,10 @@ clean:
 $(BUILD)/tests/vk_basic.exe: tests/vk_basic.c $(LIB)/libvulkan-1.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(GEN)/vkinc/.stamp
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -I$(GEN)/vkinc -Wl,-e,start -o $@ $< $(LIB)/libvulkan-1.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+
+$(BUILD)/tests/d3d11_basic.exe: tests/d3d11_basic.c tests/d3d11_basic_shaders.h $(LIB)/libd3d11.a $(LIB)/libdxgi.a $(LIB)/libuser32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libd3d11.a $(LIB)/libdxgi.a $(LIB)/libuser32.a $(LIB)/libkernel32.a
 
 $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)

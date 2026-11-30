@@ -2,9 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan; próxima: 8b (DXVK)
+## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK; próxima: 8c (rede)
 
-**Vulkan (8a):** `vulkan-1.dll` próprio, com os 572 comandos gerados do registro da Khronos (`vk.xml`) e levados ao `libvulkan.so.1` pelo mesmo thunk do OpenGL. O programa vê o que um driver Windows mostraria: `VK_KHR_win32_surface`, nenhuma extensão de outra plataforma, versão até 1.3, sem camadas. A superfície de um HWND é um `wl_subsurface` do top-level (headless sem display), as capabilities dão a área cliente da janela, e um resize aparece no present como `VK_SUBOPTIMAL_KHR`. O `vk_basic` (48 checks: instância, dispositivo, clear lido pela CPU, swapchain numa janela com resize) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/vulkan.md](docs/vulkan.md).
+**Direct3D (8b):** `d3d11`, `dxgi`, `d3d10core`, `d3d9` e `d3d8` são o DXVK 3.2 compilado do fonte (submódulo `third_party/dxvk`), sem patches, sobre o `vulkan-1.dll` da 8a. O que ele pedia ao resto do sistema entrou nas DLLs próprias: `setupapi` (nenhum dispositivo), `D3DKMT*` e `QueryDisplayConfig` como não suportados, as funções wide do CRT que o libstdc++ estático usa, `ntdll!RtlDllShutdownInProgress`. Duas correções de comportamento: o spec Vulkan saiu do `vk.xml` 1.4.363 (o do Ubuntu não tinha uma extensão obrigatória) e uma thread nova só roda depois que o `CreateThread` do criador volta, como na prática acontece no Windows. O `d3d11_basic` (24 checks: device, clear e draw lidos pela CPU, swapchain flip numa janela com resize) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/direct3d.md](docs/direct3d.md).
+
+**Vulkan (8a):** `vulkan-1.dll` próprio, com os 730 comandos gerados do registro da Khronos (`vk.xml`) e levados ao `libvulkan.so.1` pelo mesmo thunk do OpenGL. O programa vê o que um driver Windows mostraria: `VK_KHR_win32_surface`, nenhuma extensão de outra plataforma, versão até 1.3, sem camadas. A superfície de um HWND é um `wl_subsurface` do top-level (headless sem display), as capabilities dão a área cliente da janela, e um resize aparece no present como `VK_SUBOPTIMAL_KHR`. O `vk_basic` (48 checks: instância, dispositivo, clear lido pela CPU, swapchain numa janela com resize) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/vulkan.md](docs/vulkan.md).
 
 ### Fase 7: GUI e Qt real do Roblox Studio
 

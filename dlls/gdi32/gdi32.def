@@ -170,3 +170,23 @@ RemoveFontResourceExW
 SetLayout
 SetPixelFormat
 SwapBuffers
+    D3DKMTCloseAdapter
+    D3DKMTCreateDCFromMemory
+    D3DKMTCreateDevice
+    D3DKMTCreateKeyedMutex2
+    D3DKMTDestroyAllocation
+    D3DKMTDestroyDCFromMemory
+    D3DKMTDestroyDevice
+    D3DKMTDestroyKeyedMutex
+    D3DKMTDestroySynchronizationObject
+    D3DKMTEscape
+    D3DKMTOpenAdapterFromLuid
+    D3DKMTOpenAdapterFromGdiDisplayName
+    D3DKMTOpenKeyedMutex
+    D3DKMTOpenResource2
+    D3DKMTOpenResourceFromNtHandle
+    D3DKMTOpenSyncObjectFromNtHandle
+    D3DKMTOpenSynchronizationObject
+    D3DKMTQueryResourceInfo
+    D3DKMTQueryResourceInfoFromNtHandle
+    D3DKMTShareObjects

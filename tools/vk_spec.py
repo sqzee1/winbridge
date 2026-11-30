@@ -2,7 +2,7 @@
 """vk_spec.py - the Khronos vk.xml -> spec/vk.spec, the commands and
 extensions vulkan-1.dll knows (phase 8a).
 
-    vk_spec.py /usr/share/vulkan/registry/vk.xml > spec/vk.spec
+    vk_spec.py third_party/dxvk/include/vulkan/registry/vk.xml > spec/vk.spec
 
 Lines:
   x NAME i|d ok|hide [why]      an extension (instance/device); hidden ones are
@@ -151,7 +151,8 @@ def main():
             continue
         for r in f.findall('require'):
             for c in r.findall('command'):
-                note(c.get('name'), f.get('name'))
+                # 1.4.3xx splits each version into internal base/compute/graphics parts
+                note(c.get('name'), re.sub(r'^VK_(BASE|COMPUTE|GRAPHICS)_VERSION', 'VK_VERSION', f.get('name')))
 
     exts = []
     hidden = {}

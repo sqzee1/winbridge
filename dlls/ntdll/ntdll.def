@@ -17,6 +17,7 @@ EXPORTS
     LdrGetProcedureAddress
     LdrLoadDll
     LdrUnloadDll
+    RtlDllShutdownInProgress
 
     ; ---- exceptions / unwinding ----
     KiUserExceptionDispatcher

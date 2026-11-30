@@ -728,6 +728,12 @@ void wb_ldr_process_detach(void)
 /* ------------------------------------------------------------------ */
 /* exported API                                                        */
 
+/* TRUE while the DLL_PROCESS_DETACH calls of process exit run */
+BOOLEAN RtlDllShutdownInProgress(void)
+{
+    return ldr_data.ShutdownInProgress != 0;
+}
+
 NTSTATUS LdrLoadDll(const WCHAR *SearchPath, PULONG Flags, const UNICODE_STRING *Name, PVOID *Base)
 {
     (void)Flags;

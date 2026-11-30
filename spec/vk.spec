@@ -6,7 +6,7 @@ x VK_KHR_swapchain d ok
 x VK_KHR_display i hide no direct display
 x VK_KHR_display_swapchain d hide no direct display
 x VK_KHR_win32_surface i ok
-x VK_EXT_debug_report i hide function pointers in its structures
+x VK_EXT_debug_report i ok
 x VK_NV_glsl_shader d ok
 x VK_EXT_depth_range_unrestricted d ok
 x VK_KHR_sampler_mirror_clamp_to_edge d ok
@@ -14,7 +14,7 @@ x VK_IMG_filter_cubic d ok
 x VK_AMD_rasterization_order d ok
 x VK_AMD_shader_trinary_minmax d ok
 x VK_AMD_shader_explicit_vertex_parameter d ok
-x VK_EXT_debug_marker d hide depends on a hidden extension
+x VK_EXT_debug_marker d ok
 x VK_KHR_video_queue d ok
 x VK_KHR_video_decode_queue d ok
 x VK_AMD_gcn_shader d ok
@@ -97,15 +97,18 @@ x VK_KHR_get_display_properties2 i hide no direct display
 x VK_EXT_external_memory_dma_buf d hide fd handles
 x VK_EXT_queue_family_foreign d hide fd handles
 x VK_KHR_dedicated_allocation d ok
-x VK_EXT_debug_utils i hide function pointers in its structures
+x VK_EXT_debug_utils i ok
 x VK_EXT_sampler_filter_minmax d ok
 x VK_KHR_storage_buffer_storage_class d ok
 x VK_AMD_gpu_shader_int16 d ok
+x VK_AMD_gpa_interface d ok
 x VK_AMDX_shader_enqueue d hide provisional
+x VK_EXT_descriptor_heap d ok
 x VK_AMD_mixed_attachment_samples d ok
 x VK_AMD_shader_fragment_mask d ok
 x VK_EXT_inline_uniform_block d ok
 x VK_EXT_shader_stencil_export d ok
+x VK_KHR_shader_bfloat16 d ok
 x VK_EXT_sample_locations d ok
 x VK_KHR_relaxed_block_layout d ok
 x VK_KHR_get_memory_requirements2 d ok
@@ -133,6 +136,8 @@ x VK_KHR_maintenance3 d ok
 x VK_KHR_draw_indirect_count d ok
 x VK_EXT_filter_cubic d ok
 x VK_QCOM_render_pass_shader_resolve d ok
+x VK_QCOM_cooperative_matrix_conversion d ok
+x VK_QCOM_elapsed_timer_query d ok
 x VK_EXT_global_priority d ok
 x VK_KHR_shader_subgroup_extended_types d ok
 x VK_KHR_8bit_storage d ok
@@ -160,6 +165,7 @@ x VK_NV_shader_image_footprint d ok
 x VK_NV_scissor_exclusive d ok
 x VK_NV_device_diagnostic_checkpoints d ok
 x VK_KHR_timeline_semaphore d ok
+x VK_EXT_present_timing d ok
 x VK_INTEL_shader_integer_functions2 d ok
 x VK_INTEL_performance_query d ok
 x VK_KHR_vulkan_memory_model d ok
@@ -174,7 +180,11 @@ x VK_EXT_subgroup_size_control d ok
 x VK_KHR_fragment_shading_rate d ok
 x VK_AMD_shader_core_properties2 d ok
 x VK_AMD_device_coherent_memory d ok
+x VK_KHR_shader_constant_data d ok
+x VK_KHR_dynamic_rendering_local_read d ok
+x VK_KHR_shader_abort d ok
 x VK_EXT_shader_image_atomic_int64 d ok
+x VK_KHR_shader_quad_control d ok
 x VK_KHR_spirv_1_4 d ok
 x VK_EXT_memory_budget d ok
 x VK_EXT_memory_priority d ok
@@ -204,6 +214,7 @@ x VK_KHR_deferred_host_operations d ok
 x VK_KHR_pipeline_executable_properties d ok
 x VK_EXT_host_image_copy d ok
 x VK_KHR_map_memory2 d ok
+x VK_EXT_map_memory_placed d ok
 x VK_EXT_shader_atomic_float2 d ok
 x VK_EXT_surface_maintenance1 i ok
 x VK_EXT_swapchain_maintenance1 d ok
@@ -214,10 +225,11 @@ x VK_KHR_shader_integer_dot_product d ok
 x VK_EXT_texel_buffer_alignment d ok
 x VK_QCOM_render_pass_transform d ok
 x VK_EXT_depth_bias_control d ok
-x VK_EXT_device_memory_report d hide function pointers in its structures
+x VK_EXT_device_memory_report d ok
 x VK_EXT_acquire_drm_display i hide no direct display
 x VK_EXT_robustness2 d ok
 x VK_EXT_custom_border_color d ok
+x VK_EXT_texture_compression_astc_3d d ok
 x VK_GOOGLE_user_type d ok
 x VK_KHR_pipeline_library d ok
 x VK_NV_present_barrier d ok
@@ -228,10 +240,16 @@ x VK_EXT_pipeline_creation_cache_control d ok
 x VK_KHR_video_encode_queue d ok
 x VK_NV_device_diagnostics_config d ok
 x VK_QCOM_render_pass_store_ops d ok
+x VK_QCOM_queue_perf_hint d ok
+x VK_QCOM_image_processing3 d ok
+x VK_QCOM_shader_multiple_wait_queues d ok
+x VK_EXT_shader_split_barrier d ok
 x VK_NV_cuda_kernel_launch d hide provisional
+x VK_QCOM_tile_shading d ok
 x VK_NV_low_latency d ok
 x VK_KHR_synchronization2 d ok
 x VK_EXT_descriptor_buffer d ok
+x VK_KHR_device_address_commands d ok
 x VK_EXT_graphics_pipeline_library d ok
 x VK_AMD_shader_early_and_late_fragment_tests d ok
 x VK_KHR_fragment_shader_barycentric d ok
@@ -256,10 +274,11 @@ x VK_NV_acquire_winrt_display d hide Win32 handles
 x VK_VALVE_mutable_descriptor_type d ok
 x VK_EXT_vertex_input_dynamic_state d ok
 x VK_EXT_physical_device_drm d hide Linux device numbers
-x VK_EXT_device_address_binding_report d hide depends on a hidden extension
+x VK_EXT_device_address_binding_report d ok
 x VK_EXT_depth_clip_control d ok
 x VK_EXT_primitive_topology_list_restart d ok
 x VK_KHR_format_feature_flags2 d ok
+x VK_EXT_present_mode_fifo_latest_ready d ok
 x VK_HUAWEI_subpass_shading d ok
 x VK_HUAWEI_invocation_mask d ok
 x VK_NV_external_memory_rdma d ok
@@ -270,7 +289,9 @@ x VK_EXT_extended_dynamic_state2 d ok
 x VK_EXT_color_write_enable d ok
 x VK_EXT_primitives_generated_query d ok
 x VK_KHR_ray_tracing_maintenance1 d ok
+x VK_KHR_shader_untyped_pointers d ok
 x VK_EXT_global_priority_query d ok
+x VK_VALVE_video_encode_rgb_conversion d ok
 x VK_EXT_image_view_min_lod d ok
 x VK_EXT_multi_draw d ok
 x VK_EXT_image_2d_view_of_3d d ok
@@ -284,6 +305,7 @@ x VK_EXT_border_color_swizzle d ok
 x VK_EXT_pageable_device_local_memory d ok
 x VK_KHR_maintenance4 d ok
 x VK_ARM_shader_core_properties d ok
+x VK_KHR_shader_subgroup_rotate d ok
 x VK_ARM_scheduling_controls d ok
 x VK_EXT_image_sliced_view_of_3d d ok
 x VK_VALVE_descriptor_set_host_mapping d ok
@@ -294,36 +316,55 @@ x VK_QCOM_fragment_density_map_offset d ok
 x VK_NV_copy_memory_indirect d ok
 x VK_NV_memory_decompression d ok
 x VK_NV_device_generated_commands_compute d ok
+x VK_NV_ray_tracing_linear_swept_spheres d ok
 x VK_NV_linear_color_attachment d ok
 x VK_GOOGLE_surfaceless_query i ok
+x VK_KHR_shader_maximal_reconvergence d ok
 x VK_EXT_image_compression_control_swapchain d ok
 x VK_QCOM_image_processing d ok
 x VK_EXT_nested_command_buffer d ok
 x VK_EXT_external_memory_acquire_unmodified d ok
 x VK_EXT_extended_dynamic_state3 d ok
 x VK_EXT_subpass_merge_feedback d ok
-x VK_LUNARG_direct_driver_loading i hide function pointers in its structures
+x VK_LUNARG_direct_driver_loading i ok
+x VK_ARM_tensors d ok
 x VK_EXT_shader_module_identifier d ok
 x VK_EXT_rasterization_order_attachment_access d ok
 x VK_NV_optical_flow d ok
 x VK_EXT_legacy_dithering d ok
 x VK_EXT_pipeline_protected_access d ok
 x VK_KHR_maintenance5 d ok
+x VK_AMD_anti_lag d ok
+x VK_AMDX_dense_geometry_format d hide provisional
+x VK_KHR_present_id2 d ok
+x VK_KHR_present_wait2 d ok
 x VK_KHR_ray_tracing_position_fetch d ok
 x VK_EXT_shader_object d ok
+x VK_KHR_pipeline_binary d ok
 x VK_QCOM_tile_properties d ok
 x VK_SEC_amigo_profiling d ok
+x VK_KHR_surface_maintenance1 i ok
+x VK_KHR_swapchain_maintenance1 d ok
 x VK_QCOM_multiview_per_view_viewports d ok
 x VK_NV_ray_tracing_invocation_reorder d ok
+x VK_NV_cooperative_vector d ok
 x VK_NV_extended_sparse_address_space d ok
 x VK_EXT_mutable_descriptor_type d ok
+x VK_EXT_legacy_vertex_attributes d ok
 x VK_EXT_layer_settings i ok
 x VK_ARM_shader_core_builtins d ok
 x VK_EXT_pipeline_library_group_handles d ok
 x VK_EXT_dynamic_rendering_unused_attachments d ok
+x VK_KHR_internally_synchronized_queues d ok
 x VK_NV_low_latency2 d ok
 x VK_KHR_cooperative_matrix d ok
+x VK_ARM_data_graph d ok
+x VK_ARM_data_graph_instruction_set_tosa d ok
 x VK_QCOM_multiview_per_view_render_areas d ok
+x VK_KHR_compute_shader_derivatives d ok
+x VK_KHR_video_decode_av1 d ok
+x VK_KHR_video_encode_av1 d ok
+x VK_KHR_video_decode_vp9 d ok
 x VK_KHR_video_maintenance1 d ok
 x VK_NV_per_stage_descriptor_set d ok
 x VK_QCOM_image_processing2 d ok
@@ -332,10 +373,86 @@ x VK_QCOM_ycbcr_degamma d ok
 x VK_QCOM_filter_cubic_clamp d ok
 x VK_EXT_attachment_feedback_loop_dynamic_state d ok
 x VK_KHR_vertex_attribute_divisor d ok
+x VK_KHR_load_store_op_none d ok
+x VK_KHR_unified_image_layouts d ok
+x VK_KHR_shader_float_controls2 d ok
 x VK_MSFT_layered_driver d ok
+x VK_KHR_index_type_uint8 d ok
+x VK_KHR_line_rasterization d ok
 x VK_KHR_calibrated_timestamps d ok
+x VK_KHR_shader_expect_assume d ok
 x VK_KHR_maintenance6 d ok
 x VK_NV_descriptor_pool_overallocation d ok
+x VK_QCOM_tile_memory_heap d ok
+x VK_KHR_copy_memory_indirect d ok
+x VK_EXT_memory_decompression d ok
+x VK_NV_display_stereo i hide depends on a hidden extension
+x VK_KHR_video_encode_intra_refresh d ok
+x VK_KHR_video_encode_quantization_map d ok
+x VK_NV_raw_access_chains d ok
+x VK_NV_external_compute_queue d ok
+x VK_KHR_shader_relaxed_extended_instruction d ok
+x VK_NV_command_buffer_inheritance d ok
+x VK_KHR_maintenance7 d ok
+x VK_NV_shader_atomic_float16_vector d ok
+x VK_EXT_shader_replicated_composites d ok
+x VK_ARM_tensor_controls d ok
+x VK_EXT_shader_float8 d ok
+x VK_NV_ray_tracing_validation d ok
+x VK_NV_cluster_acceleration_structure d ok
+x VK_NV_partitioned_acceleration_structure d ok
+x VK_EXT_device_generated_commands d ok
+x VK_KHR_device_fault d ok
+x VK_KHR_maintenance8 d ok
+x VK_MESA_image_alignment_control d ok
+x VK_KHR_shader_fma d ok
+x VK_NV_push_constant_bank d ok
+x VK_EXT_ray_tracing_invocation_reorder d ok
+x VK_EXT_depth_clamp_control d ok
+x VK_KHR_maintenance9 d ok
+x VK_KHR_video_maintenance2 d ok
+x VK_HUAWEI_hdr_vivid d ok
+x VK_NV_cooperative_matrix2 d ok
+x VK_ARM_pipeline_opacity_micromap d ok
+x VK_KHR_video_encode_feedback2 d ok
+x VK_IMG_filter_linear_2d d ok
+x VK_KHR_depth_clamp_zero_one d ok
+x VK_ARM_performance_counters_by_region d ok
+x VK_ARM_shader_instrumentation d ok
+x VK_EXT_vertex_attribute_robustness d ok
+x VK_ARM_format_pack d ok
+x VK_VALVE_fragment_density_map_layered d ok
+x VK_KHR_robustness2 d ok
+x VK_NV_present_metering d ok
+x VK_EXT_multisampled_render_to_swapchain d ok
+x VK_EXT_fragment_density_map_offset d ok
+x VK_EXT_zero_initialize_device_memory d ok
+x VK_KHR_present_mode_fifo_latest_ready d ok
+x VK_KHR_opacity_micromap d ok
+x VK_EXT_shader_64bit_indexing d ok
+x VK_EXT_custom_resolve d ok
+x VK_QCOM_data_graph_model d ok
+x VK_KHR_maintenance10 d ok
+x VK_ARM_data_graph_optical_flow d ok
+x VK_EXT_shader_long_vector d ok
+x VK_SEC_pipeline_cache_incremental_mode d ok
+x VK_EXT_shader_uniform_buffer_unsized_array d ok
+x VK_NV_compute_occupancy_priority d ok
+x VK_KHR_pipeline_library_group_handles d ok
+x VK_KHR_maintenance11 d ok
+x VK_EXT_cooperative_matrix_maintenance1 d ok
+x VK_EXT_shader_subgroup_partitioned d ok
+x VK_KHR_extended_flags d ok
+x VK_EXT_shader_ocp_microscaling_types d ok
+x VK_VALVE_shader_mixed_float_dot_product d ok
+x VK_SEC_throttle_hint d ok
+x VK_ARM_data_graph_neural_accelerator_statistics d ok
+x VK_EXT_primitive_restart_index d ok
+x VK_EXT_image_tiling_control d ok
+x VK_NV_cooperative_matrix_decode_vector d ok
+x VK_NV_private_data_base_handle d ok
+x VK_INTEL_device_info d ok
+x VK_VALVE_buffer_device_address_allocation_alignment d ok
 c vkAllocateCommandBuffers i32 ptr,ptr,ptr VK_VERSION_1_0 e
 c vkAllocateDescriptorSets i32 ptr,ptr,ptr VK_VERSION_1_0 e
 c vkAllocateMemory i32 ptr,ptr,alloc,ptr VK_VERSION_1_0 e
@@ -555,17 +672,29 @@ c vkAcquireNextImage2KHR i32 ptr,ptr,ptr VK_KHR_swapchain e
 c vkAcquireNextImageKHR i32 ptr,u64,u64,u64,u64,ptr VK_KHR_swapchain e
 c vkAcquirePerformanceConfigurationINTEL i32 ptr,ptr,ptr VK_INTEL_performance_query -
 c vkAcquireProfilingLockKHR i32 ptr,ptr VK_KHR_performance_query -
+c vkAntiLagUpdateAMD void ptr,ptr VK_AMD_anti_lag -
 c vkBindAccelerationStructureMemoryNV i32 ptr,u32,ptr VK_NV_ray_tracing -
 c vkBindBufferMemory2KHR i32 ptr,u32,ptr VK_KHR_bind_memory2 -
+c vkBindDataGraphPipelineSessionMemoryARM i32 ptr,u32,ptr VK_ARM_data_graph -
 c vkBindImageMemory2KHR i32 ptr,u32,ptr VK_KHR_bind_memory2 -
 c vkBindOpticalFlowSessionImageNV i32 ptr,u64,i32,u64,i32 VK_NV_optical_flow -
+c vkBindTensorMemoryARM i32 ptr,u32,ptr VK_ARM_tensors -
 c vkBindVideoSessionMemoryKHR i32 ptr,u64,u32,ptr VK_KHR_video_queue -
 c vkBuildAccelerationStructuresKHR i32 ptr,u64,u32,ptr,ptr VK_KHR_acceleration_structure -
 c vkBuildMicromapsEXT i32 ptr,u64,u32,ptr VK_EXT_opacity_micromap -
+c vkClearShaderInstrumentationMetricsARM void ptr,u64 VK_ARM_shader_instrumentation -
+c vkCmdBeginConditionalRendering2EXT void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdBeginConditionalRenderingEXT void ptr,ptr VK_EXT_conditional_rendering -
+c vkCmdBeginCustomResolveEXT void ptr,ptr VK_EXT_custom_resolve -
+c vkCmdBeginDebugUtilsLabelEXT void ptr,ptr VK_EXT_debug_utils -
+c vkCmdBeginGpaSampleAMD i32 ptr,u64,ptr,ptr VK_AMD_gpa_interface -
+c vkCmdBeginGpaSessionAMD i32 ptr,u64 VK_AMD_gpa_interface -
+c vkCmdBeginPerTileExecutionQCOM void ptr,ptr VK_QCOM_tile_shading -
 c vkCmdBeginQueryIndexedEXT void ptr,u64,u32,u32,u32 VK_EXT_transform_feedback -
 c vkCmdBeginRenderPass2KHR void ptr,ptr,ptr VK_KHR_create_renderpass2 -
 c vkCmdBeginRenderingKHR void ptr,ptr VK_KHR_dynamic_rendering -
+c vkCmdBeginShaderInstrumentationARM void ptr,u64 VK_ARM_shader_instrumentation -
+c vkCmdBeginTransformFeedback2EXT void ptr,u32,u32,ptr VK_KHR_device_address_commands -
 c vkCmdBeginTransformFeedbackEXT void ptr,u32,u32,ptr,ptr VK_EXT_transform_feedback -
 c vkCmdBeginVideoCodingKHR void ptr,ptr VK_KHR_video_queue -
 c vkCmdBindDescriptorBufferEmbeddedSamplers2EXT void ptr,ptr VK_KHR_maintenance6 -
@@ -573,44 +702,76 @@ c vkCmdBindDescriptorBufferEmbeddedSamplersEXT void ptr,i32,u64,u32 VK_EXT_descr
 c vkCmdBindDescriptorBuffersEXT void ptr,u32,ptr VK_EXT_descriptor_buffer -
 c vkCmdBindDescriptorSets2KHR void ptr,ptr VK_KHR_maintenance6 -
 c vkCmdBindIndexBuffer2KHR void ptr,u64,u64,u64,i32 VK_KHR_maintenance5 -
+c vkCmdBindIndexBuffer3KHR void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdBindInvocationMaskHUAWEI void ptr,u64,i32 VK_HUAWEI_invocation_mask -
 c vkCmdBindPipelineShaderGroupNV void ptr,i32,u64,u32 VK_NV_device_generated_commands -
+c vkCmdBindResourceHeapEXT void ptr,ptr VK_EXT_descriptor_heap -
+c vkCmdBindSamplerHeapEXT void ptr,ptr VK_EXT_descriptor_heap -
 c vkCmdBindShadersEXT void ptr,u32,ptr,ptr VK_EXT_shader_object -
 c vkCmdBindShadingRateImageNV void ptr,u64,i32 VK_NV_shading_rate_image -
+c vkCmdBindTileMemoryQCOM void ptr,ptr VK_QCOM_tile_memory_heap -
+c vkCmdBindTransformFeedbackBuffers2EXT void ptr,u32,u32,ptr VK_KHR_device_address_commands -
 c vkCmdBindTransformFeedbackBuffersEXT void ptr,u32,u32,ptr,ptr,ptr VK_EXT_transform_feedback -
 c vkCmdBindVertexBuffers2EXT void ptr,u32,u32,ptr,ptr,ptr,ptr VK_EXT_extended_dynamic_state -
+c vkCmdBindVertexBuffers3KHR void ptr,u32,u32,ptr VK_KHR_device_address_commands -
 c vkCmdBlitImage2KHR void ptr,ptr VK_KHR_copy_commands2 -
 c vkCmdBuildAccelerationStructureNV void ptr,ptr,u64,u64,u32,u64,u64,u64,u64 VK_NV_ray_tracing -
 c vkCmdBuildAccelerationStructuresIndirectKHR void ptr,u32,ptr,ptr,ptr,ptr VK_KHR_acceleration_structure -
 c vkCmdBuildAccelerationStructuresKHR void ptr,u32,ptr,ptr VK_KHR_acceleration_structure -
+c vkCmdBuildClusterAccelerationStructureIndirectNV void ptr,ptr VK_NV_cluster_acceleration_structure -
 c vkCmdBuildMicromapsEXT void ptr,u32,ptr VK_EXT_opacity_micromap -
+c vkCmdBuildPartitionedAccelerationStructuresNV void ptr,ptr VK_NV_partitioned_acceleration_structure -
 c vkCmdControlVideoCodingKHR void ptr,ptr VK_KHR_video_queue -
+c vkCmdConvertCooperativeVectorMatrixNV void ptr,u32,ptr VK_NV_cooperative_vector -
 c vkCmdCopyAccelerationStructureKHR void ptr,ptr VK_KHR_acceleration_structure -
 c vkCmdCopyAccelerationStructureNV void ptr,u64,u64,i32 VK_NV_ray_tracing -
 c vkCmdCopyAccelerationStructureToMemoryKHR void ptr,ptr VK_KHR_acceleration_structure -
 c vkCmdCopyBuffer2KHR void ptr,ptr VK_KHR_copy_commands2 -
 c vkCmdCopyBufferToImage2KHR void ptr,ptr VK_KHR_copy_commands2 -
+c vkCmdCopyGpaSessionResultsAMD void ptr,u64 VK_AMD_gpa_interface -
 c vkCmdCopyImage2KHR void ptr,ptr VK_KHR_copy_commands2 -
 c vkCmdCopyImageToBuffer2KHR void ptr,ptr VK_KHR_copy_commands2 -
+c vkCmdCopyImageToMemoryKHR void ptr,ptr VK_KHR_device_address_commands -
+c vkCmdCopyMemoryIndirectKHR void ptr,ptr VK_KHR_copy_memory_indirect -
 c vkCmdCopyMemoryIndirectNV void ptr,u64,u32,u32 VK_NV_copy_memory_indirect -
+c vkCmdCopyMemoryKHR void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdCopyMemoryToAccelerationStructureKHR void ptr,ptr VK_KHR_acceleration_structure -
+c vkCmdCopyMemoryToImageIndirectKHR void ptr,ptr VK_KHR_copy_memory_indirect -
 c vkCmdCopyMemoryToImageIndirectNV void ptr,u64,u32,u32,u64,i32,ptr VK_NV_copy_memory_indirect -
+c vkCmdCopyMemoryToImageKHR void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdCopyMemoryToMicromapEXT void ptr,ptr VK_EXT_opacity_micromap -
 c vkCmdCopyMicromapEXT void ptr,ptr VK_EXT_opacity_micromap -
 c vkCmdCopyMicromapToMemoryEXT void ptr,ptr VK_EXT_opacity_micromap -
+c vkCmdCopyQueryPoolResultsToMemoryKHR void ptr,u64,u32,u32,ptr,u32,u32 VK_KHR_device_address_commands -
+c vkCmdCopyTensorARM void ptr,ptr VK_ARM_tensors -
 c vkCmdCuLaunchKernelNVX void ptr,ptr VK_NVX_binary_import -
+c vkCmdDebugMarkerBeginEXT void ptr,ptr VK_EXT_debug_marker -
+c vkCmdDebugMarkerEndEXT void ptr VK_EXT_debug_marker -
+c vkCmdDebugMarkerInsertEXT void ptr,ptr VK_EXT_debug_marker -
 c vkCmdDecodeVideoKHR void ptr,ptr VK_KHR_video_decode_queue -
+c vkCmdDecompressMemoryEXT void ptr,ptr VK_EXT_memory_decompression -
+c vkCmdDecompressMemoryIndirectCountEXT void ptr,u64,u64,u64,u32,u32 VK_EXT_memory_decompression -
 c vkCmdDecompressMemoryIndirectCountNV void ptr,u64,u64,u32 VK_NV_memory_decompression -
 c vkCmdDecompressMemoryNV void ptr,u32,ptr VK_NV_memory_decompression -
 c vkCmdDispatchBaseKHR void ptr,u32,u32,u32,u32,u32,u32 VK_KHR_device_group -
+c vkCmdDispatchDataGraphARM void ptr,u64,ptr VK_ARM_data_graph -
+c vkCmdDispatchIndirect2KHR void ptr,ptr VK_KHR_device_address_commands -
+c vkCmdDispatchTileQCOM void ptr,ptr VK_QCOM_tile_shading -
 c vkCmdDrawClusterHUAWEI void ptr,u32,u32,u32 VK_HUAWEI_cluster_culling_shader -
 c vkCmdDrawClusterIndirectHUAWEI void ptr,u64,u64 VK_HUAWEI_cluster_culling_shader -
+c vkCmdDrawIndexedIndirect2KHR void ptr,ptr VK_KHR_device_address_commands -
+c vkCmdDrawIndexedIndirectCount2KHR void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdDrawIndexedIndirectCountAMD void ptr,u64,u64,u64,u64,u32,u32 VK_AMD_draw_indirect_count -
 c vkCmdDrawIndexedIndirectCountKHR void ptr,u64,u64,u64,u64,u32,u32 VK_KHR_draw_indirect_count -
+c vkCmdDrawIndirect2KHR void ptr,ptr VK_KHR_device_address_commands -
+c vkCmdDrawIndirectByteCount2EXT void ptr,u32,u32,ptr,u32,u32 VK_KHR_device_address_commands -
 c vkCmdDrawIndirectByteCountEXT void ptr,u32,u32,u64,u64,u32,u32 VK_EXT_transform_feedback -
+c vkCmdDrawIndirectCount2KHR void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdDrawIndirectCountAMD void ptr,u64,u64,u64,u64,u32,u32 VK_AMD_draw_indirect_count -
 c vkCmdDrawIndirectCountKHR void ptr,u64,u64,u64,u64,u32,u32 VK_KHR_draw_indirect_count -
 c vkCmdDrawMeshTasksEXT void ptr,u32,u32,u32 VK_EXT_mesh_shader -
+c vkCmdDrawMeshTasksIndirect2EXT void ptr,ptr VK_KHR_device_address_commands -
+c vkCmdDrawMeshTasksIndirectCount2EXT void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdDrawMeshTasksIndirectCountEXT void ptr,u64,u64,u64,u64,u32,u32 VK_EXT_mesh_shader -
 c vkCmdDrawMeshTasksIndirectCountNV void ptr,u64,u64,u64,u64,u32,u32 VK_NV_mesh_shader -
 c vkCmdDrawMeshTasksIndirectEXT void ptr,u64,u64,u32,u32 VK_EXT_mesh_shader -
@@ -620,17 +781,30 @@ c vkCmdDrawMultiEXT void ptr,u32,ptr,u32,u32,u32 VK_EXT_multi_draw -
 c vkCmdDrawMultiIndexedEXT void ptr,u32,ptr,u32,u32,u32,ptr VK_EXT_multi_draw -
 c vkCmdEncodeVideoKHR void ptr,ptr VK_KHR_video_encode_queue -
 c vkCmdEndConditionalRenderingEXT void ptr VK_EXT_conditional_rendering -
+c vkCmdEndDebugUtilsLabelEXT void ptr VK_EXT_debug_utils -
+c vkCmdEndGpaSampleAMD void ptr,u64,u32 VK_AMD_gpa_interface -
+c vkCmdEndGpaSessionAMD i32 ptr,u64 VK_AMD_gpa_interface -
+c vkCmdEndPerTileExecutionQCOM void ptr,ptr VK_QCOM_tile_shading -
 c vkCmdEndQueryIndexedEXT void ptr,u64,u32,u32 VK_EXT_transform_feedback -
 c vkCmdEndRenderPass2KHR void ptr,ptr VK_KHR_create_renderpass2 -
+c vkCmdEndRendering2EXT void ptr,ptr VK_EXT_fragment_density_map_offset -
+c vkCmdEndRendering2KHR void ptr,ptr VK_KHR_maintenance10 -
 c vkCmdEndRenderingKHR void ptr VK_KHR_dynamic_rendering -
+c vkCmdEndShaderInstrumentationARM void ptr VK_ARM_shader_instrumentation -
+c vkCmdEndTransformFeedback2EXT void ptr,u32,u32,ptr VK_KHR_device_address_commands -
 c vkCmdEndTransformFeedbackEXT void ptr,u32,u32,ptr,ptr VK_EXT_transform_feedback -
 c vkCmdEndVideoCodingKHR void ptr,ptr VK_KHR_video_queue -
+c vkCmdExecuteGeneratedCommandsEXT void ptr,u32,ptr VK_EXT_device_generated_commands -
 c vkCmdExecuteGeneratedCommandsNV void ptr,u32,ptr VK_NV_device_generated_commands -
+c vkCmdFillMemoryKHR void ptr,ptr,u32,u32 VK_KHR_device_address_commands -
+c vkCmdInsertDebugUtilsLabelEXT void ptr,ptr VK_EXT_debug_utils -
 c vkCmdNextSubpass2KHR void ptr,ptr,ptr VK_KHR_create_renderpass2 -
 c vkCmdOpticalFlowExecuteNV void ptr,u64,ptr VK_NV_optical_flow -
 c vkCmdPipelineBarrier2KHR void ptr,ptr VK_KHR_synchronization2 -
+c vkCmdPreprocessGeneratedCommandsEXT void ptr,ptr,ptr VK_EXT_device_generated_commands -
 c vkCmdPreprocessGeneratedCommandsNV void ptr,ptr VK_NV_device_generated_commands -
 c vkCmdPushConstants2KHR void ptr,ptr VK_KHR_maintenance6 -
+c vkCmdPushDataEXT void ptr,ptr VK_EXT_descriptor_heap -
 c vkCmdPushDescriptorSet2KHR void ptr,ptr VK_KHR_maintenance6 -
 c vkCmdPushDescriptorSetKHR void ptr,i32,u64,u32,u32,ptr VK_KHR_push_descriptor -
 c vkCmdPushDescriptorSetWithTemplate2KHR void ptr,ptr VK_KHR_maintenance6 -
@@ -647,6 +821,7 @@ c vkCmdSetColorBlendEnableEXT void ptr,u32,u32,ptr VK_EXT_extended_dynamic_state
 c vkCmdSetColorBlendEquationEXT void ptr,u32,u32,ptr VK_EXT_extended_dynamic_state3 -
 c vkCmdSetColorWriteEnableEXT void ptr,u32,ptr VK_EXT_color_write_enable -
 c vkCmdSetColorWriteMaskEXT void ptr,u32,u32,ptr VK_EXT_extended_dynamic_state3 -
+c vkCmdSetComputeOccupancyPriorityNV void ptr,ptr VK_NV_compute_occupancy_priority -
 c vkCmdSetConservativeRasterizationModeEXT void ptr,i32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetCoverageModulationModeNV void ptr,i32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetCoverageModulationTableEnableNV void ptr,u32 VK_EXT_extended_dynamic_state3 -
@@ -659,6 +834,7 @@ c vkCmdSetDepthBias2EXT void ptr,ptr VK_EXT_depth_bias_control -
 c vkCmdSetDepthBiasEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state2 -
 c vkCmdSetDepthBoundsTestEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state -
 c vkCmdSetDepthClampEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
+c vkCmdSetDepthClampRangeEXT void ptr,i32,ptr VK_EXT_shader_object -
 c vkCmdSetDepthClipEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetDepthClipNegativeOneToOneEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetDepthCompareOpEXT void ptr,i32 VK_EXT_extended_dynamic_state -
@@ -670,6 +846,7 @@ c vkCmdSetDeviceMaskKHR void ptr,u32 VK_KHR_device_group -
 c vkCmdSetDiscardRectangleEXT void ptr,u32,u32,ptr VK_EXT_discard_rectangles -
 c vkCmdSetDiscardRectangleEnableEXT void ptr,u32 VK_EXT_discard_rectangles -
 c vkCmdSetDiscardRectangleModeEXT void ptr,i32 VK_EXT_discard_rectangles -
+c vkCmdSetDispatchParametersARM void ptr,ptr VK_ARM_scheduling_controls -
 c vkCmdSetEvent2KHR void ptr,u64,ptr VK_KHR_synchronization2 -
 c vkCmdSetExclusiveScissorEnableNV void ptr,u32,u32,ptr VK_NV_scissor_exclusive -
 c vkCmdSetExclusiveScissorNV void ptr,u32,u32,ptr VK_NV_scissor_exclusive -
@@ -680,6 +857,7 @@ c vkCmdSetFrontFaceEXT void ptr,i32 VK_EXT_extended_dynamic_state -
 c vkCmdSetLineRasterizationModeEXT void ptr,i32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetLineStippleEXT void ptr,u32,u16 VK_EXT_line_rasterization -
 c vkCmdSetLineStippleEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
+c vkCmdSetLineStippleKHR void ptr,u32,u16 VK_KHR_line_rasterization -
 c vkCmdSetLogicOpEXT void ptr,i32 VK_EXT_extended_dynamic_state2 -
 c vkCmdSetLogicOpEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetPatchControlPointsEXT void ptr,u32 VK_EXT_extended_dynamic_state2 -
@@ -688,12 +866,15 @@ c vkCmdSetPerformanceOverrideINTEL i32 ptr,ptr VK_INTEL_performance_query -
 c vkCmdSetPerformanceStreamMarkerINTEL i32 ptr,ptr VK_INTEL_performance_query -
 c vkCmdSetPolygonModeEXT void ptr,i32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetPrimitiveRestartEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state2 -
+c vkCmdSetPrimitiveRestartIndexEXT void ptr,u32 VK_EXT_primitive_restart_index -
 c vkCmdSetPrimitiveTopologyEXT void ptr,i32 VK_EXT_extended_dynamic_state -
 c vkCmdSetProvokingVertexModeEXT void ptr,i32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetRasterizationSamplesEXT void ptr,i32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetRasterizationStreamEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetRasterizerDiscardEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state2 -
 c vkCmdSetRayTracingPipelineStackSizeKHR void ptr,u32 VK_KHR_ray_tracing_pipeline -
+c vkCmdSetRenderingAttachmentLocationsKHR void ptr,ptr VK_KHR_dynamic_rendering_local_read -
+c vkCmdSetRenderingInputAttachmentIndicesKHR void ptr,ptr VK_KHR_dynamic_rendering_local_read -
 c vkCmdSetRepresentativeFragmentTestEnableNV void ptr,u32 VK_EXT_extended_dynamic_state3 -
 c vkCmdSetSampleLocationsEXT void ptr,ptr VK_EXT_sample_locations -
 c vkCmdSetSampleLocationsEnableEXT void ptr,u32 VK_EXT_extended_dynamic_state3 -
@@ -714,15 +895,18 @@ c vkCmdTraceRaysIndirect2KHR void ptr,u64 VK_KHR_ray_tracing_maintenance1 -
 c vkCmdTraceRaysIndirectKHR void ptr,ptr,ptr,ptr,ptr,u64 VK_KHR_ray_tracing_pipeline -
 c vkCmdTraceRaysKHR void ptr,ptr,ptr,ptr,ptr,u32,u32,u32 VK_KHR_ray_tracing_pipeline -
 c vkCmdTraceRaysNV void ptr,u64,u64,u64,u64,u64,u64,u64,u64,u64,u64,u64,u32,u32,u32 VK_NV_ray_tracing -
+c vkCmdUpdateMemoryKHR void ptr,ptr,u32,u64,ptr VK_KHR_device_address_commands -
 c vkCmdUpdatePipelineIndirectBufferNV void ptr,i32,u64 VK_NV_device_generated_commands_compute -
 c vkCmdWaitEvents2KHR void ptr,u32,ptr,ptr VK_KHR_synchronization2 -
 c vkCmdWriteAccelerationStructuresPropertiesKHR void ptr,u32,ptr,i32,u64,u32 VK_KHR_acceleration_structure -
 c vkCmdWriteAccelerationStructuresPropertiesNV void ptr,u32,ptr,i32,u64,u32 VK_NV_ray_tracing -
-c vkCmdWriteBufferMarker2AMD void ptr,u64,u64,u64,u32 VK_KHR_synchronization2 -
+c vkCmdWriteBufferMarker2AMD void ptr,u64,u64,u64,u32 VK_AMD_buffer_marker -
 c vkCmdWriteBufferMarkerAMD void ptr,i32,u64,u64,u32 VK_AMD_buffer_marker -
+c vkCmdWriteMarkerToMemoryAMD void ptr,ptr VK_KHR_device_address_commands -
 c vkCmdWriteMicromapsPropertiesEXT void ptr,u32,ptr,i32,u64,u32 VK_EXT_opacity_micromap -
 c vkCmdWriteTimestamp2KHR void ptr,u64,u64,u32 VK_KHR_synchronization2 -
 c vkCompileDeferredNV i32 ptr,u64,u32 VK_NV_ray_tracing -
+c vkConvertCooperativeVectorMatrixNV i32 ptr,ptr VK_NV_cooperative_vector -
 c vkCopyAccelerationStructureKHR i32 ptr,u64,ptr VK_KHR_acceleration_structure -
 c vkCopyAccelerationStructureToMemoryKHR i32 ptr,u64,ptr VK_KHR_acceleration_structure -
 c vkCopyImageToImageEXT i32 ptr,ptr VK_EXT_host_image_copy -
@@ -732,46 +916,75 @@ c vkCopyMemoryToImageEXT i32 ptr,ptr VK_EXT_host_image_copy -
 c vkCopyMemoryToMicromapEXT i32 ptr,u64,ptr VK_EXT_opacity_micromap -
 c vkCopyMicromapEXT i32 ptr,u64,ptr VK_EXT_opacity_micromap -
 c vkCopyMicromapToMemoryEXT i32 ptr,u64,ptr VK_EXT_opacity_micromap -
+c vkCreateAccelerationStructure2KHR i32 ptr,ptr,alloc,ptr VK_KHR_device_address_commands -
 c vkCreateAccelerationStructureKHR i32 ptr,ptr,alloc,ptr VK_KHR_acceleration_structure -
 c vkCreateAccelerationStructureNV i32 ptr,ptr,alloc,ptr VK_NV_ray_tracing -
 c vkCreateCuFunctionNVX i32 ptr,ptr,alloc,ptr VK_NVX_binary_import -
 c vkCreateCuModuleNVX i32 ptr,ptr,alloc,ptr VK_NVX_binary_import -
+c vkCreateDataGraphPipelineSessionARM i32 ptr,ptr,alloc,ptr VK_ARM_data_graph -
+c vkCreateDataGraphPipelinesARM i32 ptr,u64,u64,u32,ptr,alloc,ptr VK_ARM_data_graph -
+c vkCreateDebugReportCallbackEXT i32 ptr,ptr,alloc,ptr VK_EXT_debug_report i
+c vkCreateDebugUtilsMessengerEXT i32 ptr,ptr,alloc,ptr VK_EXT_debug_utils i
 c vkCreateDeferredOperationKHR i32 ptr,alloc,ptr VK_KHR_deferred_host_operations -
 c vkCreateDescriptorUpdateTemplateKHR i32 ptr,ptr,alloc,ptr VK_KHR_descriptor_update_template -
+c vkCreateExternalComputeQueueNV i32 ptr,ptr,alloc,ptr VK_NV_external_compute_queue -
+c vkCreateGpaSessionAMD i32 ptr,ptr,alloc,ptr VK_AMD_gpa_interface -
+c vkCreateIndirectCommandsLayoutEXT i32 ptr,ptr,alloc,ptr VK_EXT_device_generated_commands -
 c vkCreateIndirectCommandsLayoutNV i32 ptr,ptr,alloc,ptr VK_NV_device_generated_commands -
+c vkCreateIndirectExecutionSetEXT i32 ptr,ptr,alloc,ptr VK_EXT_device_generated_commands -
 c vkCreateMicromapEXT i32 ptr,ptr,alloc,ptr VK_EXT_opacity_micromap -
 c vkCreateOpticalFlowSessionNV i32 ptr,ptr,alloc,ptr VK_NV_optical_flow -
+c vkCreatePipelineBinariesKHR i32 ptr,ptr,alloc,ptr VK_KHR_pipeline_binary -
 c vkCreatePrivateDataSlotEXT i32 ptr,ptr,alloc,ptr VK_EXT_private_data -
 c vkCreateRayTracingPipelinesKHR i32 ptr,u64,u64,u32,ptr,alloc,ptr VK_KHR_ray_tracing_pipeline -
 c vkCreateRayTracingPipelinesNV i32 ptr,u64,u32,ptr,alloc,ptr VK_NV_ray_tracing -
 c vkCreateRenderPass2KHR i32 ptr,ptr,alloc,ptr VK_KHR_create_renderpass2 -
 c vkCreateSamplerYcbcrConversionKHR i32 ptr,ptr,alloc,ptr VK_KHR_sampler_ycbcr_conversion -
+c vkCreateShaderInstrumentationARM i32 ptr,ptr,alloc,ptr VK_ARM_shader_instrumentation -
 c vkCreateShadersEXT i32 ptr,u32,ptr,alloc,ptr VK_EXT_shader_object -
 c vkCreateSwapchainKHR i32 ptr,ptr,alloc,ptr VK_KHR_swapchain ewm
+c vkCreateTensorARM i32 ptr,ptr,alloc,ptr VK_ARM_tensors -
+c vkCreateTensorViewARM i32 ptr,ptr,alloc,ptr VK_ARM_tensors -
 c vkCreateValidationCacheEXT i32 ptr,ptr,alloc,ptr VK_EXT_validation_cache -
 c vkCreateVideoSessionKHR i32 ptr,ptr,alloc,ptr VK_KHR_video_queue -
 c vkCreateVideoSessionParametersKHR i32 ptr,ptr,alloc,ptr VK_KHR_video_queue -
 c vkCreateWin32SurfaceKHR i32 ptr,ptr,alloc,ptr VK_KHR_win32_surface eiw
+c vkDebugMarkerSetObjectNameEXT i32 ptr,ptr VK_EXT_debug_marker -
+c vkDebugMarkerSetObjectTagEXT i32 ptr,ptr VK_EXT_debug_marker -
+c vkDebugReportMessageEXT void ptr,u32,i32,u64,u64,i32,ptr,ptr VK_EXT_debug_report i
 c vkDeferredOperationJoinKHR i32 ptr,u64 VK_KHR_deferred_host_operations -
 c vkDestroyAccelerationStructureKHR void ptr,u64,alloc VK_KHR_acceleration_structure -
 c vkDestroyAccelerationStructureNV void ptr,u64,alloc VK_NV_ray_tracing -
 c vkDestroyCuFunctionNVX void ptr,u64,alloc VK_NVX_binary_import -
 c vkDestroyCuModuleNVX void ptr,u64,alloc VK_NVX_binary_import -
+c vkDestroyDataGraphPipelineSessionARM void ptr,u64,alloc VK_ARM_data_graph -
+c vkDestroyDebugReportCallbackEXT void ptr,u64,alloc VK_EXT_debug_report i
+c vkDestroyDebugUtilsMessengerEXT void ptr,u64,alloc VK_EXT_debug_utils i
 c vkDestroyDeferredOperationKHR void ptr,u64,alloc VK_KHR_deferred_host_operations -
 c vkDestroyDescriptorUpdateTemplateKHR void ptr,u64,alloc VK_KHR_descriptor_update_template -
+c vkDestroyExternalComputeQueueNV void ptr,ptr,alloc VK_NV_external_compute_queue -
+c vkDestroyGpaSessionAMD void ptr,u64,alloc VK_AMD_gpa_interface -
+c vkDestroyIndirectCommandsLayoutEXT void ptr,u64,alloc VK_EXT_device_generated_commands -
 c vkDestroyIndirectCommandsLayoutNV void ptr,u64,alloc VK_NV_device_generated_commands -
+c vkDestroyIndirectExecutionSetEXT void ptr,u64,alloc VK_EXT_device_generated_commands -
 c vkDestroyMicromapEXT void ptr,u64,alloc VK_EXT_opacity_micromap -
 c vkDestroyOpticalFlowSessionNV void ptr,u64,alloc VK_NV_optical_flow -
+c vkDestroyPipelineBinaryKHR void ptr,u64,alloc VK_KHR_pipeline_binary -
 c vkDestroyPrivateDataSlotEXT void ptr,u64,alloc VK_EXT_private_data -
 c vkDestroySamplerYcbcrConversionKHR void ptr,u64,alloc VK_KHR_sampler_ycbcr_conversion -
 c vkDestroyShaderEXT void ptr,u64,alloc VK_EXT_shader_object -
+c vkDestroyShaderInstrumentationARM void ptr,u64,alloc VK_ARM_shader_instrumentation -
 c vkDestroySurfaceKHR void ptr,u64,alloc VK_KHR_surface eiw
 c vkDestroySwapchainKHR void ptr,u64,alloc VK_KHR_swapchain ew
+c vkDestroyTensorARM void ptr,u64,alloc VK_ARM_tensors -
+c vkDestroyTensorViewARM void ptr,u64,alloc VK_ARM_tensors -
 c vkDestroyValidationCacheEXT void ptr,u64,alloc VK_EXT_validation_cache -
 c vkDestroyVideoSessionKHR void ptr,u64,alloc VK_KHR_video_queue -
 c vkDestroyVideoSessionParametersKHR void ptr,u64,alloc VK_KHR_video_queue -
 c vkEnumeratePhysicalDeviceGroupsKHR i32 ptr,ptr,ptr VK_KHR_device_group_creation i
+c vkEnumeratePhysicalDeviceQueueFamilyPerformanceCountersByRegionARM i32 ptr,u32,ptr,ptr,ptr VK_ARM_performance_counters_by_region i
 c vkEnumeratePhysicalDeviceQueueFamilyPerformanceQueryCountersKHR i32 ptr,u32,ptr,ptr,ptr VK_KHR_performance_query i
+c vkEnumeratePhysicalDeviceShaderInstrumentationMetricsARM i32 ptr,ptr,ptr VK_ARM_shader_instrumentation i
 c vkGetAccelerationStructureBuildSizesKHR void ptr,i32,ptr,ptr,ptr VK_KHR_acceleration_structure -
 c vkGetAccelerationStructureDeviceAddressKHR u64 ptr,ptr VK_KHR_acceleration_structure -
 c vkGetAccelerationStructureHandleNV i32 ptr,u64,u64,ptr VK_NV_ray_tracing -
@@ -784,6 +997,11 @@ c vkGetBufferOpaqueCaptureAddressKHR u64 ptr,ptr VK_KHR_buffer_device_address -
 c vkGetBufferOpaqueCaptureDescriptorDataEXT i32 ptr,ptr,ptr VK_EXT_descriptor_buffer -
 c vkGetCalibratedTimestampsEXT i32 ptr,u32,ptr,ptr,ptr VK_EXT_calibrated_timestamps -
 c vkGetCalibratedTimestampsKHR i32 ptr,u32,ptr,ptr,ptr VK_KHR_calibrated_timestamps -
+c vkGetClusterAccelerationStructureBuildSizesNV void ptr,ptr,ptr VK_NV_cluster_acceleration_structure -
+c vkGetDataGraphPipelineAvailablePropertiesARM i32 ptr,ptr,ptr,ptr VK_ARM_data_graph -
+c vkGetDataGraphPipelinePropertiesARM i32 ptr,ptr,u32,ptr VK_ARM_data_graph -
+c vkGetDataGraphPipelineSessionBindPointRequirementsARM i32 ptr,ptr,ptr,ptr VK_ARM_data_graph -
+c vkGetDataGraphPipelineSessionMemoryRequirementsARM void ptr,ptr,ptr VK_ARM_data_graph -
 c vkGetDeferredOperationMaxConcurrencyKHR u32 ptr,u64 VK_KHR_deferred_host_operations -
 c vkGetDeferredOperationResultKHR i32 ptr,u64 VK_KHR_deferred_host_operations -
 c vkGetDescriptorEXT void ptr,ptr,u64,ptr VK_EXT_descriptor_buffer -
@@ -794,7 +1012,10 @@ c vkGetDescriptorSetLayoutSizeEXT void ptr,u64,ptr VK_EXT_descriptor_buffer -
 c vkGetDescriptorSetLayoutSupportKHR void ptr,ptr,ptr VK_KHR_maintenance3 -
 c vkGetDeviceAccelerationStructureCompatibilityKHR void ptr,ptr,ptr VK_KHR_acceleration_structure -
 c vkGetDeviceBufferMemoryRequirementsKHR void ptr,ptr,ptr VK_KHR_maintenance4 -
+c vkGetDeviceCombinedImageSamplerIndexNVX u64 ptr,u64,u64 VK_NVX_image_view_handle -
+c vkGetDeviceFaultDebugInfoKHR i32 ptr,ptr VK_KHR_device_fault -
 c vkGetDeviceFaultInfoEXT i32 ptr,ptr,ptr VK_EXT_device_fault -
+c vkGetDeviceFaultReportsKHR i32 ptr,u64,ptr,ptr VK_KHR_device_fault -
 c vkGetDeviceGroupPeerMemoryFeaturesKHR void ptr,u32,u32,u32,ptr VK_KHR_device_group -
 c vkGetDeviceGroupPresentCapabilitiesKHR i32 ptr,ptr VK_KHR_swapchain e
 c vkGetDeviceGroupSurfacePresentModesKHR i32 ptr,u64,ptr VK_KHR_swapchain e
@@ -804,32 +1025,48 @@ c vkGetDeviceImageSubresourceLayoutKHR void ptr,ptr,ptr VK_KHR_maintenance5 -
 c vkGetDeviceMemoryOpaqueCaptureAddressKHR u64 ptr,ptr VK_KHR_buffer_device_address -
 c vkGetDeviceMicromapCompatibilityEXT void ptr,ptr,ptr VK_EXT_opacity_micromap -
 c vkGetDeviceSubpassShadingMaxWorkgroupSizeHUAWEI i32 ptr,u64,ptr VK_HUAWEI_subpass_shading -
+c vkGetDeviceTensorMemoryRequirementsARM void ptr,ptr,ptr VK_ARM_tensors -
 c vkGetDynamicRenderingTilePropertiesQCOM i32 ptr,ptr,ptr VK_QCOM_tile_properties -
 c vkGetEncodedVideoSessionParametersKHR i32 ptr,ptr,ptr,ptr,ptr VK_KHR_video_encode_queue -
+c vkGetExternalComputeQueueDataNV void ptr,ptr,ptr VK_NV_external_compute_queue -
 c vkGetFramebufferTilePropertiesQCOM i32 ptr,u64,ptr,ptr VK_QCOM_tile_properties -
+c vkGetGeneratedCommandsMemoryRequirementsEXT void ptr,ptr,ptr VK_EXT_device_generated_commands -
 c vkGetGeneratedCommandsMemoryRequirementsNV void ptr,ptr,ptr VK_NV_device_generated_commands -
+c vkGetGpaDeviceClockInfoAMD i32 ptr,ptr VK_AMD_gpa_interface -
+c vkGetGpaSessionResultsAMD i32 ptr,u64,u32,ptr,ptr VK_AMD_gpa_interface -
+c vkGetGpaSessionStatusAMD i32 ptr,u64 VK_AMD_gpa_interface -
 c vkGetImageMemoryRequirements2KHR void ptr,ptr,ptr VK_KHR_get_memory_requirements2 -
+c vkGetImageOpaqueCaptureDataEXT i32 ptr,u32,ptr,ptr VK_EXT_descriptor_heap -
 c vkGetImageOpaqueCaptureDescriptorDataEXT i32 ptr,ptr,ptr VK_EXT_descriptor_buffer -
 c vkGetImageSparseMemoryRequirements2KHR void ptr,ptr,ptr,ptr VK_KHR_get_memory_requirements2 -
 c vkGetImageSubresourceLayout2EXT void ptr,u64,ptr,ptr VK_EXT_host_image_copy -
 c vkGetImageSubresourceLayout2KHR void ptr,u64,ptr,ptr VK_KHR_maintenance5 -
 c vkGetImageViewAddressNVX i32 ptr,u64,ptr VK_NVX_image_view_handle -
+c vkGetImageViewHandle64NVX u64 ptr,ptr VK_NVX_image_view_handle -
 c vkGetImageViewHandleNVX u32 ptr,ptr VK_NVX_image_view_handle -
 c vkGetImageViewOpaqueCaptureDescriptorDataEXT i32 ptr,ptr,ptr VK_EXT_descriptor_buffer -
+c vkGetLatencyTimingsLegacyNV void ptr,ptr VK_NV_low_latency -
 c vkGetLatencyTimingsNV void ptr,u64,ptr VK_NV_low_latency2 -
 c vkGetMemoryHostPointerPropertiesEXT i32 ptr,i32,ptr,ptr VK_EXT_external_memory_host -
 c vkGetMemoryRemoteAddressNV i32 ptr,ptr,ptr VK_NV_external_memory_rdma -
 c vkGetMicromapBuildSizesEXT void ptr,i32,ptr,ptr VK_EXT_opacity_micromap -
+c vkGetPartitionedAccelerationStructuresBuildSizesNV void ptr,ptr,ptr VK_NV_partitioned_acceleration_structure -
+c vkGetPastPresentationTimingEXT i32 ptr,ptr,ptr VK_EXT_present_timing -
 c vkGetPastPresentationTimingGOOGLE i32 ptr,u64,ptr,ptr VK_GOOGLE_display_timing -
 c vkGetPerformanceParameterINTEL i32 ptr,i32,ptr VK_INTEL_performance_query -
 c vkGetPhysicalDeviceCalibrateableTimeDomainsEXT i32 ptr,ptr,ptr VK_EXT_calibrated_timestamps i
 c vkGetPhysicalDeviceCalibrateableTimeDomainsKHR i32 ptr,ptr,ptr VK_KHR_calibrated_timestamps i
+c vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV i32 ptr,ptr,ptr VK_NV_cooperative_matrix2 i
+c vkGetPhysicalDeviceCooperativeMatrixProperties2EXT i32 ptr,ptr,ptr,ptr VK_EXT_cooperative_matrix_maintenance1 i
 c vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR i32 ptr,ptr,ptr VK_KHR_cooperative_matrix i
 c vkGetPhysicalDeviceCooperativeMatrixPropertiesNV i32 ptr,ptr,ptr VK_NV_cooperative_matrix i
+c vkGetPhysicalDeviceCooperativeVectorPropertiesNV i32 ptr,ptr,ptr VK_NV_cooperative_vector i
+c vkGetPhysicalDeviceDescriptorSizeEXT u64 ptr,i32 VK_EXT_descriptor_heap i
 c vkGetPhysicalDeviceExternalBufferPropertiesKHR void ptr,ptr,ptr VK_KHR_external_memory_capabilities i
 c vkGetPhysicalDeviceExternalFencePropertiesKHR void ptr,ptr,ptr VK_KHR_external_fence_capabilities i
 c vkGetPhysicalDeviceExternalImageFormatPropertiesNV i32 ptr,i32,i32,i32,u32,u32,u32,ptr VK_NV_external_memory_capabilities i
 c vkGetPhysicalDeviceExternalSemaphorePropertiesKHR void ptr,ptr,ptr VK_KHR_external_semaphore_capabilities i
+c vkGetPhysicalDeviceExternalTensorPropertiesARM void ptr,ptr,ptr VK_ARM_tensors i
 c vkGetPhysicalDeviceFeatures2KHR void ptr,ptr VK_KHR_get_physical_device_properties2 i
 c vkGetPhysicalDeviceFormatProperties2KHR void ptr,i32,ptr VK_KHR_get_physical_device_properties2 i
 c vkGetPhysicalDeviceFragmentShadingRatesKHR i32 ptr,ptr,ptr VK_KHR_fragment_shading_rate i
@@ -839,6 +1076,10 @@ c vkGetPhysicalDeviceMultisamplePropertiesEXT void ptr,i32,ptr VK_EXT_sample_loc
 c vkGetPhysicalDeviceOpticalFlowImageFormatsNV i32 ptr,ptr,ptr,ptr VK_NV_optical_flow i
 c vkGetPhysicalDevicePresentRectanglesKHR i32 ptr,u64,ptr,ptr VK_KHR_swapchain ei
 c vkGetPhysicalDeviceProperties2KHR void ptr,ptr VK_KHR_get_physical_device_properties2 im
+c vkGetPhysicalDeviceQueueFamilyDataGraphEngineOperationPropertiesARM i32 ptr,u32,ptr,ptr VK_ARM_data_graph_instruction_set_tosa i
+c vkGetPhysicalDeviceQueueFamilyDataGraphOpticalFlowImageFormatsARM i32 ptr,u32,ptr,ptr,ptr,ptr VK_ARM_data_graph_optical_flow i
+c vkGetPhysicalDeviceQueueFamilyDataGraphProcessingEnginePropertiesARM void ptr,ptr,ptr VK_ARM_data_graph i
+c vkGetPhysicalDeviceQueueFamilyDataGraphPropertiesARM i32 ptr,u32,ptr,ptr VK_ARM_data_graph i
 c vkGetPhysicalDeviceQueueFamilyPerformanceQueryPassesKHR void ptr,ptr,ptr VK_KHR_performance_query i
 c vkGetPhysicalDeviceQueueFamilyProperties2KHR void ptr,ptr,ptr VK_KHR_get_physical_device_properties2 i
 c vkGetPhysicalDeviceSparseImageFormatProperties2KHR void ptr,ptr,ptr,ptr VK_KHR_get_physical_device_properties2 i
@@ -854,14 +1095,16 @@ c vkGetPhysicalDeviceVideoCapabilitiesKHR i32 ptr,ptr,ptr VK_KHR_video_queue i
 c vkGetPhysicalDeviceVideoEncodeQualityLevelPropertiesKHR i32 ptr,ptr,ptr VK_KHR_video_encode_queue i
 c vkGetPhysicalDeviceVideoFormatPropertiesKHR i32 ptr,ptr,ptr,ptr VK_KHR_video_queue i
 c vkGetPhysicalDeviceWin32PresentationSupportKHR u32 ptr,u32 VK_KHR_win32_surface eiw
+c vkGetPipelineBinaryDataKHR i32 ptr,ptr,ptr,ptr,ptr VK_KHR_pipeline_binary -
 c vkGetPipelineExecutableInternalRepresentationsKHR i32 ptr,ptr,ptr,ptr VK_KHR_pipeline_executable_properties -
 c vkGetPipelineExecutablePropertiesKHR i32 ptr,ptr,ptr,ptr VK_KHR_pipeline_executable_properties -
 c vkGetPipelineExecutableStatisticsKHR i32 ptr,ptr,ptr,ptr VK_KHR_pipeline_executable_properties -
 c vkGetPipelineIndirectDeviceAddressNV u64 ptr,ptr VK_NV_device_generated_commands_compute -
 c vkGetPipelineIndirectMemoryRequirementsNV void ptr,ptr,ptr VK_NV_device_generated_commands_compute -
+c vkGetPipelineKeyKHR i32 ptr,ptr,ptr VK_KHR_pipeline_binary -
 c vkGetPipelinePropertiesEXT i32 ptr,ptr,ptr VK_EXT_pipeline_properties -
 c vkGetPrivateDataEXT void ptr,i32,u64,u64,ptr VK_EXT_private_data -
-c vkGetQueueCheckpointData2NV void ptr,ptr,ptr VK_KHR_synchronization2 -
+c vkGetQueueCheckpointData2NV void ptr,ptr,ptr VK_NV_device_diagnostic_checkpoints -
 c vkGetQueueCheckpointDataNV void ptr,ptr,ptr VK_NV_device_diagnostic_checkpoints -
 c vkGetRayTracingCaptureReplayShaderGroupHandlesKHR i32 ptr,u64,u32,u32,u64,ptr VK_KHR_ray_tracing_pipeline -
 c vkGetRayTracingShaderGroupHandlesKHR i32 ptr,u64,u32,u32,u64,ptr VK_KHR_ray_tracing_pipeline -
@@ -873,38 +1116,70 @@ c vkGetSamplerOpaqueCaptureDescriptorDataEXT i32 ptr,ptr,ptr VK_EXT_descriptor_b
 c vkGetSemaphoreCounterValueKHR i32 ptr,u64,ptr VK_KHR_timeline_semaphore -
 c vkGetShaderBinaryDataEXT i32 ptr,u64,ptr,ptr VK_EXT_shader_object -
 c vkGetShaderInfoAMD i32 ptr,u64,i32,i32,ptr,ptr VK_AMD_shader_info -
+c vkGetShaderInstrumentationValuesARM i32 ptr,u64,ptr,ptr,u32 VK_ARM_shader_instrumentation -
 c vkGetShaderModuleCreateInfoIdentifierEXT void ptr,ptr,ptr VK_EXT_shader_module_identifier -
 c vkGetShaderModuleIdentifierEXT void ptr,u64,ptr VK_EXT_shader_module_identifier -
+c vkGetSleepStatusLegacyNV void ptr,ptr VK_NV_low_latency -
 c vkGetSwapchainImagesKHR i32 ptr,u64,ptr,ptr VK_KHR_swapchain e
 c vkGetSwapchainStatusKHR i32 ptr,u64 VK_KHR_shared_presentable_image -
+c vkGetSwapchainTimeDomainPropertiesEXT i32 ptr,u64,ptr,ptr VK_EXT_present_timing -
+c vkGetSwapchainTimingPropertiesEXT i32 ptr,u64,ptr,ptr VK_EXT_present_timing -
+c vkGetTensorMemoryRequirementsARM void ptr,ptr,ptr VK_ARM_tensors -
+c vkGetTensorOpaqueCaptureDataARM i32 ptr,u32,ptr,ptr VK_EXT_descriptor_heap -
+c vkGetTensorOpaqueCaptureDescriptorDataARM i32 ptr,ptr,ptr VK_ARM_tensors -
+c vkGetTensorViewOpaqueCaptureDescriptorDataARM i32 ptr,ptr,ptr VK_ARM_tensors -
 c vkGetValidationCacheDataEXT i32 ptr,u64,ptr,ptr VK_EXT_validation_cache -
 c vkGetVideoSessionMemoryRequirementsKHR i32 ptr,u64,ptr,ptr VK_KHR_video_queue -
 c vkInitializePerformanceApiINTEL i32 ptr,ptr VK_INTEL_performance_query -
+c vkLatencySleepLegacyNV void ptr,u64,u64 VK_NV_low_latency -
 c vkLatencySleepNV i32 ptr,u64,ptr VK_NV_low_latency2 -
 c vkMapMemory2KHR i32 ptr,ptr,ptr VK_KHR_map_memory2 -
 c vkMergeValidationCachesEXT i32 ptr,u64,u32,ptr VK_EXT_validation_cache -
+c vkQueueBeginDebugUtilsLabelEXT void ptr,ptr VK_EXT_debug_utils -
+c vkQueueEndDebugUtilsLabelEXT void ptr VK_EXT_debug_utils -
+c vkQueueInsertDebugUtilsLabelEXT void ptr,ptr VK_EXT_debug_utils -
+c vkQueueNotifyOutOfBandLegacyNV void ptr,u32 VK_NV_low_latency -
 c vkQueueNotifyOutOfBandNV void ptr,ptr VK_NV_low_latency2 -
 c vkQueuePresentKHR i32 ptr,ptr VK_KHR_swapchain ew
+c vkQueueSetPerfHintQCOM i32 ptr,ptr VK_QCOM_queue_perf_hint -
 c vkQueueSetPerformanceConfigurationINTEL i32 ptr,u64 VK_INTEL_performance_query -
 c vkQueueSubmit2KHR i32 ptr,u32,ptr,u64 VK_KHR_synchronization2 -
+c vkRegisterCustomBorderColorEXT i32 ptr,ptr,u32,ptr VK_EXT_descriptor_heap -
+c vkReleaseCapturedPipelineDataKHR i32 ptr,ptr,alloc VK_KHR_pipeline_binary -
 c vkReleasePerformanceConfigurationINTEL i32 ptr,u64 VK_INTEL_performance_query -
 c vkReleaseProfilingLockKHR void ptr VK_KHR_performance_query -
 c vkReleaseSwapchainImagesEXT i32 ptr,ptr VK_EXT_swapchain_maintenance1 -
+c vkReleaseSwapchainImagesKHR i32 ptr,ptr VK_KHR_swapchain_maintenance1 -
+c vkResetGpaSessionAMD i32 ptr,u64 VK_AMD_gpa_interface -
 c vkResetQueryPoolEXT void ptr,u64,u32,u32 VK_EXT_host_query_reset -
+c vkSetDebugUtilsObjectNameEXT i32 ptr,ptr VK_EXT_debug_utils -
+c vkSetDebugUtilsObjectTagEXT i32 ptr,ptr VK_EXT_debug_utils -
 c vkSetDeviceMemoryPriorityEXT void ptr,u64,f32 VK_EXT_pageable_device_local_memory -
+c vkSetGpaDeviceClockModeAMD i32 ptr,ptr VK_AMD_gpa_interface -
 c vkSetHdrMetadataEXT void ptr,u32,ptr,ptr VK_EXT_hdr_metadata -
+c vkSetLatencyMarkerLegacyNV void ptr,u64,u32 VK_NV_low_latency -
 c vkSetLatencyMarkerNV void ptr,u64,ptr VK_NV_low_latency2 -
+c vkSetLatencySleepModeLegacyNV void ptr,u32,u32,u32 VK_NV_low_latency -
 c vkSetLatencySleepModeNV i32 ptr,u64,ptr VK_NV_low_latency2 -
 c vkSetLocalDimmingAMD void ptr,u64,u32 VK_AMD_display_native_hdr -
 c vkSetPrivateDataEXT i32 ptr,i32,u64,u64,u64 VK_EXT_private_data -
+c vkSetSwapchainPresentTimingQueueSizeEXT i32 ptr,u64,u32 VK_EXT_present_timing -
+c vkShutdownLatencyDeviceLegacyNV void ptr VK_NV_low_latency -
 c vkSignalSemaphoreKHR i32 ptr,ptr VK_KHR_timeline_semaphore -
+c vkSubmitDebugUtilsMessageEXT void ptr,i32,u32,ptr VK_EXT_debug_utils i
 c vkTransitionImageLayoutEXT i32 ptr,u32,ptr VK_EXT_host_image_copy -
 c vkTrimCommandPoolKHR void ptr,u64,u32 VK_KHR_maintenance1 -
 c vkUninitializePerformanceApiINTEL void ptr VK_INTEL_performance_query -
 c vkUnmapMemory2KHR i32 ptr,ptr VK_KHR_map_memory2 -
+c vkUnregisterCustomBorderColorEXT void ptr,u32 VK_EXT_descriptor_heap -
 c vkUpdateDescriptorSetWithTemplateKHR void ptr,u64,u64,ptr VK_KHR_descriptor_update_template -
+c vkUpdateIndirectExecutionSetPipelineEXT void ptr,u64,u32,ptr VK_EXT_device_generated_commands -
+c vkUpdateIndirectExecutionSetShaderEXT void ptr,u64,u32,ptr VK_EXT_device_generated_commands -
 c vkUpdateVideoSessionParametersKHR i32 ptr,u64,ptr VK_KHR_video_queue -
+c vkWaitForPresent2KHR i32 ptr,u64,ptr VK_KHR_present_wait2 -
 c vkWaitForPresentKHR i32 ptr,u64,u64,u64 VK_KHR_present_wait -
 c vkWaitSemaphoresKHR i32 ptr,ptr,u64 VK_KHR_timeline_semaphore -
 c vkWriteAccelerationStructuresPropertiesKHR i32 ptr,u32,ptr,i32,u64,ptr,u64 VK_KHR_acceleration_structure -
 c vkWriteMicromapsPropertiesEXT i32 ptr,u32,ptr,i32,u64,ptr,u64 VK_EXT_opacity_micromap -
+c vkWriteResourceDescriptorsEXT i32 ptr,u32,ptr,ptr VK_EXT_descriptor_heap -
+c vkWriteSamplerDescriptorsEXT i32 ptr,u32,ptr,ptr VK_EXT_descriptor_heap -

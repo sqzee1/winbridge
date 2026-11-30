@@ -198,9 +198,9 @@ static int key_eq(const WCHAR *key, const WCHAR *name, SIZE_T n)
     return key[n] == 0;
 }
 
-EXPORT BOOL VerQueryValueW(LPCVOID data, LPCWSTR sub, LPVOID *out, UINT *len)
+/* the block a path names ("\\", "\StringFileInfo\040904b0\FileVersion"...) */
+static BOOL find_block(LPCVOID data, LPCWSTR sub, struct block *out)
 {
-    if (!data || !out) return FALSE;
     const BYTE *p = data;
     struct block b;
     if (!parse_block(p, p + rd16(p), &b)) return FALSE;
@@ -225,7 +225,80 @@ EXPORT BOOL VerQueryValueW(LPCVOID data, LPCWSTR sub, LPVOID *out, UINT *len)
         b = child;
         s = e;
     }
+    *out = b;
+    return TRUE;
+}
+
+EXPORT BOOL VerQueryValueW(LPCVOID data, LPCWSTR sub, LPVOID *out, UINT *len)
+{
+    struct block b;
+    if (!data || !out || !find_block(data, sub, &b)) return FALSE;
     *out = (LPVOID)b.value;
     if (len) *len = b.vlen;
     return b.vlen != 0;
+}
+
+/* ---------------- the ANSI versions ----------------
+ * As on Windows, the A buffer is twice the resource: the block as it is,
+ * then room where VerQueryValueA puts the ANSI copy of a string value (at
+ * the same offset in the second half). */
+IMPORT int MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int);
+IMPORT int WideCharToMultiByte(UINT, DWORD, LPCWSTR, int, LPSTR, int, LPCSTR, LPBOOL);
+
+static WCHAR *to_wide(LPCSTR s)
+{
+    if (!s) return NULL;
+    int n = MultiByteToWideChar(0, 0, s, -1, NULL, 0);
+    WCHAR *w = n > 0 ? heap_alloc((SIZE_T)n * sizeof(WCHAR)) : NULL;
+    if (w) MultiByteToWideChar(0, 0, s, -1, w, n);
+    return w;
+}
+
+EXPORT DWORD GetFileVersionInfoSizeA(LPCSTR name, LPDWORD handle)
+{
+    WCHAR *w = to_wide(name);
+    DWORD len = w ? GetFileVersionInfoSizeW(w, handle) : 0;
+    heap_free(w);
+    return len * 2;
+}
+
+EXPORT DWORD GetFileVersionInfoSizeExA(DWORD flags, LPCSTR name, LPDWORD handle)
+{
+    (void)flags;
+    return GetFileVersionInfoSizeA(name, handle);
+}
+
+EXPORT BOOL GetFileVersionInfoA(LPCSTR name, DWORD handle, DWORD cap, LPVOID data)
+{
+    WCHAR *w = to_wide(name);
+    BOOL ok = w && GetFileVersionInfoW(w, handle, cap, data);
+    heap_free(w);
+    return ok;
+}
+
+EXPORT BOOL GetFileVersionInfoExA(DWORD flags, LPCSTR name, DWORD handle, DWORD cap, LPVOID data)
+{
+    (void)flags;
+    return GetFileVersionInfoA(name, handle, cap, data);
+}
+
+EXPORT BOOL VerQueryValueA(LPCVOID data, LPCSTR sub, LPVOID *out, UINT *len)
+{
+    if (!data || !out) return FALSE;
+    WCHAR *w = to_wide(sub ? sub : "");
+    struct block b;
+    BOOL ok = w && find_block(data, w, &b) && b.vlen;
+    heap_free(w);
+    if (!ok) return FALSE;
+    const BYTE *base = data;
+    UINT n = b.vlen;
+    *out = (LPVOID)b.value;
+    if (b.type == 1) {             /* text: its ANSI copy in the second half */
+        char *a = (char *)base + rd16(base) + (b.value - base);
+        int m = WideCharToMultiByte(0, 0, (const WCHAR *)b.value, (int)n, a, (int)n * 2, NULL, NULL);
+        *out = a;
+        n = m > 0 ? (UINT)m : 0;
+    }
+    if (len) *len = n;
+    return TRUE;
 }

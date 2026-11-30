@@ -365,3 +365,7 @@ ToUnicodeEx
 UnregisterDeviceNotification
 UnregisterPowerSettingNotification
 UnregisterTouchWindow
+    DisplayConfigGetDeviceInfo
+    GetDisplayConfigBufferSizes
+    QueryDisplayConfig
+    EnumDisplayDevicesA

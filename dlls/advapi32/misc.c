@@ -9,6 +9,9 @@
 
 __declspec(dllimport) DWORD GetEnvironmentVariableW(LPCWSTR, LPWSTR, DWORD);
 __declspec(dllimport) void  SetLastError(DWORD);
+__declspec(dllimport) DWORD GetCurrentProcessId(void);
+
+typedef struct { DWORD LowPart; LONG HighPart; } LUID;
 
 void *memcpy(void *d, const void *s, size_t n) { uint8_t *p = d; const uint8_t *q = s; while (n--) *p++ = *q++; return d; }
 void *memset(void *d, int c, size_t n) { uint8_t *p = d; while (n--) *p++ = (uint8_t)c; return d; }
@@ -42,4 +45,15 @@ int __stdcall DllMainCRTStartup(void *module, DWORD reason, void *reserved)
 {
     (void)module; (void)reason; (void)reserved;
     return 1;
+}
+
+/* LUIDs (D3D adapters, tokens): unique in the machine while the process
+ * lives; the process id keeps two processes apart */
+ADV BOOL AllocateLocallyUniqueId(LUID *luid)
+{
+    static DWORD next = 0x1000;
+    if (!luid) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    luid->LowPart = __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
+    luid->HighPart = (LONG)GetCurrentProcessId();
+    return TRUE;
 }

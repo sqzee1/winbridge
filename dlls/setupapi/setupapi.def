@@ -1,0 +1,10 @@
+; setupapi.dll exports (WinBridge phase 8b): an always-empty device list
+LIBRARY setupapi.dll
+EXPORTS
+    SetupDiDestroyDeviceInfoList
+    SetupDiEnumDeviceInfo
+    SetupDiEnumDeviceInterfaces
+    SetupDiGetClassDevsA
+    SetupDiGetClassDevsW
+    SetupDiGetDeviceInterfaceDetailW
+    SetupDiOpenDevRegKey

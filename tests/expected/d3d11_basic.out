@@ -1,0 +1,24 @@
+PASS  CreateDXGIFactory1
+PASS  EnumAdapters1(0)
+PASS  GetDesc1: a description and a vendor
+PASS  D3D11CreateDevice on the adapter
+PASS  feature level 11_0 or higher
+PASS  GetFeatureLevel
+PASS  QueryInterface(IDXGIDevice)
+PASS  CheckFeatureSupport(THREADING)
+PASS  CheckFormatSupport(B8G8R8A8): render target, display
+PASS  CreateTexture2D 16x16 RGBA8 render target
+PASS  CreateRenderTargetView
+PASS  ClearRenderTargetView magenta, read through a staging texture
+PASS  CreateVertexShader (vs_4_0)
+PASS  CreatePixelShader (ps_4_0)
+PASS  CreateBuffer: constant buffer
+PASS  Draw: blue from the constant buffer left, green right
+PASS  CreateWindowExW 200x150 client
+PASS  CreateSwapChain: flip discard, 2 buffers (window not shown yet)
+PASS  GetDesc: the client size, the window
+PASS  GetBuffer 200x150, clear, Present
+PASS  a second Present
+PASS  ResizeBuffers(0, 0): the new client size
+PASS  GetBuffer 300x200, Present
+PASS  Release: the last reference

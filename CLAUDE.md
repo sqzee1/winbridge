@@ -21,13 +21,14 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/wbcore/window.c`, `win_*.c` | gerenciador de janelas (papel do win32k) |
 | `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType, EGL, Vulkan) |
 | `spec/vk.spec`, `dlls/vulkan-1/`, `src/wbcore/win_vk.c` | Vulkan: comandos gerados do `vk.xml` (`tools/vk_spec.py`, `tools/gen_vk.py`), WSI no host |
+| `third_party/dxvk` | submódulo DXVK 3.2: d3d11/dxgi/d3d10core/d3d9/d3d8, compilado sem patches pelo Makefile (`DXVK_SRC`, `DXVK_BUILD`, `DXVK_JOBS`) |
 | `dlls/<nome>/` | DLLs PE reais compiladas com mingw. O `<nome>.def` é a lista de exports (linhas `X = ntdll.Y` são forwarders) |
 | `include/wb/` | tipos e structs compartilhados entre host e DLLs (`nttypes.h`, `wintypes.h`, `pe.h`, `context.h`…) |
 | `spec/ntsvc.spec` | **fonte única** dos serviços Nt*; `tools/gen_ntsvc.py` gera stubs do ntdll e a tabela do wbcore |
 | `programs/cmd/` | `cmd.exe` próprio |
 | `tests/*.c` | programas de teste Windows; saída esperada byte a byte em `tests/expected/<nome>.out` |
 | `tools/` | gerador, `missing_imports.py` / `pe-imports.sh` (imports que faltam num exe), scripts de stress |
-| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `compat/` |
+| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `direct3d`, `compat/` |
 
 ## Receitas de busca
 

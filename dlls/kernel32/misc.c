@@ -39,6 +39,15 @@ DWORD  GetCurrentProcessId(void);
 K32 BOOL  AreFileApisANSI(void)                 { return TRUE; }
 K32 BOOL  Beep(DWORD freq, DWORD ms)            { (void)freq; (void)ms; return TRUE; }
 K32 DWORD WTSGetActiveConsoleSessionId(void)    { return 1; }
+
+/* every process runs in the interactive session 1 (as WTSGetActiveConsoleSessionId says) */
+K32 BOOL ProcessIdToSessionId(DWORD pid, DWORD *session)
+{
+    (void)pid;
+    if (!session) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    *session = 1;
+    return TRUE;
+}
 K32 void  FlushProcessWriteBuffers(void)        { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 K32 BOOL CheckRemoteDebuggerPresent(HANDLE process, PBOOL present)

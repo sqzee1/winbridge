@@ -31,6 +31,7 @@ typedef struct {
     pthread_t   pt;
     uint32_t    tid;
     int         started;
+    int         released;   /* the creator is back from NtCreateThreadEx */
     int         exited;
     NTSTATUS    exit_code;
     uint32_t    suspend_count;
