@@ -1,0 +1,68 @@
+; combase.dll exports (WinBridge phase 8e): HSTRING, Ro*, restricted
+; errors; the classic COM names forward to ole32.
+LIBRARY combase.dll
+EXPORTS
+    GetRestrictedErrorInfo
+    RoActivateInstance
+    RoCaptureErrorContext
+    RoClearError
+    RoFailFastWithErrorContext
+    RoGetActivationFactory
+    RoGetApartmentIdentifier
+    RoGetErrorReportingFlags
+    RoGetMatchingRestrictedErrorInfo
+    RoInitialize
+    RoOriginateError
+    RoOriginateErrorW
+    RoOriginateLanguageException
+    RoRegisterActivationFactories
+    RoRegisterForApartmentShutdown
+    RoReportUnhandledError
+    RoRevokeActivationFactories
+    RoSetErrorReportingFlags
+    RoTransformError
+    RoTransformErrorW
+    RoUninitialize
+    RoUnregisterForApartmentShutdown
+    SetRestrictedErrorInfo
+    WindowsCompareStringOrdinal
+    WindowsConcatString
+    WindowsCreateString
+    WindowsCreateStringReference
+    WindowsDeleteString
+    WindowsDeleteStringBuffer
+    WindowsDuplicateString
+    WindowsGetStringLen
+    WindowsGetStringRawBuffer
+    WindowsIsStringEmpty
+    WindowsPreallocateStringBuffer
+    WindowsPromoteStringBuffer
+    WindowsStringHasEmbeddedNull
+    WindowsSubstring
+    WindowsSubstringWithSpecifiedLength
+    WindowsTrimStringEnd
+    WindowsTrimStringStart
+    CLSIDFromString = ole32.CLSIDFromString
+    CoCreateFreeThreadedMarshaler = ole32.CoCreateFreeThreadedMarshaler
+    CoCreateGuid = ole32.CoCreateGuid
+    CoCreateInstance = ole32.CoCreateInstance
+    CoDecrementMTAUsage = ole32.CoDecrementMTAUsage
+    CoGetApartmentType = ole32.CoGetApartmentType
+    CoGetContextToken = ole32.CoGetContextToken
+    CoGetInterfaceAndReleaseStream = ole32.CoGetInterfaceAndReleaseStream
+    CoGetMalloc = ole32.CoGetMalloc
+    CoGetObjectContext = ole32.CoGetObjectContext
+    CoIncrementMTAUsage = ole32.CoIncrementMTAUsage
+    CoInitializeEx = ole32.CoInitializeEx
+    CoInitializeSecurity = ole32.CoInitializeSecurity
+    CoMarshalInterThreadInterfaceInStream = ole32.CoMarshalInterThreadInterfaceInStream
+    CoSetProxyBlanket = ole32.CoSetProxyBlanket
+    CoTaskMemAlloc = ole32.CoTaskMemAlloc
+    CoTaskMemFree = ole32.CoTaskMemFree
+    CoTaskMemRealloc = ole32.CoTaskMemRealloc
+    CoUninitialize = ole32.CoUninitialize
+    IIDFromString = ole32.IIDFromString
+    PropVariantClear = ole32.PropVariantClear
+    StringFromCLSID = ole32.StringFromCLSID
+    StringFromGUID2 = ole32.StringFromGUID2
+    StringFromIID = ole32.StringFromIID

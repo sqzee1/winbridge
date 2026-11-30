@@ -120,6 +120,8 @@ def load_defs(root):
 def apiset(dll):
     if dll.startswith("api-ms-win-crt-"):
         return "ucrtbase.dll"
+    if dll.startswith("api-ms-win-core-winrt-"):
+        return "combase.dll"
     if dll.startswith(("api-ms-win-", "ext-ms-win-")):
         return "kernel32.dll"
     return dll

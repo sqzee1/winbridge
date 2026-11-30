@@ -32,3 +32,5 @@ EXPORTS
     SysStringByteLen @149
     SysAllocStringByteLen @150
     SafeArrayCreateVector @411
+    OleCreatePropertyFrameIndirect @416
+    OleCreatePropertyFrame @417

@@ -1,0 +1,16 @@
+; rpcrt4.dll exports (WinBridge phase 8e): UUID helpers only
+LIBRARY rpcrt4.dll
+EXPORTS
+    RpcStringFreeA
+    RpcStringFreeW
+    UuidCompare
+    UuidCreate
+    UuidCreateNil
+    UuidCreateSequential
+    UuidEqual
+    UuidFromStringA
+    UuidFromStringW
+    UuidHash
+    UuidIsNil
+    UuidToStringA
+    UuidToStringW

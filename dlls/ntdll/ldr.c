@@ -159,6 +159,7 @@ static int normalize(const WCHAR *in, size_t n, WCHAR *out, size_t cap)
     if (!has_dot) wcat(out, u".dll", cap);
 
     if (wstarts_i(out, "api-ms-win-crt-")) { wcopy(out, u"ucrtbase.dll", cap); return 1; }
+    if (wstarts_i(out, "api-ms-win-core-winrt-")) { wcopy(out, u"combase.dll", cap); return 1; }
     if (wstarts_i(out, "api-ms-win-"))     { wcopy(out, u"kernel32.dll", cap); return 1; }
     return 0;
 }

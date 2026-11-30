@@ -438,3 +438,18 @@ EXPORT HRESULT SafeArrayCopy(SAFEARRAY *psa, SAFEARRAY **out)
     *out = n;
     return S_OK;
 }
+
+/* property sheets for ActiveX controls: no UI here (phase 8e) */
+EXPORT HRESULT OleCreatePropertyFrameIndirect(void *params)
+{
+    (void)params;
+    return E_NOTIMPL;
+}
+
+EXPORT HRESULT OleCreatePropertyFrame(HWND owner, UINT x, UINT y, LPCWSTR caption, ULONG nobj, IUnknown **objs,
+                                      ULONG npages, CLSID *pages, DWORD lcid, DWORD reserved, void *preserved)
+{
+    (void)owner; (void)x; (void)y; (void)caption; (void)nobj; (void)objs; (void)npages; (void)pages; (void)lcid;
+    (void)reserved; (void)preserved;
+    return E_NOTIMPL;
+}

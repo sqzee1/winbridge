@@ -22,3 +22,27 @@ EXPORTS
     ReleaseStgMedium
     RevokeDragDrop
     StringFromGUID2
+; ---- phase 8e (com.c) ----
+    CLSIDFromProgID
+    CLSIDFromString
+    CoAddRefServerProcess
+    CoCreateFreeThreadedMarshaler
+    CoDecrementMTAUsage
+    CoGetApartmentType
+    CoGetCallContext
+    CoGetContextToken
+    CoGetInterfaceAndReleaseStream
+    CoGetObjectContext
+    CoIncrementMTAUsage
+    CoInitializeSecurity
+    CoMarshalInterThreadInterfaceInStream
+    CoMarshalInterface
+    CoReleaseMarshalData
+    CoReleaseServerProcess
+    CoSetProxyBlanket
+    CoUnmarshalInterface
+    IIDFromString
+    IsEqualGUID
+    PropVariantClear
+    StringFromCLSID
+    StringFromIID

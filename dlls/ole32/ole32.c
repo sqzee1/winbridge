@@ -23,6 +23,7 @@ IMPORT HANDLE GetClipboardData(UINT);
 IMPORT HANDLE SetClipboardData(UINT, HANDLE);
 IMPORT BOOL   IsClipboardFormatAvailable(UINT);
 IMPORT BOOLEAN SystemFunction036(PVOID, ULONG);
+IMPORT DWORD  GetCurrentThreadId(void);
 
 #define CO_E_NOTINITIALIZED   ((HRESULT)0x800401F0)
 #define REGDB_E_CLASSNOTREG   ((HRESULT)0x80040154)
@@ -47,6 +48,7 @@ IMPORT BOOLEAN SystemFunction036(PVOID, ULONG);
 
 /* per thread: init count in the low bits, the apartment kind in bit 31 */
 static DWORD apt_slot = 0xFFFFFFFF;
+DWORD ole32_main_sta;                   /* the first STA thread: APTTYPE_MAINSTA */
 
 static DWORD apt_tls(void)
 {
@@ -71,8 +73,15 @@ EXPORT HRESULT CoInitializeEx(LPVOID reserved, DWORD model)
         return S_FALSE;
     }
     TlsSetValue(slot, (LPVOID)(sta | 1));
+    if (sta) {
+        DWORD none = 0;
+        __atomic_compare_exchange_n(&ole32_main_sta, &none, GetCurrentThreadId(), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    }
     return S_OK;
 }
+
+/* for com.c: the calling thread's apartment word (0: not initialized) */
+ULONG_PTR ole32_apartment(void) { return (ULONG_PTR)TlsGetValue(apt_tls()); }
 
 EXPORT HRESULT CoInitialize(LPVOID reserved) { return CoInitializeEx(reserved, COINIT_APARTMENTTHREADED); }
 
@@ -83,6 +92,10 @@ EXPORT void CoUninitialize(void)
     if (!(v & 0x7FFFFFFF)) return;
     v--;
     TlsSetValue(slot, (LPVOID)((v & 0x7FFFFFFF) ? v : 0));
+    if (!(v & 0x7FFFFFFF)) {
+        DWORD me = GetCurrentThreadId();
+        __atomic_compare_exchange_n(&ole32_main_sta, &me, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    }
 }
 
 EXPORT HRESULT OleInitialize(LPVOID reserved)

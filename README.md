@@ -2,7 +2,9 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK, 8c ✅ rede, 8d ✅ cripto e TLS; próxima: 8e (COM/WinRT mínimo)
+## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK, 8c ✅ rede, 8d ✅ cripto e TLS, 8e ✅ COM/WinRT mínimo; próxima: 8f (áudio)
+
+**COM e WinRT (8e):** `combase` (`HSTRING`, `RoInitialize`, `RoGetActivationFactory`, erros restritos) e `rpcrt4` (UUIDs) novos, e o `ole32` ganhou strings de GUID, tipo de apartamento, contexto de objeto, free-threaded marshaler, streams de interface entre threads e `PropVariantClear`. Não há catálogo de classes: uma classe WinRT não registrada pelo próprio processo responde `REGDB_E_CLASSNOTREG`, como num Windows sem aquele componente, e os frameworks seguem pelo caminho Win32. O `com_basic` (44 checks) dá saída idêntica à do Windows 11 nativo, e o Studio não pede mais nenhum import de `combase`, `ole32`, `oleaut32` ou `rpcrt4` que falte. Detalhes em [docs/com.md](docs/com.md).
 
 **Cripto e TLS (8d):** `bcrypt`, `bcryptprimitives`, `crypt32`, `secur32` (Schannel) e a CryptoAPI legada e o `Cred*` do `advapi32`, todos PE próprios, com os algoritmos no `libcrypto`/`libssl` do host via `NtWbUnixCall`. Hashes e HMAC do CNG, RNG, stores de certificados (o `ROOT` vem do bundle de CAs do host), busca e decodificação de certificados, base64, import de PFX, DPAPI com uma chave mestra por prefixo e credenciais seladas no registro. O Schannel faz TLS 1.0–1.2 por memory BIOs: tokens, `SECBUFFER_MISSING`/`EXTRA` e `Encrypt`/`DecryptMessage` no lugar, validando cadeia e nome contra as raízes do host. O `tls_basic` (48 checks, incluindo um handshake cliente/servidor no mesmo processo) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/crypto.md](docs/crypto.md).
 

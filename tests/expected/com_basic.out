@@ -1,0 +1,45 @@
+PASS  WindowsCreateString
+PASS  empty string is NULL
+PASS  raw buffer of NULL is ""
+PASS  WindowsCreateStringReference
+PASS  WindowsConcatString
+PASS  duplicate of a reference copies
+PASS  duplicate of a string shares it
+PASS  WindowsCompareStringOrdinal less
+PASS  WindowsCompareStringOrdinal equal
+PASS  WindowsCompareStringOrdinal NULL NULL
+PASS  WindowsSubstring
+PASS  WindowsSubstringWithSpecifiedLength
+PASS  WindowsSubstring past the end
+PASS  WindowsStringHasEmbeddedNull
+PASS  WindowsPreallocateStringBuffer
+PASS  WindowsPromoteStringBuffer
+PASS  RoGetActivationFactory before RoInitialize
+PASS  RoInitialize MTA
+PASS  RoInitialize again is S_FALSE
+PASS  CoGetApartmentType MTA
+PASS  unknown class is REGDB_E_CLASSNOTREG
+PASS  RoActivateInstance unknown class
+PASS  RoOriginateError(E_FAIL) is TRUE
+PASS  RoOriginateError(S_OK) is FALSE
+PASS  GetRestrictedErrorInfo empty is S_FALSE
+PASS  CLSIDFromString
+PASS  CLSIDFromString bad digit
+PASS  StringFromCLSID
+PASS  IIDFromString IUnknown
+PASS  CoCreateFreeThreadedMarshaler
+PASS  FTM gives IMarshal
+PASS  CoMarshalInterThreadInterfaceInStream
+PASS  stream gives the same pointer on another thread
+PASS  PropVariantClear VT_LPWSTR
+PASS  PropVariantClear VT_I4
+PASS  UuidCreate version 4
+PASS  UuidToStringA
+PASS  UuidFromStringA round trip
+PASS  RpcStringFreeA clears the pointer
+PASS  UuidToStringA lowercase
+PASS  UuidFromStringA bad digit
+PASS  UuidCreateNil / UuidIsNil
+PASS  UuidCompare nil < guid
+PASS  UuidEqual
+com_basic: all passed
