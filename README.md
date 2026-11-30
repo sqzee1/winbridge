@@ -2,7 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 6 concluída (wbserver: objetos com nome, file mappings, registro compartilhado, named pipes)
+## Estado: fase 7a concluída (janelas Windows no Wayland: user32/gdi32 próprios)
+
+**GUI (7a):** `user32.dll` e `gdi32.dll` próprios (PE) sobre um gerenciador de janelas no host (o papel do `win32k`) e um driver Wayland carregado sob demanda (`winbridge-gui.so`: `xdg_toplevel`, `wl_shm`, teclado xkb, texto com fontconfig + FreeType). Funcionam classes, `CreateWindowEx` com a sequência de mensagens do Windows, filas por thread, `SendMessage` entre threads, timers, `MsgWaitForMultipleObjects`, `BeginPaint`/`WM_PAINT`, DCs de janela e de memória, `BitBlt` com ROPs, fontes, `DrawText`, mouse e teclado. Janelas ANSI e Unicode convivem. Controles, diálogos e menus vêm na 7b; OpenGL, Qt e DPI na 7c. Detalhes em [docs/gui.md](docs/gui.md).
+
+### Fase 6: wbserver
 
 **wbserver:** eventos, mutexes, semáforos e file mappings com nome são compartilhados entre os processos do mesmo prefixo, como no Windows. O registro também mora nele: todos os processos veem as mesmas chaves na hora, e só o servidor grava os hives. Os **named pipes** (`\\.\pipe\nome`, de bytes e de mensagens) ligam os processos por socketpair, com `ConnectNamedPipe`, `WaitNamedPipe`, `PeekNamedPipe` e `TransactNamedPipe`. O servidor é o próprio `winbridge --server`: sobe sozinho no primeiro uso e encerra quando ninguém mais o usa. Um mutex deixado por um processo morto volta como `WAIT_ABANDONED`. `CreateFileMapping`/`MapViewOfFile` funcionam com memória anônima ou arquivo, com e sem nome. Detalhes em [docs/ipc.md](docs/ipc.md).
 
@@ -61,6 +65,9 @@ dlls/ntdll/                ntdll.dll (PE): loader, heap, critical sections, rtl
 dlls/kernel32/             kernel32.dll (PE)
 dlls/msvcrt/               msvcrt.dll (PE): CRT do Windows clássico
 dlls/advapi32/             advapi32.dll (PE): registro, nome do usuário
+dlls/user32/               user32.dll (PE): janelas, mensagens, pintura, DrawText
+dlls/gdi32/                gdi32.dll (PE): objetos GDI, DCs, desenho, texto
+src/gui/                   winbridge-gui.so: driver Wayland + FreeType
 programs/cmd/              cmd.exe (programa Windows, instalado em system32)
 tests/scripts/             scripts .bat rodados pelo cmd.exe nos testes
 tests/                     programas e DLLs Windows de teste (sem CRT)

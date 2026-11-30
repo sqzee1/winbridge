@@ -1,0 +1,65 @@
+/* gui.h - interface between the host (winbridge) and its GUI driver,
+ * winbridge-gui.so. The driver is dlopen'ed on the first window or text
+ * request, so console programs never load libwayland or FreeType.
+ *
+ *   host -> driver: wb_gui_driver (Wayland surfaces, text rasterization)
+ *   driver -> host: wb_gui_host   (input and window events, from the
+ *                                  driver's event thread)
+ *
+ * Windows are identified on the driver side by an opaque `void *surf` and
+ * on the host side by the `uint32_t win` cookie passed at creation.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#ifndef WB_GUI_H
+#define WB_GUI_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "wb/guiinfo.h"
+
+#define WB_GUI_VERSION 1
+
+enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL };
+enum wb_button   { WB_BTN_LEFT = 1, WB_BTN_RIGHT, WB_BTN_MIDDLE };
+
+typedef struct {
+    /* xdg_toplevel configure: new client size (0 = keep), maximized/activated */
+    void (*configure)(uint32_t win, int width, int height, int activated);
+    void (*close)(uint32_t win);
+    /* x, y in surface (client) pixels; wheel: value in WHEEL_DELTA units (+ = away from user) */
+    void (*pointer)(uint32_t win, int kind, int x, int y, int button, int pressed, int wheel, uint32_t time);
+    /* vk: Windows virtual key; scan: PC set-1 scancode (bit 8 = extended);
+     * ch: UTF-32 character the key produces with the current modifiers (0: none) */
+    void (*key)(uint32_t win, uint32_t vk, uint32_t scan, int pressed, int repeat, uint32_t ch, uint32_t time);
+    void (*focus)(uint32_t win, int gained);
+} wb_gui_host;
+
+
+typedef struct {
+    int  version;
+    int  (*init)(const wb_gui_host *host);          /* connect to the compositor; 0 = ok */
+    void *(*create)(uint32_t win, const char *title, int width, int height);
+    void (*destroy)(void *surf);
+    void (*set_title)(void *surf, const char *title);
+    void (*show)(void *surf, int visible);
+    /* copy the dirty rectangle of a full-size BGRA frame (premultiplied, alpha
+     * ignored) to the screen; size changes come with a new width/height */
+    void (*present)(void *surf, const uint32_t *pixels, int stride_px, int width, int height,
+                    int dx, int dy, int dw, int dh);
+    void (*screen_size)(int *width, int *height);
+
+    /* text (works without a display) */
+    int  (*font_metrics)(const wb_font_req *req, wb_font_metrics *out);
+    /* advance widths of each character; returns the total width */
+    int  (*text_extent)(const wb_font_req *req, const uint32_t *text, int n, int *advances);
+    /* render into an 8-bit coverage bitmap (w x h, pitch = w); origin at the
+     * top of the cell; returns 0 = ok */
+    int  (*text_render)(const wb_font_req *req, const uint32_t *text, int n, uint8_t *bitmap, int w, int h);
+} wb_gui_driver;
+
+/* exported by winbridge-gui.so */
+typedef const wb_gui_driver *(*wb_gui_entry_fn)(void);
+#define WB_GUI_ENTRY "wb_gui_driver_get"
+
+#endif

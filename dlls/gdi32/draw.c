@@ -1,0 +1,606 @@
+/* draw.c - pixels: lines, rectangles, ellipses, polygons, blits, bitmaps
+ * and DIBs. Everything is 32-bit BGRX; raster operations use the generic
+ * ternary ROP formula, so every one of the 256 ROP3 codes works.
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#include "gdi.h"
+
+uint32_t colorref_to_px(COLORREF c) { return ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF); }
+COLORREF px_to_colorref(uint32_t p) { return ((p >> 16) & 0xFF) | (p & 0xFF00) | ((p & 0xFF) << 16); }
+
+/* where a DC draws: pixels, device origin of logical (0,0) before the
+ * viewport/window origins, clip rectangle in device coordinates */
+int dc_view(gdiobj *dc, pixview *v, int *ox, int *oy, RECT *clip)
+{
+    if (dc->u.dc.memory) {
+        gdiobj *b = dc->u.dc.st.bitmap;
+        if (!b || b->u.bitmap.bpp != 32 || !b->u.bitmap.bits) return 0;
+        v->bits = b->u.bitmap.bits;
+        v->w = b->u.bitmap.w;
+        v->h = b->u.bitmap.h;
+        v->stride = b->u.bitmap.stride_bytes / 4;
+        *ox = *oy = 0;
+        *clip = (RECT){ 0, 0, v->w, v->h };
+    } else {
+        wb_surface *s = dc->u.dc.surf;
+        if (!s || !s->bits) return 0;
+        v->bits = s->bits;
+        v->w = s->width;
+        v->h = s->height;
+        v->stride = s->stride;
+        *ox = dc->u.dc.org_x;
+        *oy = dc->u.dc.org_y;
+        RECT full = { 0, 0, v->w, v->h };
+        rect_and(clip, &dc->u.dc.base_clip, &full);
+        if (dc->u.dc.has_paint) {
+            RECT p = { dc->u.dc.paint.left + *ox, dc->u.dc.paint.top + *oy, dc->u.dc.paint.right + *ox, dc->u.dc.paint.bottom + *oy };
+            RECT x;
+            rect_and(&x, clip, &p);
+            *clip = x;
+        }
+    }
+    if (dc->u.dc.st.has_clip) {
+        RECT u = { dc->u.dc.st.clip.left + *ox, dc->u.dc.st.clip.top + *oy, dc->u.dc.st.clip.right + *ox, dc->u.dc.st.clip.bottom + *oy };
+        RECT x;
+        rect_and(&x, clip, &u);
+        *clip = x;
+    }
+    return !rect_empty(clip);
+}
+
+void dc_dirty(gdiobj *dc, const RECT *r)
+{
+    if (dc->u.dc.memory || !dc->u.dc.surf || rect_empty(r)) return;
+    wb_rect *d = &dc->u.dc.surf->dirty;
+    if (d->left >= d->right || d->top >= d->bottom) { *d = (wb_rect){ r->left, r->top, r->right, r->bottom }; return; }
+    if (r->left < d->left) d->left = r->left;
+    if (r->top < d->top) d->top = r->top;
+    if (r->right > d->right) d->right = r->right;
+    if (r->bottom > d->bottom) d->bottom = r->bottom;
+}
+
+/* logical -> device */
+typedef struct { gdiobj *dc; pixview v; int dx, dy; RECT clip; RECT drawn; } ctx;
+
+static int ctx_init(ctx *c, HDC hdc)
+{
+    c->dc = gdi_get(hdc, OBJ_DC);
+    if (!c->dc) return -1;
+    int ox, oy;
+    if (!dc_view(c->dc, &c->v, &ox, &oy, &c->clip)) return 0;
+    dcstate *s = &c->dc->u.dc.st;
+    c->dx = ox + s->vp_org.x - s->win_org.x;
+    c->dy = oy + s->vp_org.y - s->win_org.y;
+    c->drawn = (RECT){ 0, 0, 0, 0 };
+    return 1;
+}
+
+static void ctx_done(ctx *c) { dc_dirty(c->dc, &c->drawn); }
+
+static void grow(RECT *d, int l, int t, int r, int b)
+{
+    if (rect_empty(d)) { *d = (RECT){ l, t, r, b }; return; }
+    if (l < d->left) d->left = l;
+    if (t < d->top) d->top = t;
+    if (r > d->right) d->right = r;
+    if (b > d->bottom) d->bottom = b;
+}
+
+static inline uint32_t rop3(uint32_t code, uint32_t p, uint32_t s, uint32_t d)
+{
+    switch (code) {                 /* the common ones, fast */
+    case 0xCC: return s;
+    case 0xF0: return p;
+    case 0x00: return 0;
+    case 0xFF: return 0xFFFFFF;
+    case 0x55: return ~d;
+    case 0x66: return s ^ d;
+    case 0x88: return s & d;
+    case 0xEE: return s | d;
+    case 0x5A: return p ^ d;
+    case 0x33: return ~s;
+    }
+    uint32_t r = 0;
+    for (int i = 0; i < 8; i++)
+        if (code & (1u << i)) r |= ((i & 4) ? p : ~p) & ((i & 2) ? s : ~s) & ((i & 1) ? d : ~d);
+    return r;
+}
+
+/* fill a device rectangle with a color under a ROP3 (pattern = color) */
+static void fill_dev(ctx *c, int l, int t, int r, int b, uint32_t px, uint32_t code)
+{
+    RECT q = { l, t, r, b }, x;
+    if (!rect_and(&x, &q, &c->clip)) return;
+    for (int y = x.top; y < x.bottom; y++) {
+        uint32_t *row = c->v.bits + (size_t)y * c->v.stride;
+        if (code == 0xF0) { for (int i = x.left; i < x.right; i++) row[i] = px; }
+        else for (int i = x.left; i < x.right; i++) row[i] = (rop3(code, px, 0, row[i]) & 0xFFFFFF);
+    }
+    grow(&c->drawn, x.left, x.top, x.right, x.bottom);
+}
+
+static void plot(ctx *c, int x, int y, uint32_t px)
+{
+    if (x < c->clip.left || x >= c->clip.right || y < c->clip.top || y >= c->clip.bottom) return;
+    c->v.bits[(size_t)y * c->v.stride + x] = px;
+    grow(&c->drawn, x, y, x + 1, y + 1);
+}
+
+static int pen_on(gdiobj *pen) { return pen && pen->u.pen.style != 5; }
+static int brush_on(gdiobj *br) { return br && br->u.brush.style != 1; }
+
+static void thick_plot(ctx *c, int x, int y, int w, uint32_t px)
+{
+    if (w <= 1) { plot(c, x, y, px); return; }
+    fill_dev(c, x - w / 2, y - w / 2, x - w / 2 + w, y - w / 2 + w, px, 0xF0);
+}
+
+/* Bresenham, end point excluded (like LineTo) */
+static void line_dev(ctx *c, int x0, int y0, int x1, int y1, gdiobj *pen)
+{
+    uint32_t px = colorref_to_px(pen->u.pen.color);
+    int w = pen->u.pen.width, dash = pen->u.pen.style >= 1 && pen->u.pen.style <= 4, step = 0;
+    int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = y1 > y0 ? y0 - y1 : y1 - y0;
+    int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
+    while (x0 != x1 || y0 != y1) {
+        if (!dash || (step++ / 4) % 2 == 0) thick_plot(c, x0, y0, w, px);
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+GDI BOOL LineTo(HDC hdc, int x, int y)
+{
+    ctx c;
+    int r = ctx_init(&c, hdc);
+    if (r < 0) return FALSE;
+    dcstate *s = &c.dc->u.dc.st;
+    if (r && pen_on(s->pen)) { line_dev(&c, s->cur.x + c.dx, s->cur.y + c.dy, x + c.dx, y + c.dy, s->pen); ctx_done(&c); }
+    s->cur = (POINT){ x, y };
+    return TRUE;
+}
+
+GDI BOOL Polyline(HDC hdc, const POINT *pts, int n)
+{
+    if (!pts || n < 2) return FALSE;
+    ctx c;
+    int r = ctx_init(&c, hdc);
+    if (r < 0) return FALSE;
+    dcstate *s = &c.dc->u.dc.st;
+    if (r && pen_on(s->pen)) {
+        for (int i = 1; i < n; i++) line_dev(&c, pts[i - 1].x + c.dx, pts[i - 1].y + c.dy, pts[i].x + c.dx, pts[i].y + c.dy, s->pen);
+        ctx_done(&c);
+    }
+    return TRUE;
+}
+
+GDI BOOL PolylineTo(HDC hdc, const POINT *pts, DWORD n)
+{
+    for (DWORD i = 0; i < n; i++) if (!LineTo(hdc, pts[i].x, pts[i].y)) return FALSE;
+    return TRUE;
+}
+
+GDI BOOL Rectangle(HDC hdc, int l, int t, int r, int b)
+{
+    ctx c;
+    int ok = ctx_init(&c, hdc);
+    if (ok < 0) return FALSE;
+    if (!ok) return TRUE;
+    dcstate *s = &c.dc->u.dc.st;
+    if (l > r) { int k = l; l = r; r = k; }
+    if (t > b) { int k = t; t = b; b = k; }
+    l += c.dx; r += c.dx; t += c.dy; b += c.dy;
+    int pw = pen_on(s->pen) ? s->pen->u.pen.width : 0;
+    if (brush_on(s->brush)) {
+        uint32_t px = colorref_to_px(s->brush->u.brush.color);
+        if (pw) fill_dev(&c, l + pw, t + pw, r - pw, b - pw, px, 0xF0);
+        else fill_dev(&c, l, t, r - 1, b - 1, px, 0xF0);          /* no pen: one pixel smaller */
+    }
+    if (pw) {
+        uint32_t px = colorref_to_px(s->pen->u.pen.color);
+        fill_dev(&c, l, t, r, t + pw, px, 0xF0);
+        fill_dev(&c, l, b - pw, r, b, px, 0xF0);
+        fill_dev(&c, l, t, l + pw, b, px, 0xF0);
+        fill_dev(&c, r - pw, t, r, b, px, 0xF0);
+    }
+    ctx_done(&c);
+    return TRUE;
+}
+
+GDI BOOL RoundRect(HDC hdc, int l, int t, int r, int b, int w, int h)
+{
+    (void)w; (void)h;                 /* corners: square for now */
+    return Rectangle(hdc, l, t, r, b);
+}
+
+static double sqrt_(double x)
+{
+    if (x <= 0) return 0;
+    double g = x > 1 ? x : 1;
+    for (int i = 0; i < 30; i++) g = 0.5 * (g + x / g);
+    return g;
+}
+
+/* horizontal span of an ellipse inscribed in [l,r) x [t,b) at row y */
+static int ellipse_span(int l, int t, int r, int b, int y, int *x0, int *x1)
+{
+    double cx = (l + r) / 2.0, cy = (t + b) / 2.0, rx = (r - l) / 2.0, ry = (b - t) / 2.0;
+    if (rx <= 0 || ry <= 0) return 0;
+    double dy = (y + 0.5 - cy) / ry;
+    if (dy < -1 || dy > 1) return 0;
+    double half = rx * sqrt_(1 - dy * dy);
+    *x0 = (int)(cx - half + 0.5);
+    *x1 = (int)(cx + half + 0.5);
+    return *x1 > *x0;
+}
+
+GDI BOOL Ellipse(HDC hdc, int l, int t, int r, int b)
+{
+    ctx c;
+    int ok = ctx_init(&c, hdc);
+    if (ok < 0) return FALSE;
+    if (!ok) return TRUE;
+    dcstate *s = &c.dc->u.dc.st;
+    if (l > r) { int k = l; l = r; r = k; }
+    if (t > b) { int k = t; t = b; b = k; }
+    l += c.dx; r += c.dx; t += c.dy; b += c.dy;
+    int pw = pen_on(s->pen) ? s->pen->u.pen.width : 0;
+    for (int y = t; y < b; y++) {
+        int x0, x1;
+        if (!ellipse_span(l, t, r, b, y, &x0, &x1)) continue;
+        int i0 = x1, i1 = x1;                  /* inner span: inside the pen ring */
+        int inner = ellipse_span(l + pw, t + pw, r - pw, b - pw, y, &i0, &i1);
+        if (!inner) { i0 = x1; i1 = x1; }
+        if (pw) {
+            uint32_t pc = colorref_to_px(s->pen->u.pen.color);
+            fill_dev(&c, x0, y, inner ? i0 : x1, y + 1, pc, 0xF0);
+            if (inner) fill_dev(&c, i1, y, x1, y + 1, pc, 0xF0);
+        }
+        if (brush_on(s->brush) && inner)
+            fill_dev(&c, i0, y, i1, y + 1, colorref_to_px(s->brush->u.brush.color), 0xF0);
+    }
+    ctx_done(&c);
+    return TRUE;
+}
+
+/* even-odd scanline fill, then the outline */
+GDI BOOL Polygon(HDC hdc, const POINT *pts, int n)
+{
+    if (!pts || n < 2) return FALSE;
+    ctx c;
+    int ok = ctx_init(&c, hdc);
+    if (ok < 0) return FALSE;
+    if (!ok) return TRUE;
+    dcstate *s = &c.dc->u.dc.st;
+    if (brush_on(s->brush) && n >= 3) {
+        int ymin = pts[0].y, ymax = pts[0].y;
+        for (int i = 1; i < n; i++) { if (pts[i].y < ymin) ymin = pts[i].y; if (pts[i].y > ymax) ymax = pts[i].y; }
+        int xs[64];
+        uint32_t px = colorref_to_px(s->brush->u.brush.color);
+        for (int y = ymin; y < ymax; y++) {
+            int k = 0;
+            for (int i = 0; i < n && k < 64; i++) {
+                POINT a = pts[i], b = pts[(i + 1) % n];
+                if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y))
+                    xs[k++] = a.x + (int)((long)(y - a.y) * (b.x - a.x) / (b.y - a.y));
+            }
+            for (int i = 1; i < k; i++) for (int j = i; j > 0 && xs[j - 1] > xs[j]; j--) { int t = xs[j]; xs[j] = xs[j - 1]; xs[j - 1] = t; }
+            for (int i = 0; i + 1 < k; i += 2) fill_dev(&c, xs[i] + c.dx, y + c.dy, xs[i + 1] + c.dx, y + 1 + c.dy, px, 0xF0);
+        }
+    }
+    if (pen_on(s->pen))
+        for (int i = 0; i < n; i++)
+            line_dev(&c, pts[i].x + c.dx, pts[i].y + c.dy, pts[(i + 1) % n].x + c.dx, pts[(i + 1) % n].y + c.dy, s->pen);
+    ctx_done(&c);
+    return TRUE;
+}
+
+GDI COLORREF SetPixel(HDC hdc, int x, int y, COLORREF color)
+{
+    ctx c;
+    if (ctx_init(&c, hdc) <= 0) return CLR_INVALID;
+    x += c.dx; y += c.dy;
+    if (x < c.clip.left || x >= c.clip.right || y < c.clip.top || y >= c.clip.bottom) return CLR_INVALID;
+    plot(&c, x, y, colorref_to_px(color));
+    ctx_done(&c);
+    return color & 0xFFFFFF;
+}
+
+GDI BOOL SetPixelV(HDC hdc, int x, int y, COLORREF color) { return SetPixel(hdc, x, y, color) != CLR_INVALID; }
+
+GDI COLORREF GetPixel(HDC hdc, int x, int y)
+{
+    ctx c;
+    if (ctx_init(&c, hdc) <= 0) return CLR_INVALID;
+    x += c.dx; y += c.dy;
+    if (x < c.clip.left || x >= c.clip.right || y < c.clip.top || y >= c.clip.bottom) return CLR_INVALID;
+    return px_to_colorref(c.v.bits[(size_t)y * c.v.stride + x]);
+}
+
+GDI BOOL PatBlt(HDC hdc, int x, int y, int w, int h, DWORD rop)
+{
+    ctx c;
+    int ok = ctx_init(&c, hdc);
+    if (ok < 0) return FALSE;
+    if (!ok) return TRUE;
+    gdiobj *br = c.dc->u.dc.st.brush;
+    uint32_t px = brush_on(br) ? colorref_to_px(br->u.brush.color) : 0;
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    fill_dev(&c, x + c.dx, y + c.dy, x + c.dx + w, y + c.dy + h, px, (rop >> 16) & 0xFF);
+    ctx_done(&c);
+    return TRUE;
+}
+
+/* ---------------- blits ---------------- */
+
+static int uses_src(uint32_t code) { return ((code >> 2) & 0x33) != (code & 0x33); }
+
+GDI BOOL StretchBlt(HDC hdst, int x, int y, int w, int h, HDC hsrc, int sx, int sy, int sw, int sh, DWORD rop)
+{
+    uint32_t code = (rop >> 16) & 0xFF;
+    ctx d;
+    int ok = ctx_init(&d, hdst);
+    if (ok < 0) return FALSE;
+    if (!ok) return TRUE;
+    gdiobj *br = d.dc->u.dc.st.brush;
+    uint32_t pat = brush_on(br) ? colorref_to_px(br->u.brush.color) : 0;
+    ctx s;
+    int have_src = 0;
+    if (uses_src(code)) {
+        int sok = ctx_init(&s, hsrc);
+        if (sok < 0) return FALSE;
+        if (!sok) return TRUE;
+        have_src = 1;
+    }
+    if (!w || !h || (have_src && (!sw || !sh))) return TRUE;
+    int flipx = (w < 0) != (sw < 0), flipy = (h < 0) != (sh < 0);
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    if (sw < 0) { sx += sw; sw = -sw; }
+    if (sh < 0) { sy += sh; sh = -sh; }
+    RECT q = { x + d.dx, y + d.dy, x + d.dx + w, y + d.dy + h }, cl;
+    if (!rect_and(&cl, &q, &d.clip)) return TRUE;
+
+    /* a copy within one surface may overlap: copy the source rows first */
+    uint32_t *tmp = NULL;
+    const uint32_t *sbits = have_src ? s.v.bits : NULL;
+    int sstride = have_src ? s.v.stride : 0;
+    int sox = have_src ? s.dx : 0, soy = have_src ? s.dy : 0;
+    if (have_src && s.v.bits == d.v.bits) {
+        size_t n = (size_t)s.v.h * s.v.stride;
+        tmp = gdi_malloc(n * 4);
+        if (!tmp) return FALSE;
+        memcpy(tmp, s.v.bits, n * 4);
+        sbits = tmp;
+    }
+    for (int yy = cl.top; yy < cl.bottom; yy++) {
+        uint32_t *row = d.v.bits + (size_t)yy * d.v.stride;
+        int ry = yy - q.top;
+        int srcy = sy + soy + (flipy ? (h - 1 - ry) : ry) * sh / h;
+        for (int xx = cl.left; xx < cl.right; xx++) {
+            uint32_t sp = 0;
+            if (have_src) {
+                int rx = xx - q.left;
+                int srcx = sx + sox + (flipx ? (w - 1 - rx) : rx) * sw / w;
+                if (srcx < s.clip.left || srcx >= s.clip.right || srcy < s.clip.top || srcy >= s.clip.bottom) continue;
+                sp = sbits[(size_t)srcy * sstride + srcx];
+            }
+            row[xx] = (rop3(code, pat, sp, row[xx]) & 0xFFFFFF);
+        }
+    }
+    gdi_free(tmp);
+    grow(&d.drawn, cl.left, cl.top, cl.right, cl.bottom);
+    ctx_done(&d);
+    return TRUE;
+}
+
+GDI BOOL BitBlt(HDC hdst, int x, int y, int w, int h, HDC hsrc, int sx, int sy, DWORD rop)
+{
+    return StretchBlt(hdst, x, y, w, h, hsrc, sx, sy, w, h, rop);
+}
+
+GDI int SetStretchBltMode(HDC hdc, int mode) { (void)hdc; (void)mode; return 3; /* COLORONCOLOR */ }
+GDI int GetStretchBltMode(HDC hdc) { (void)hdc; return 3; }
+
+/* ---------------- bitmaps ---------------- */
+
+static gdiobj *new_bitmap(int w, int h, int bpp)
+{
+    gdiobj *o = gdi_malloc(sizeof *o);
+    if (!o) return NULL;
+    o->type = OBJ_BITMAP;
+    o->u.bitmap.w = w;
+    o->u.bitmap.h = h;
+    o->u.bitmap.bpp = bpp;
+    o->u.bitmap.stride_bytes = ((w * bpp + 31) / 32) * 4;
+    return o;
+}
+
+GDI HBITMAP CreateBitmap(int w, int h, UINT planes, UINT bpp, const void *bits)
+{
+    (void)planes;
+    if (w < 0 || h < 0) { SetLastError(87); return NULL; }
+    if (!w || !h) { w = h = 1; }
+    gdiobj *o = new_bitmap(w, h, 32);
+    if (!o) return NULL;
+    o->u.bitmap.bits = gdi_malloc((size_t)o->u.bitmap.stride_bytes * h);
+    o->u.bitmap.owns = 1;
+    if (!o->u.bitmap.bits) { gdi_free(o); return NULL; }
+    uint32_t *dst = o->u.bitmap.bits;
+    if (bits && bpp == 32) {
+        memcpy(dst, bits, (size_t)w * h * 4);
+    } else if (bits && bpp == 1) {                    /* monochrome: rows padded to 16 bits */
+        int sstride = ((w + 15) / 16) * 2;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                dst[y * w + x] = (((const uint8_t *)bits)[y * sstride + x / 8] >> (7 - x % 8)) & 1 ? 0x00FFFFFF : 0;
+    } else {
+        for (int i = 0; i < w * h; i++) dst[i] = 0;
+    }
+    HANDLE r = gdi_alloc(o);
+    if (!r) { gdi_free(o->u.bitmap.bits); gdi_free(o); }
+    return r;
+}
+
+GDI HBITMAP CreateCompatibleBitmap(HDC hdc, int w, int h)
+{
+    (void)hdc;
+    return CreateBitmap(w, h, 1, 32, NULL);
+}
+
+GDI HBITMAP CreateDIBSection(HDC hdc, const BITMAPINFO *bmi, UINT usage, void **bits, HANDLE section, DWORD offset)
+{
+    (void)hdc; (void)usage; (void)section; (void)offset;
+    if (bits) *bits = NULL;
+    if (!bmi) { SetLastError(87); return NULL; }
+    const BITMAPINFOHEADER *bh = &bmi->bmiHeader;
+    int w = bh->biWidth, h = bh->biHeight < 0 ? -bh->biHeight : bh->biHeight, bpp = bh->biBitCount;
+    if (w <= 0 || h <= 0 || (bpp != 32 && bpp != 24 && bpp != 16 && bpp != 8 && bpp != 1)) { SetLastError(87); return NULL; }
+    gdiobj *o = new_bitmap(w, h, bpp);
+    if (!o) return NULL;
+    SIZE_T size = (SIZE_T)o->u.bitmap.stride_bytes * h;
+    PVOID mem = NULL;
+    if (!NT_SUCCESS(NtAllocateVirtualMemory(NtCurrentProcess(), &mem, 0, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))) {
+        gdi_free(o);
+        SetLastError(8);
+        return NULL;
+    }
+    o->u.bitmap.bits = mem;
+    o->u.bitmap.owns = 1;
+    o->u.bitmap.dib = 1;
+    /* bottom-up DIBs: GDI draws top-down in memory; only top-down 32 bpp is drawable,
+     * bottom-up ones are flipped on their way in and out of blits (not yet) */
+    HANDLE r = gdi_alloc(o);
+    if (r && bits) *bits = mem;
+    return r;
+}
+
+/* DIB rows -> 32-bit pixel (one source row) */
+static void dib_row(const BITMAPINFO *bmi, const uint8_t *src, int w, uint32_t *out)
+{
+    int bpp = bmi->bmiHeader.biBitCount;
+    for (int x = 0; x < w; x++) {
+        switch (bpp) {
+        case 32: out[x] = (((const uint32_t *)src)[x] & 0xFFFFFF); break;
+        case 24: out[x] = src[x * 3] | (src[x * 3 + 1] << 8) | ((uint32_t)src[x * 3 + 2] << 16); break;
+        case 16: { uint16_t v = ((const uint16_t *)src)[x];       /* 5-5-5 */
+                   out[x] = ((uint32_t)((v >> 10) & 31) * 255 / 31 << 16) | ((uint32_t)((v >> 5) & 31) * 255 / 31 << 8) | ((v & 31) * 255u / 31);
+                   break; }
+        case 8:  { RGBQUAD q = bmi->bmiColors[src[x]]; out[x] = ((uint32_t)q.rgbRed << 16) | (q.rgbGreen << 8) | q.rgbBlue; break; }
+        case 1:  { RGBQUAD q = bmi->bmiColors[(src[x / 8] >> (7 - x % 8)) & 1]; out[x] = ((uint32_t)q.rgbRed << 16) | (q.rgbGreen << 8) | q.rgbBlue; break; }
+        default: out[x] = 0;
+        }
+    }
+}
+
+GDI int StretchDIBits(HDC hdc, int x, int y, int w, int h, int sx, int sy, int sw, int sh,
+                      const void *bits, const BITMAPINFO *bmi, UINT usage, DWORD rop)
+{
+    (void)usage;
+    if (!bits || !bmi) return 0;
+    const BITMAPINFOHEADER *bh = &bmi->bmiHeader;
+    int bw = bh->biWidth, bhgt = bh->biHeight < 0 ? -bh->biHeight : bh->biHeight, topdown = bh->biHeight < 0;
+    int stride = ((bw * bh->biBitCount + 31) / 32) * 4;
+    ctx d;
+    int ok = ctx_init(&d, hdc);
+    if (ok < 0) return 0;
+    if (!ok || !w || !h || !sw || !sh) return h;
+    uint32_t code = (rop >> 16) & 0xFF;
+    uint32_t *row = gdi_malloc((size_t)bw * 4);
+    if (!row) return 0;
+    int flipy = (h < 0) != (sh < 0);
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    if (sw < 0) { sx += sw; sw = -sw; }
+    if (sh < 0) { sy += sh; sh = -sh; }
+    RECT q = { x + d.dx, y + d.dy, x + d.dx + w, y + d.dy + h }, cl;
+    if (rect_and(&cl, &q, &d.clip)) {
+        int last = -1;
+        for (int yy = cl.top; yy < cl.bottom; yy++) {
+            int ry = yy - q.top;
+            int srcy = sy + (flipy ? h - 1 - ry : ry) * sh / h;      /* DIB row counted from the top of the image */
+            if (srcy < 0 || srcy >= bhgt) continue;
+            int mem = topdown ? srcy : bhgt - 1 - srcy;
+            if (mem != last) { dib_row(bmi, (const uint8_t *)bits + (size_t)mem * stride, bw, row); last = mem; }
+            uint32_t *dst = d.v.bits + (size_t)yy * d.v.stride;
+            for (int xx = cl.left; xx < cl.right; xx++) {
+                int srcx = sx + (xx - q.left) * sw / w;
+                if (srcx < 0 || srcx >= bw) continue;
+                dst[xx] = (rop3(code, 0, row[srcx], dst[xx]) & 0xFFFFFF);
+            }
+        }
+        grow(&d.drawn, cl.left, cl.top, cl.right, cl.bottom);
+        ctx_done(&d);
+    }
+    gdi_free(row);
+    return h;
+}
+
+GDI int SetDIBitsToDevice(HDC hdc, int x, int y, DWORD w, DWORD h, int sx, int sy, UINT start, UINT lines,
+                          const void *bits, const BITMAPINFO *bmi, UINT usage)
+{
+    (void)start; (void)lines;     /* bands: the whole image is passed */
+    if (!bmi) return 0;
+    int bh = bmi->bmiHeader.biHeight < 0 ? -bmi->bmiHeader.biHeight : bmi->bmiHeader.biHeight;
+    /* sy counts from the bottom for bottom-up DIBs */
+    int top = bmi->bmiHeader.biHeight < 0 ? sy : bh - sy - (int)h;
+    StretchDIBits(hdc, x, y, (int)w, (int)h, sx, top, (int)w, (int)h, bits, bmi, usage, SRCCOPY);
+    return (int)h;
+}
+
+/* read a 32 bpp bitmap as a DIB (32 or 24 bpp) */
+GDI int GetDIBits(HDC hdc, HBITMAP hbm, UINT start, UINT lines, void *bits, BITMAPINFO *bmi, UINT usage)
+{
+    (void)hdc; (void)usage;
+    gdiobj *b = gdi_get(hbm, OBJ_BITMAP);
+    if (!b || !bmi) return 0;
+    BITMAPINFOHEADER *bh = &bmi->bmiHeader;
+    if (!bits) {                      /* fill in the header */
+        bh->biWidth = b->u.bitmap.w;
+        bh->biHeight = b->u.bitmap.h;
+        bh->biPlanes = 1;
+        if (!bh->biBitCount) bh->biBitCount = 32;
+        bh->biCompression = BI_RGB;
+        bh->biSizeImage = (DWORD)(((b->u.bitmap.w * bh->biBitCount + 31) / 32) * 4 * b->u.bitmap.h);
+        return 1;
+    }
+    if (b->u.bitmap.bpp != 32 || (bh->biBitCount != 32 && bh->biBitCount != 24)) return 0;
+    int w = b->u.bitmap.w, h = b->u.bitmap.h, topdown = bh->biHeight < 0;
+    int dstride = ((w * bh->biBitCount + 31) / 32) * 4;
+    UINT done = 0;
+    for (UINT i = 0; i < lines && start + i < (UINT)h; i++, done++) {
+        int memrow = (int)(start + i);                       /* scan line, counted from the bottom unless top-down */
+        int srow = topdown ? memrow : h - 1 - memrow;
+        const uint32_t *s = (const uint32_t *)b->u.bitmap.bits + (size_t)srow * (b->u.bitmap.stride_bytes / 4);
+        uint8_t *d = (uint8_t *)bits + (size_t)i * dstride;
+        for (int x = 0; x < w; x++) {
+            if (bh->biBitCount == 32) ((uint32_t *)d)[x] = s[x] & 0xFFFFFF;
+            else { d[x * 3] = (uint8_t)s[x]; d[x * 3 + 1] = (uint8_t)(s[x] >> 8); d[x * 3 + 2] = (uint8_t)(s[x] >> 16); }
+        }
+    }
+    return (int)done;
+}
+
+GDI int SetDIBits(HDC hdc, HBITMAP hbm, UINT start, UINT lines, const void *bits, const BITMAPINFO *bmi, UINT usage)
+{
+    (void)hdc; (void)usage;
+    gdiobj *b = gdi_get(hbm, OBJ_BITMAP);
+    if (!b || !bits || !bmi || b->u.bitmap.bpp != 32) return 0;
+    int w = b->u.bitmap.w, h = b->u.bitmap.h, topdown = bmi->bmiHeader.biHeight < 0;
+    int bw = bmi->bmiHeader.biWidth;
+    int sstride = ((bw * bmi->bmiHeader.biBitCount + 31) / 32) * 4;
+    uint32_t *row = gdi_malloc((size_t)(bw > 0 ? bw : 1) * 4);
+    if (!row) return 0;
+    UINT done = 0;
+    for (UINT i = 0; i < lines && start + i < (UINT)h; i++, done++) {
+        int memrow = (int)(start + i);
+        int drow = topdown ? memrow : h - 1 - memrow;
+        dib_row(bmi, (const uint8_t *)bits + (size_t)i * sstride, bw, row);
+        uint32_t *d = (uint32_t *)b->u.bitmap.bits + (size_t)drow * (b->u.bitmap.stride_bytes / 4);
+        for (int x = 0; x < w && x < bw; x++) d[x] = row[x];
+    }
+    gdi_free(row);
+    return (int)done;
+}

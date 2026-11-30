@@ -103,6 +103,8 @@ void wb_disp_wake_all(void);          /* call with wb_disp_lock held */
 extern _Atomic uint32_t wb_disp_gen;  /* bumped by wb_disp_wake_all: futex word for mixed local/shared waits */
 int  wb_timeout_deadline(const LARGE_INTEGER *t, struct timespec *abs_mono); /* 0 = infinite */
 int  wb_disp_wait_until(const struct timespec *abs_mono_or_null); /* returns ETIMEDOUT or 0 */
+void wb_event_signal(wb_object *ev, int state);                  /* host-internal event objects */
+int  wb_event_wait(wb_object *ev, const struct timespec *abs_mono_or_null);
 
 /* ---------------- threads / process ---------------- */
 

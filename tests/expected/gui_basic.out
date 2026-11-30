@@ -1,0 +1,87 @@
+PASS  RegisterClassExW
+PASS  a second RegisterClassExW fails
+PASS  GetClassInfoExW (case-insensitive name)
+PASS  RegisterClassExW (child class)
+PASS  CreateWindowExW
+PASS  creation messages in order
+PASS  WM_CREATE carries lpCreateParams
+PASS  GetClientRect
+PASS  GetWindowRect
+PASS  IsWindow, not visible yet
+PASS  GetWindowTextW
+PASS  SetWindowTextW
+PASS  GetWindowTextW truncates
+PASS  GWLP_USERDATA
+PASS  window extra bytes
+PASS  GetClassLongPtrW(GCLP_HBRBACKGROUND)
+PASS  GetClassNameW
+PASS  GetWindowThreadProcessId
+PASS  SetWindowPos resizes
+PASS  child window
+PASS  GetWindow(GW_CHILD)
+PASS  a child without a parent fails
+PASS  an unknown class fails
+PASS  PeekMessage(PM_NOREMOVE) sees the first post
+PASS  GetMessage returns the posts in order
+PASS  DispatchMessage calls the window procedure
+PASS  PeekMessage with a filter
+PASS  queue empty
+PASS  PostThreadMessage
+PASS  SendMessage (same thread)
+PASS  SendMessage from another thread
+PASS  posted messages before WM_QUIT
+PASS  WM_QUIT ends GetMessage
+PASS  GetQueueStatus: empty
+PASS  GetQueueStatus: posted message
+PASS  MsgWaitForMultipleObjects sees the queue
+PASS  MsgWaitForMultipleObjects times out on an empty queue
+PASS  SetTimer
+PASS  two WM_TIMER ticks
+PASS  KillTimer
+PASS  thread timer with a callback
+PASS  MsgWaitForMultipleObjects wakes for a timer
+PASS  DispatchMessage runs the TIMERPROC
+PASS  ShowWindow
+PASS  shown window is active and focused
+PASS  a shown window needs painting
+PASS  UpdateWindow paints and validates
+PASS  GetDC
+PASS  WM_PAINT drew into the window
+PASS  WM_ERASEBKGND filled the class brush
+PASS  InvalidateRect
+PASS  WM_PAINT comes from the queue
+PASS  CreateDIBSection
+PASS  memory DC
+PASS  PatBlt WHITENESS
+PASS  Rectangle: pen border, brush inside, right edge excluded
+PASS  LineTo excludes the end point
+PASS  Ellipse
+PASS  SetPixel writes BGRX
+PASS  BitBlt
+PASS  BitBlt DSTINVERT
+PASS  GetTextExtentPoint32W
+PASS  GetTextMetricsW
+PASS  TextOutW draws glyphs
+PASS  DrawText DT_CALCRECT, two lines
+PASS  DeleteObject(bitmap)
+PASS  RegisterClassA
+PASS  CreateWindowExA: the ANSI procedure gets CREATESTRUCTA
+PASS  IsWindowUnicode
+PASS  Unicode WM_SETTEXT reaches an ANSI procedure as ANSI
+PASS  GetWindowTextW on an ANSI window
+PASS  GetWindowTextA on a Unicode window
+PASS  UnregisterClassA
+PASS  wsprintfW
+PASS  wsprintfA
+PASS  IntersectRect
+PASS  UnionRect
+PASS  PtInRect, OffsetRect
+PASS  GetSystemMetrics
+PASS  RegisterWindowMessage
+PASS  DestroyWindow
+PASS  parent and child are gone
+PASS  WM_DESTROY: parent first, then the child
+PASS  WM_NCDESTROY comes last
+PASS  a destroyed window is invalid
+PASS  UnregisterClassW
+gui_basic: all passed

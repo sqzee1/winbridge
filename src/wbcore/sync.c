@@ -524,3 +524,26 @@ void wb_thread_on_exit_locked(wb_object *t)
     (void)t;
     wb_disp_wake_all();
 }
+
+/* ---- host-internal events (window.c message queues) ---- */
+
+void wb_event_signal(wb_object *ev, int state)
+{
+    pthread_mutex_lock(&wb_disp_lock);
+    ev->u.event.signaled = state;
+    if (state) wb_disp_wake_all();
+    pthread_mutex_unlock(&wb_disp_lock);
+}
+
+/* wait until signaled or the CLOCK_MONOTONIC deadline; 1 = signaled */
+int wb_event_wait(wb_object *ev, const struct timespec *deadline)
+{
+    int got = 1;
+    pthread_mutex_lock(&wb_disp_lock);
+    while (!ev->u.event.signaled) {
+        if (wb_disp_wait_until(deadline) == ETIMEDOUT) { got = ev->u.event.signaled; break; }
+    }
+    if (got && !ev->u.event.manual) ev->u.event.signaled = 0;
+    pthread_mutex_unlock(&wb_disp_lock);
+    return got;
+}

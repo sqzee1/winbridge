@@ -17,7 +17,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
              src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/server.c src/wbcore/server_client.c \
-             src/wbcore/registry_client.c src/wbcore/pipe.c
+             src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -38,24 +38,30 @@ MSVCRT_OBJS := $(patsubst dlls/msvcrt/%.c,$(BUILD)/pe/msvcrt/%.o,$(wildcard dlls
                $(patsubst dlls/msvcrt/%.S,$(BUILD)/pe/msvcrt/%_asm.o,$(wildcard dlls/msvcrt/*.S))
 
 ADVAPI_OBJS := $(patsubst dlls/advapi32/%.c,$(BUILD)/pe/advapi32/%.o,$(wildcard dlls/advapi32/*.c))
+GDI32_OBJS  := $(patsubst dlls/gdi32/%.c,$(BUILD)/pe/gdi32/%.o,$(wildcard dlls/gdi32/*.c))
+USER32_OBJS := $(patsubst dlls/user32/%.c,$(BUILD)/pe/user32/%.o,$(wildcard dlls/user32/*.c))
 
 NTDLL     := $(WINLIB)/ntdll.dll
 KERNEL32  := $(WINLIB)/kernel32.dll
 MSVCRT    := $(WINLIB)/msvcrt.dll
 ADVAPI32  := $(WINLIB)/advapi32.dll
+GDI32     := $(WINLIB)/gdi32.dll
+USER32    := $(WINLIB)/user32.dll
+GUI_SO    := $(LIB)/winbridge-gui.so
 
 # ---------------------------------------------------------------- tests
 TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests/ldr_basic.exe \
              $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
              $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
-             $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe
-TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe
+             $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
+             $(BUILD)/tests/gui_basic.exe
+TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
 CMD_EXE := $(WINLIB)/cmd.exe
 
-all: $(BUILD)/winbridge $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(CMD_EXE) $(TEST_EXES) $(TEST_DLLS)
+all: $(BUILD)/winbridge $(GUI_SO) $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(GDI32) $(USER32) $(CMD_EXE) $(TEST_EXES) $(TEST_DLLS)
 
 # ---- programs shipped in system32 (ordinary Windows programs, normal mingw CRT)
 $(CMD_EXE): programs/cmd/cmd.c
@@ -69,7 +75,7 @@ $(GEN_FILES): $(GEN)/.stamp
 
 # ---- host
 $(BUILD)/winbridge: $(HOST_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $^ -lpthread
+	$(CC) $(LDFLAGS) -o $@ $^ -lpthread -ldl
 
 $(BUILD)/host/%.o: %.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
@@ -78,6 +84,31 @@ $(BUILD)/host/%.o: %.c $(GEN)/.stamp
 $(BUILD)/host/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) -c -o $@ $<
+
+# ---- winbridge-gui.so: Wayland + FreeType, dlopen'ed by the host on first GUI use
+WL_PROTO := /usr/share/wayland-protocols
+GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
+            $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c
+GUI_SRCS := src/gui/wayland.c src/gui/text.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c
+GUI_PKGS := wayland-client wayland-cursor xkbcommon freetype2 fontconfig
+
+$(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner client-header $< $@
+$(GEN)/xdg-shell-protocol.c: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner private-code $< $@
+$(GEN)/xdg-decoration-unstable-v1-client-protocol.h: $(WL_PROTO)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner client-header $< $@
+$(GEN)/xdg-decoration-unstable-v1-protocol.c: $(WL_PROTO)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner private-code $< $@
+
+$(GUI_SO): $(GUI_SRCS) $(GUI_GEN) src/gui/gui.h include/wb/guiinfo.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fPIC -shared -fvisibility=hidden -Wno-unused-parameter -Wno-missing-field-initializers -o $@ $(GUI_SRCS) \
+		$$(pkg-config --cflags --libs $(GUI_PKGS)) -lpthread
 
 # ---- ntdll.dll (services are generated, the rest is C)
 $(BUILD)/pe/ntdll/%.o: dlls/ntdll/%.c $(GEN)/.stamp
@@ -130,6 +161,26 @@ $(ADVAPI32): $(ADVAPI_OBJS) dlls/advapi32/advapi32.def $(LIB)/libkernel32.a $(LI
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libadvapi32.a -o $@ $(ADVAPI_OBJS) \
 		dlls/advapi32/advapi32.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
 $(LIB)/libadvapi32.a: $(ADVAPI32)
+
+# ---- gdi32.dll (before user32: user32 draws through it)
+$(BUILD)/pe/gdi32/%.o: dlls/gdi32/%.c dlls/gdi32/gdi.h $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+
+$(GDI32): $(GDI32_OBJS) dlls/gdi32/gdi32.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libgdi32.a -o $@ $(GDI32_OBJS) 		dlls/gdi32/gdi32.def $(LIB)/libkernel32.a $(LIB)/libntdll.a
+$(LIB)/libgdi32.a: $(GDI32)
+
+# ---- user32.dll
+$(BUILD)/pe/user32/%.o: dlls/user32/%.c dlls/user32/user32.h $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -Wno-cast-function-type -MMD -MP -c -o $@ $<
+
+$(USER32): $(USER32_OBJS) dlls/user32/user32.def $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libuser32.a -o $@ $(USER32_OBJS) 		dlls/user32/user32.def $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
+$(LIB)/libuser32.a: $(USER32)
 
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
@@ -184,6 +235,15 @@ $(BUILD)/tests/pipe_basic.exe: tests/pipe_basic.c $(LIB)/libadvapi32.a $(LIB)/li
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
 
+$(BUILD)/tests/gui_basic.exe: tests/gui_basic.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+
+# manual demo (a real window on the Wayland display): ./build/winbridge build/tests/gui_demo.exe
+$(BUILD)/tests/gui_demo.exe: tests/gui_demo.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+
 $(BUILD)/tests/child.exe: tests/child.c
 	@mkdir -p $(dir $@)
 	$(MINGW) -O2 -Wno-format -o $@ $<
@@ -209,7 +269,7 @@ test: all
 		name=$$(basename $$t .exe); exp=tests/expected/$$name.out; \
 		for mode in normal relocated; do \
 			if [ $$mode = relocated ]; then env="WB_FORCE_RELOC=1"; else env=""; fi; \
-			env $$env WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix \
+			env $$env WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix \
 				./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
 			res="exit=$$rc"; [ $$rc -eq 0 ] || fail=1; \
 			if [ -f $$exp ]; then \
@@ -232,4 +292,4 @@ test: all
 clean:
 	rm -rf $(BUILD)
 
--include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d)
+-include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d) $(GDI32_OBJS:.o=.d) $(USER32_OBJS:.o=.d)
