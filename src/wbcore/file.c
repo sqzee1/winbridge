@@ -84,6 +84,8 @@ static void free_listing(wb_object *o)
 
 void wb_file_destroy(wb_object *o)
 {
+    if (o->u.file.sock) wb_sock_destroy(o);          /* cancels pending operations, closes the socket */
+    if (o->u.file.cport) wb_obj_release(o->u.file.cport);
     if (o->u.file.owns_fd) close(o->u.file.fd);
     if (o->u.file.delete_on_close && o->u.file.path) {
         if (o->u.file.is_dir) rmdir(o->u.file.path);
@@ -180,6 +182,7 @@ static NTSTATUS create_file(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES 
     if (!out || !iosb) return STATUS_ACCESS_VIOLATION;
     if (disposition > FILE_OVERWRITE_IF) return STATUS_INVALID_PARAMETER;
     if (wb_pipe_is_path(oa)) return wb_pipe_open(out, oa, iosb);    /* \??\pipe\name */
+    if (wb_sock_is_path(oa)) return wb_sock_open(out, oa, iosb);    /* \Device\Afd: a socket */
     char path[PATH_MAX];
     NTSTATUS st = wb_nt_path_to_unix(oa, path, sizeof path);
     if (!NT_SUCCESS(st)) return st;
@@ -284,23 +287,41 @@ NTSTATUS wb_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_AT
 #define FILE_WRITE_TO_END_OF_FILE      (-1LL)   /* {0xFFFFFFFF, -1} */
 #define FILE_USE_FILE_POINTER_POSITION (-2LL)   /* {0xFFFFFFFE, -1} */
 
-static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PIO_STATUS_BLOCK iosb,
+/* The event of an I/O, referenced, and reset as the I/O starts (Windows does). */
+static NTSTATUS io_event(HANDLE event, wb_object **out)
+{
+    *out = NULL;
+    if (!event) return STATUS_SUCCESS;
+    NTSTATUS st;
+    wb_object *ev = wb_handle_ref(event, WB_OBJ_EVENT, &st);
+    if (!ev) return st;
+    if (ev->sid > 0) wb_NtResetEvent(event, NULL);
+    else wb_event_signal(ev, 0);
+    *out = ev;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PVOID apc_ctx, PIO_STATUS_BLOCK iosb,
                         PVOID buf, ULONG len, PLARGE_INTEGER off, int is_write)
 {
     if (!iosb) return STATUS_ACCESS_VIOLATION;
-    if (apc) return STATUS_NOT_IMPLEMENTED;          /* APC completion: later */
+    if (apc) return STATUS_NOT_IMPLEMENTED;          /* APC completion routines: no user APCs yet */
 
     NTSTATUS st;
     wb_object *o = wb_handle_ref(h, WB_OBJ_FILE, &st);
     if (!o) return st;
     if (o->u.file.is_dir) { wb_obj_release(o); return STATUS_INVALID_DEVICE_REQUEST; }
+    if (o->u.file.sock)                               /* socket: sock.c, may pend; takes the reference */
+        return wb_sock_io(o, event, apc_ctx, iosb, buf, len, is_write);
+    wb_object *ev;
+    st = io_event(event, &ev);
+    if (!NT_SUCCESS(st)) { wb_obj_release(o); return st; }
     if (o->u.file.npipe) {                            /* named pipe: pipe.c */
         size_t got = 0;
         st = wb_pipe_io(o, buf, len, is_write, &got);
+        wb_io_complete(o, iosb, ev, apc_ctx, st, got, 1);
+        if (ev) wb_obj_release(ev);
         wb_obj_release(o);
-        iosb->u.Status = st;
-        iosb->Information = got;
-        if (event && NT_SUCCESS(st)) wb_NtSetEvent(event, NULL);
         return st;
     }
 
@@ -333,11 +354,10 @@ static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PIO_STATUS_BLOCK iosb
     }
     /* explicit offsets also move the file pointer on Windows (synchronous files) */
     if (pos && done && NT_SUCCESS(st)) lseek(fd, offset + (off_t)done, SEEK_SET);
-    wb_obj_release(o);
 
-    iosb->u.Status = st;
-    iosb->Information = done;
-    if (event && NT_SUCCESS(st)) wb_NtSetEvent(event, NULL);
+    wb_io_complete(o, iosb, ev, apc_ctx, st, done, 1);   /* event, completion port */
+    if (ev) wb_obj_release(ev);
+    wb_obj_release(o);
     return st;
 }
 
@@ -345,16 +365,16 @@ NTSTATUS wb_NtWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID
                         PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length,
                         PLARGE_INTEGER ByteOffset, PULONG Key)
 {
-    (void)ApcContext; (void)Key;
-    return file_io(FileHandle, Event, ApcRoutine, IoStatusBlock, Buffer, Length, ByteOffset, 1);
+    (void)Key;
+    return file_io(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, 1);
 }
 
 NTSTATUS wb_NtReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext,
                        PIO_STATUS_BLOCK IoStatusBlock, PVOID Buffer, ULONG Length,
                        PLARGE_INTEGER ByteOffset, PULONG Key)
 {
-    (void)ApcContext; (void)Key;
-    return file_io(FileHandle, Event, ApcRoutine, IoStatusBlock, Buffer, Length, ByteOffset, 0);
+    (void)Key;
+    return file_io(FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock, Buffer, Length, ByteOffset, 0);
 }
 
 NTSTATUS wb_NtFlushBuffersFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock)
@@ -503,6 +523,19 @@ NTSTATUS wb_NtSetInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlo
     st = STATUS_SUCCESS;
 
     switch (FileInformationClass) {
+    case 30: {                                        /* FileCompletionInformation {port, key} */
+        if (Length < 16) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        if (o->u.file.cport) { st = STATUS_INVALID_PARAMETER; break; }   /* one port per file, for life */
+        wb_object *port = wb_handle_ref(*(HANDLE *)FileInformation, WB_OBJ_IOCP, &st);
+        if (!port) break;
+        o->u.file.ckey = ((ULONG_PTR *)FileInformation)[1];
+        o->u.file.cport = port;                       /* keeps the reference */
+        break;
+    }
+    case 41:                                          /* FileIoCompletionNotificationInformation */
+        if (Length < 4) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        o->u.file.cflags |= *(ULONG *)FileInformation;   /* modes cannot be turned off */
+        break;
     case 23:                                          /* FilePipeInformation */
         st = wb_pipe_set_info(o, FileInformation, Length, FileInformationClass);
         break;

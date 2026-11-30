@@ -23,7 +23,11 @@ typedef enum {
     WB_OBJ_SECTION,
     WB_OBJ_KEY,
     WB_OBJ_PROCESS,
+    WB_OBJ_IOCP,
 } wb_obj_type;
+
+struct wb_sock;
+struct wb_iocp_pkt;
 
 typedef struct wb_object wb_object;
 
@@ -65,8 +69,15 @@ struct wb_object {
             int    msg_type, msg_read, connected;
             char  *rem;                /* rest of a message longer than the last read */
             size_t rem_len, rem_off;
+            /* sockets (sock.c): files opened on \Device\Afd */
+            struct wb_sock *sock;
+            /* completion port association (FileCompletionInformation) */
+            wb_object *cport;
+            ULONG_PTR  ckey;
+            ULONG      cflags;             /* FILE_SKIP_COMPLETION_PORT_ON_SUCCESS... */
         } file;
         struct { int manual; int signaled; } event;
+        struct { struct wb_iocp_pkt *head, *tail; ULONG count; } iocp;   /* iocp.c */
         struct { wb_object *owner; uint32_t recursion; } mutant;
         struct { int32_t count, max; } sem;
         struct {                               /* section.c */
@@ -106,6 +117,23 @@ int  wb_timeout_deadline(const LARGE_INTEGER *t, struct timespec *abs_mono); /* 
 int  wb_disp_wait_until(const struct timespec *abs_mono_or_null); /* returns ETIMEDOUT or 0 */
 void wb_event_signal(wb_object *ev, int state);                  /* host-internal event objects */
 int  wb_event_wait(wb_object *ev, const struct timespec *abs_mono_or_null);
+void wb_event_set_obj(wb_object *ev);                            /* NtSetEvent on an object, local or named */
+
+/* ---------------- asynchronous I/O (iocp.c, sock.c) ---------------- */
+
+/* queue a completion packet; port is a WB_OBJ_IOCP */
+void wb_iocp_post(wb_object *port, ULONG_PTR key, ULONG_PTR ctx, NTSTATUS st, ULONG_PTR info);
+void wb_iocp_destroy(wb_object *port);
+/* finish an I/O started with (event, ApcContext): IOSB, event, port */
+void wb_io_complete(wb_object *file, IO_STATUS_BLOCK *iosb, wb_object *event, PVOID apc_ctx,
+                    NTSTATUS st, ULONG_PTR info, int synchronous);
+
+int      wb_sock_is_path(const OBJECT_ATTRIBUTES *oa);
+NTSTATUS wb_sock_open(PHANDLE out, const OBJECT_ATTRIBUTES *oa, PIO_STATUS_BLOCK iosb);
+void     wb_sock_destroy(wb_object *file);
+NTSTATUS wb_sock_io(wb_object *file, HANDLE event, PVOID apc_ctx, PIO_STATUS_BLOCK iosb,
+                    void *buf, ULONG len, int is_write);   /* ReadFile/WriteFile on a socket */
+NTSTATUS wb_sock_cancel(wb_object *file, PIO_STATUS_BLOCK which);  /* NULL: all */
 
 /* ---------------- threads / process ---------------- */
 

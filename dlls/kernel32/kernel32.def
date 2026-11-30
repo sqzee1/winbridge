@@ -450,7 +450,16 @@ EXPORTS
     SignalObjectAndWait
 AreFileApisANSI
 Beep
+CancelIo
 CancelIoEx
+CancelSynchronousIo
+CreateIoCompletionPort
+GetOverlappedResult
+GetOverlappedResultEx
+GetQueuedCompletionStatus
+GetQueuedCompletionStatusEx
+PostQueuedCompletionStatus
+SetFileCompletionNotificationModes
 CheckRemoteDebuggerPresent
 CopyFile2
 CreateFile2

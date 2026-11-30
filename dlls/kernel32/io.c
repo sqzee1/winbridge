@@ -32,7 +32,7 @@ K32 BOOL SetStdHandle(DWORD which, HANDLE h)
 K32 BOOL WriteFile(HANDLE h, LPCVOID buf, DWORD len, LPDWORD written, LPVOID overlapped)
 {
     if (written) *written = 0;
-    if (overlapped) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; } /* async I/O: phase 5 */
+    if (overlapped) return k32_overlapped_io(h, (void *)buf, len, written, overlapped, 1);   /* iocp.c */
     IO_STATUS_BLOCK iosb = { { 0 }, 0 };
     NTSTATUS st = NtWriteFile(h, NULL, NULL, NULL, &iosb, (PVOID)buf, len, NULL, NULL);
     if (written) *written = (DWORD)iosb.Information;
@@ -42,7 +42,7 @@ K32 BOOL WriteFile(HANDLE h, LPCVOID buf, DWORD len, LPDWORD written, LPVOID ove
 K32 BOOL ReadFile(HANDLE h, LPVOID buf, DWORD len, LPDWORD got, LPVOID overlapped)
 {
     if (got) *got = 0;
-    if (overlapped) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (overlapped) return k32_overlapped_io(h, buf, len, got, overlapped, 0);
     IO_STATUS_BLOCK iosb = { { 0 }, 0 };
     NTSTATUS st = NtReadFile(h, NULL, NULL, NULL, &iosb, buf, len, NULL, NULL);
     if (st == STATUS_END_OF_FILE) return TRUE;      /* Windows: EOF = success with 0 bytes */

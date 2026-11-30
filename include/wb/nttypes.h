@@ -24,7 +24,7 @@ typedef uint16_t  USHORT;
 typedef int32_t   LONG,  *PLONG;
 typedef uint32_t  ULONG, *PULONG;
 typedef uint32_t  ACCESS_MASK;
-typedef uint64_t  ULONG_PTR, SIZE_T, *PSIZE_T;
+typedef uint64_t  ULONG_PTR, SIZE_T, *PSIZE_T, *PULONG_PTR;
 typedef int64_t   LONGLONG;
 typedef uint16_t  WCHAR;
 

@@ -1,0 +1,7 @@
+; mswsock.dll exports (WinBridge phase 8c)
+LIBRARY mswsock.dll
+EXPORTS
+    AcceptEx = ws2_32.AcceptEx
+    GetAcceptExSockaddrs = ws2_32.GetAcceptExSockaddrs
+    TransmitFile = ws2_32.TransmitFile
+    WSARecvEx

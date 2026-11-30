@@ -1,0 +1,81 @@
+PASS  socket before WSAStartup
+PASS  WSAStartup 2.2
+PASS  inet_pton IPv6
+PASS  inet_ntop compresses the first longest run
+PASS  inet_ntop IPv4-mapped
+PASS  inet_ntop ::1
+PASS  inet_pton rejects 300
+PASS  inet_addr
+PASS  inet_addr classic forms
+PASS  WSAStringToAddress [v6%scope]:port
+PASS  WSAAddressToString round trip
+PASS  WSAAddressToString: size needed
+PASS  getaddrinfo localhost
+PASS    127.0.0.1:80
+PASS  getaddrinfo numeric ::1
+PASS  getaddrinfo numeric-only rejects a name
+PASS  getnameinfo numeric
+PASS  getservbyname http
+PASS  getprotobyname udp
+PASS  listen on 127.0.0.1:0
+PASS  blocking connect
+PASS  accept
+PASS  accept reports the client's port
+PASS  send
+PASS  recv
+PASS  MSG_PEEK
+PASS  MSG_WAITALL
+PASS  SO_RCVTIMEO: WSAETIMEDOUT
+PASS  SO_TYPE
+PASS  TCP_NODELAY
+PASS  shutdown: the peer reads end of stream
+PASS  connect to a closed port: WSAECONNREFUSED
+PASS  closesocket twice: WSAENOTSOCK
+PASS  non-blocking accept: WSAEWOULDBLOCK
+PASS  non-blocking connect: WSAEWOULDBLOCK
+PASS  select: connected (writable)
+PASS  select: the listener is readable
+PASS  accept after select
+PASS  non-blocking recv: WSAEWOULDBLOCK
+PASS  select: nothing to read yet
+PASS  WSAPoll: readable
+PASS  FIONREAD
+PASS  recv after poll
+PASS  WSAPoll: the peer closed
+PASS  recv: end of stream
+PASS  associate a socket with a port
+PASS  overlapped WSARecv pends
+PASS  completion: bytes, key, OVERLAPPED
+PASS  WSAGetOverlappedResult
+PASS  WSARecv completes at once
+PASS    and still posts to the port
+PASS  overlapped WSASend
+PASS    signals its event
+PASS    and skips the port
+PASS  CancelIoEx
+PASS  cancelled: ERROR_OPERATION_ABORTED
+PASS  PostQueuedCompletionStatus
+PASS  extension function pointers
+PASS  AcceptEx pends
+PASS  ConnectEx needs a bound socket
+PASS  ConnectEx with data
+PASS    connected, data sent
+PASS  AcceptEx completes
+PASS  GetAcceptExSockaddrs
+PASS  the accepted socket reads ConnectEx's data
+PASS  WSAEventSelect FD_ACCEPT
+PASS  the event fires
+PASS  WSAEnumNetworkEvents: FD_ACCEPT
+PASS  accept
+PASS  FD_READ fires
+PASS    only FD_READ
+PASS  FD_CLOSE after the peer closes
+PASS  sendto
+PASS  recvfrom into a short buffer: WSAEMSGSIZE, truncated
+PASS  recvfrom
+PASS  SO_PROTOCOL_INFOW
+PASS  GetAdaptersAddresses: size first
+PASS  the loopback adapter has an address
+PASS  GetBestInterface 127.0.0.1
+PASS  interface index <-> LUID
+net_basic: all passed

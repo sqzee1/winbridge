@@ -1,0 +1,7 @@
+; wininet.dll exports (WinBridge phase 8c): connectivity checks only
+LIBRARY wininet.dll
+EXPORTS
+    InternetCheckConnectionW
+    InternetGetConnectedState
+    InternetGetConnectedStateExA
+    InternetGetConnectedStateExW

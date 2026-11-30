@@ -55,6 +55,9 @@ void wb_obj_release(wb_object *o)
     case WB_OBJ_KEY:
         wb_key_release(o);
         break;
+    case WB_OBJ_IOCP:
+        wb_iocp_destroy(o);
+        break;
     default:
         break;
     }

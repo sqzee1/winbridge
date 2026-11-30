@@ -58,13 +58,6 @@ K32 BOOL CheckRemoteDebuggerPresent(HANDLE process, PBOOL present)
     return TRUE;
 }
 
-/* every I/O completes before the call returns: nothing is ever pending */
-K32 BOOL CancelIoEx(HANDLE h, LPVOID overlapped)
-{
-    (void)h; (void)overlapped;
-    SetLastError(ERROR_NOT_FOUND);
-    return FALSE;
-}
 
 static UINT error_mode;
 
@@ -289,28 +282,6 @@ K32 BOOLEAN CreateSymbolicLinkW(LPCWSTR link, LPCWSTR target, DWORD flags)
     (void)link; (void)target; (void)flags;
     SetLastError(ERROR_PRIVILEGE_NOT_HELD);
     return FALSE;
-}
-
-#define FSCTL_GET_REPARSE_POINT 0x000900A8
-
-K32 BOOL DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD in_len, LPVOID out, DWORD out_len,
-                         LPDWORD returned, LPVOID overlapped)
-{
-    (void)overlapped;
-    if (returned) *returned = 0;
-    if (code == FSCTL_GET_REPARSE_POINT) {                     /* no reparse points on Linux files */
-        SetLastError(ERROR_NOT_A_REPARSE_POINT);
-        return FALSE;
-    }
-    if ((code >> 16) != 9) {                                   /* only FILE_DEVICE_FILE_SYSTEM codes */
-        SetLastError(ERROR_INVALID_FUNCTION);
-        return FALSE;
-    }
-    IO_STATUS_BLOCK iosb;
-    NTSTATUS st = NtFsControlFile(h, NULL, NULL, NULL, &iosb, code, in, in_len, out, out_len);
-    if (!NT_SUCCESS(st)) return k32_fail(st);
-    if (returned) *returned = (DWORD)iosb.Information;
-    return TRUE;
 }
 
 /* change notifications: an event nobody ever signals (callers poll anyway) */

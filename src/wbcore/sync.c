@@ -90,6 +90,7 @@ static int is_signaled(wb_object *o)
     case WB_OBJ_SEMAPHORE: return o->u.sem.count > 0;
     case WB_OBJ_THREAD:    return o->u.thread.remote ? o->u.thread.remote->u.process.exited : o->u.thread.exited;
     case WB_OBJ_PROCESS:   return o->u.process.exited;
+    case WB_OBJ_IOCP:      return o->u.iocp.count > 0;
     default:               return 0;
     }
 }
@@ -115,7 +116,8 @@ static void satisfy(wb_object *o)
 static int waitable(wb_object *o)
 {
     return o->type == WB_OBJ_EVENT || o->type == WB_OBJ_MUTANT ||
-           o->type == WB_OBJ_SEMAPHORE || o->type == WB_OBJ_THREAD || o->type == WB_OBJ_PROCESS;
+           o->type == WB_OBJ_SEMAPHORE || o->type == WB_OBJ_THREAD || o->type == WB_OBJ_PROCESS ||
+           o->type == WB_OBJ_IOCP;
 }
 
 static NTSTATUS wait_local(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
@@ -533,6 +535,13 @@ void wb_event_signal(wb_object *ev, int state)
     ev->u.event.signaled = state;
     if (state) wb_disp_wake_all();
     pthread_mutex_unlock(&wb_disp_lock);
+}
+
+/* NtSetEvent on an object the caller already holds (I/O completion) */
+void wb_event_set_obj(wb_object *ev)
+{
+    if (ev->sid > 0) { shared_op(ev, WBS_EVENT_SET, 0, NULL); return; }
+    wb_event_signal(ev, 1);
 }
 
 /* wait until signaled or the CLOCK_MONOTONIC deadline; 1 = signaled */

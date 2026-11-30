@@ -1,0 +1,63 @@
+# Rede (fase 8c)
+
+Winsock, portas de completion e o IP helper, sem Wine: as DLLs são PE próprias e o trabalho de rede é feito no host, por sockets Linux.
+
+## Camadas
+
+| Onde | O que faz |
+|---|---|
+| `dlls/ws2_32/ws2_32.c` | sockets, `select`/`WSAPoll`, eventos, `WSAIoctl`, extensões (`AcceptEx`, `ConnectEx`, `DisconnectEx`, `WSARecvMsg`, `WSASendMsg`, `TransmitFile`) |
+| `dlls/ws2_32/names.c` | ordem de bytes, `inet_pton`/`ntop` (RFC 5952), `getaddrinfo` e família (incluindo `GetAddrInfoExW` assíncrono), `getnameinfo`, `gethostbyname`, serviços e protocolos |
+| `dlls/mswsock/` | `WSARecvEx`; `AcceptEx`, `GetAcceptExSockaddrs` e `TransmitFile` são forwarders para o `ws2_32` |
+| `dlls/iphlpapi/` | `GetAdaptersAddresses`, `GetBestRoute2`, `GetUnicastIpAddressTable`, conversões LUID/índice/GUID/nome, `if_nametoindex`, ICMP (`IcmpSendEcho`), notificações (aceitas, nunca disparam) |
+| `dlls/dnsapi/` | `DnsQuery_W`/`UTF8` para A e AAAA; outros tipos respondem `DNS_INFO_NO_RECORDS` |
+| `dlls/wininet/` | só `InternetGetConnectedState*` e `InternetCheckConnectionW` |
+| `dlls/kernel32/iocp.c` | `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `PostQueuedCompletionStatus`, `CancelIo(Ex)`, `GetOverlappedResult(Ex)` |
+| `src/wbcore/sock.c` | o "AFD": sockets e o reactor |
+| `src/wbcore/iocp.c` | portas de completion e a entrega comum de uma I/O assíncrona |
+| `src/wbcore/netinfo.c` | `NtWbNetInfo`: resolução, interfaces, rotas, DNS |
+| `include/wb/afd.h` | ioctls e structs privados entre `ws2_32` e o host |
+
+## Sockets
+
+Um `SOCKET` é um handle de arquivo aberto em `\Device\Afd`. Toda operação é um `NtDeviceIoControlFile` com um código privado de `include/wb/afd.h` (o AFD do Windows não é documentado; o nosso é próprio e só o `ws2_32`/`mswsock` o usam). Endereços atravessam a interface no layout Windows (`AF_INET6 = 23`).
+
+No host, todo socket Linux é não bloqueante. Uma operação é tentada na hora; se ela bloquearia:
+
+- **socket não bloqueante, chamada sem overlapped:** falha com `STATUS_DEVICE_NOT_READY`, que o `ws2_32` traduz para `WSAEWOULDBLOCK`;
+- **chamada bloqueante** (sem event e sem ApcContext): o host espera um event interno;
+- **overlapped:** a operação fica na fila do socket e o reactor a termina. O `OVERLAPPED` serve de IOSB e de ApcContext; o event é `hEvent` sem o bit baixo. Com o bit baixo ligado o ApcContext vai NULL e nada entra no IOCP, como no Windows.
+
+O reactor é uma thread por processo em volta de um `epoll` edge-triggered. Os sockets ficam numa tabela sob `sock_lock`, e o epoll carrega (slot, geração), então um evento de socket já fechado é descartado. As operações terminadas são entregues (IOSB, event, porta) depois de soltar `sock_lock`; a ordem de locks é `sock_lock`, depois dispatcher e janelas.
+
+Erros Winsock sem NTSTATUS equivalente viajam como `0xE0570000 | WSAE*` e o `ws2_32` os desembrulha.
+
+Detalhes que seguem o Windows:
+- connect não bloqueante sempre devolve `WSAEWOULDBLOCK`, mesmo que conecte na hora;
+- `ConnectEx` exige socket já com `bind`;
+- `AcceptEx` grava os endereços como `[ULONG len][sockaddr]` depois dos dados recebidos, e `GetAcceptExSockaddrs` os lê de volta;
+- `WSAEventSelect`/`WSAAsyncSelect` seguem as regras de reabilitação: cada evento é registrado uma vez, `recv`/`accept`/um send que bloquearia o reabilitam, e o nível é conferido de novo com `poll()`, então dado sobrando dispara `FD_READ` outra vez;
+- `select` vira `NtWbSockPoll` (o `WSAPoll` passa direto); connect que falhou aparece em `exceptfds`.
+
+Não modelado: `CancelIo` restrito à thread que chamou (cancela todas as operações do arquivo), `AF_UNIX`, raw sockets sem `CAP_NET_RAW` (o ICMP usa ping sockets), herança de sockets por processos filhos, `WSADuplicateSocket` (`WSAEINVAL`), rotinas de completion em `WSARecv`/`WSASend` (`WSAEOPNOTSUPP`).
+
+## Portas de completion
+
+Uma porta é uma fila FIFO de pacotes `{key, ApcContext, status, information}` sob o lock do dispatcher. Ela fica sinalizada enquanto a fila não está vazia, então também serve para `WaitForSingleObject`. Um arquivo é ligado à porta com `NtSetInformationFile(FileCompletionInformation)`; qualquer I/O desse arquivo com ApcContext não NULL posta um pacote ao terminar. As threads em `NtRemoveIoCompletion` dividem a condição global do dispatcher: correto, mas sem a ordem LIFO de acordar do Windows.
+
+Serviços novos: `NtDeviceIoControlFile`, `NtCreateIoCompletion`, `NtSetIoCompletion`, `NtRemoveIoCompletion(Ex)`, `NtCancelIoFile(Ex)`, e os privados `NtWbSockPoll` e `NtWbNetInfo`.
+
+## Informação de rede
+
+`NtWbNetInfo` responde ao que `ws2_32`, `iphlpapi` e `dnsapi` perguntam:
+
+- **resolução:** o `getaddrinfo` do glibc, então `/etc/hosts`, nsswitch e systemd-resolved valem. A saída já sai com flags `AI_`/`NI_` do Windows;
+- **interfaces:** `getifaddrs` e `/sys/class/net` (tipo, MTU, MAC, velocidade, operstate). A saída é `ULONG count`, `ULONG pad` e o array a partir do offset 8;
+- **rotas:** a interface com a rota padrão IPv4 sai de `/proc/net/route`; a melhor rota para um destino é a que o kernel escolhe para um socket UDP conectado nele (origem via `getsockname`);
+- **DNS:** `/etc/resolv.conf`.
+
+O `iphlpapi` dá a cada interface um nome amigável Windows (`Ethernet`, `Wi-Fi`, `Loopback Pseudo-Interface 1`), um GUID estável (FNV do nome Linux) e LUID `tipo<<48 | índice<<24`. "Conectado" para o `wininet` é ter uma interface UP, RUNNING e com a rota padrão.
+
+## Teste
+
+`tests/net_basic.c`: 80 checagens (texto de endereço, resolução, TCP bloqueante, não bloqueante com `select`/`WSAPoll`, overlapped com IOCP, `AcceptEx`/`ConnectEx`, `WSAEventSelect`, UDP, adaptadores). Saída idêntica à do Windows 11 nativo, em modo normal e relocado.

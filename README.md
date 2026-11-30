@@ -2,7 +2,9 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK; próxima: 8c (rede)
+## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK, 8c ✅ rede; próxima: 8d (cripto e TLS)
+
+**Rede (8c):** `ws2_32`, `mswsock`, `iphlpapi`, `dnsapi` e o pedaço de `wininet` que diz se há conexão, todos PE próprios. Um socket é um arquivo em `\Device\Afd` cujas operações são ioctls privados tratados no host por sockets Linux e um reactor `epoll` por processo: bloqueante, não bloqueante (`select`, `WSAPoll`, `WSAEventSelect`, `WSAAsyncSelect`) e overlapped com portas de completion (`CreateIoCompletionPort`, `GetQueuedCompletionStatusEx`, `AcceptEx`, `ConnectEx`). Nomes resolvem pelo `getaddrinfo` do host; adaptadores, rotas e DNS vêm de `getifaddrs`, `/sys/class/net` e `/etc/resolv.conf`, com nomes, GUIDs e LUIDs no formato do Windows. O `net_basic` (80 checks) dá saída idêntica à do Windows 11 nativo, e o Studio não pede mais nenhum import de rede que falte. Detalhes em [docs/network.md](docs/network.md).
 
 **Direct3D (8b):** `d3d11`, `dxgi`, `d3d10core`, `d3d9` e `d3d8` são o DXVK 3.2 compilado do fonte (submódulo `third_party/dxvk`), sem patches, sobre o `vulkan-1.dll` da 8a. O que ele pedia ao resto do sistema entrou nas DLLs próprias: `setupapi` (nenhum dispositivo), `D3DKMT*` e `QueryDisplayConfig` como não suportados, as funções wide do CRT que o libstdc++ estático usa, `ntdll!RtlDllShutdownInProgress`. Duas correções de comportamento: o spec Vulkan saiu do `vk.xml` 1.4.363 (o do Ubuntu não tinha uma extensão obrigatória) e uma thread nova só roda depois que o `CreateThread` do criador volta, como na prática acontece no Windows. O `d3d11_basic` (24 checks: device, clear e draw lidos pela CPU, swapchain flip numa janela com resize) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/direct3d.md](docs/direct3d.md).
 

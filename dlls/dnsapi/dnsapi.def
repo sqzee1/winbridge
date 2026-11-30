@@ -1,0 +1,7 @@
+; dnsapi.dll exports (WinBridge phase 8c): address lookups
+LIBRARY dnsapi.dll
+EXPORTS
+    DnsFree
+    DnsQuery_UTF8
+    DnsQuery_W
+    DnsRecordListFree

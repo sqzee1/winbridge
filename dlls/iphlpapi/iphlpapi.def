@@ -1,0 +1,31 @@
+; iphlpapi.dll exports (WinBridge phase 8c)
+LIBRARY iphlpapi.dll
+EXPORTS
+    CancelMibChangeNotify2
+    ConvertInterfaceGuidToLuid
+    ConvertInterfaceIndexToLuid
+    ConvertInterfaceLuidToGuid
+    ConvertInterfaceLuidToIndex
+    ConvertInterfaceLuidToNameA
+    ConvertInterfaceLuidToNameW
+    ConvertInterfaceNameToLuidA
+    ConvertInterfaceNameToLuidW
+    FreeMibTable
+    GetAdaptersAddresses
+    GetBestInterface
+    GetBestInterfaceEx
+    GetBestRoute2
+    GetNetworkParams
+    GetUnicastIpAddressTable
+    IcmpCloseHandle
+    IcmpCreateFile
+    IcmpParseReplies
+    IcmpSendEcho
+    IcmpSendEcho2
+    NotifyAddrChange
+    NotifyIpInterfaceChange
+    NotifyRouteChange
+    NotifyRouteChange2
+    NotifyUnicastIpAddressChange
+    if_indextoname
+    if_nametoindex

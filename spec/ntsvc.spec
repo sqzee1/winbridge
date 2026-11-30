@@ -137,3 +137,14 @@
 
 # ---- unix calls (src/wbcore/win_gl.c): PE code reaching host libraries; see include/wb/glinfo.h
 112 impl  NtWbUnixCall(ULONG Lib, ULONG Func, PVOID Params)
+
+# ---- asynchronous I/O (src/wbcore/iocp.c) and sockets (src/wbcore/sock.c, include/wb/afd.h)
+113 impl  NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, ULONG IoControlCode, PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength)
+114 impl  NtCreateIoCompletion(PHANDLE IoCompletionHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, ULONG NumberOfConcurrentThreads)
+115 impl  NtSetIoCompletion(HANDLE IoCompletionHandle, ULONG_PTR KeyContext, ULONG_PTR ApcContext, NTSTATUS IoStatus, ULONG_PTR IoStatusInformation)
+116 impl  NtRemoveIoCompletion(HANDLE IoCompletionHandle, PULONG_PTR KeyContext, PULONG_PTR ApcContext, PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER Timeout)
+117 impl  NtRemoveIoCompletionEx(HANDLE IoCompletionHandle, PVOID Information, ULONG Count, PULONG Removed, PLARGE_INTEGER Timeout, BOOLEAN Alertable)
+118 impl  NtCancelIoFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock)
+119 impl  NtCancelIoFileEx(HANDLE FileHandle, PIO_STATUS_BLOCK IoRequestToCancel, PIO_STATUS_BLOCK IoStatusBlock)
+120 impl  NtWbSockPoll(PVOID Entries, ULONG Count, PLARGE_INTEGER Timeout, PULONG Ready)
+121 impl  NtWbNetInfo(ULONG Op, PVOID In, ULONG InLength, PVOID Out, ULONG OutLength, PULONG ReturnLength)
