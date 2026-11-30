@@ -1176,30 +1176,45 @@ typedef struct {
 } glsub;
 
 struct wl_display *wb_wl_display(void) { return display; }
+void wb_wl_sub_attach(void *p, void *parent);
 
 void *wb_wl_sub_create(void *parent, struct wl_surface **out)
 {
-    surf *p = parent;
-    if (!display || !subcompositor || !p || !p->surface) return NULL;
+    if (!display || !subcompositor || !compositor) return NULL;
     glsub *g = calloc(1, sizeof *g);
     if (!g) return NULL;
-    g->parent = p;
     g->surface = wl_compositor_create_surface(compositor);
-    g->sub = wl_subcompositor_get_subsurface(subcompositor, g->surface, p->surface);
-    wl_subsurface_set_sync(g->sub);
     struct wl_region *none = wl_compositor_create_region(compositor);
     wl_surface_set_input_region(g->surface, none);
     wl_region_destroy(none);
     if (viewporter) g->viewport = wp_viewporter_get_viewport(viewporter, g->surface);
+    wb_wl_sub_attach(g, parent);
     *out = g->surface;
     return g;
+}
+
+/* (re)attach to a top-level's surface: NULL leaves it off screen (a Vulkan
+ * surface made before its window is shown, or a window that was hidden) */
+void wb_wl_sub_attach(void *p, void *parent)
+{
+    glsub *g = p;
+    surf *s = parent;
+    if (!g || g->parent == s) return;
+    if (g->sub) wl_subsurface_destroy(g->sub);
+    g->sub = NULL;
+    g->parent = s && s->surface ? s : NULL;
+    if (g->parent) {
+        g->sub = wl_subcompositor_get_subsurface(subcompositor, g->surface, s->surface);
+        wl_subsurface_set_sync(g->sub);
+    }
+    wl_display_flush(display);
 }
 
 /* x, y, w, h: the GL window in the top-level's pixels; cropped to pw x ph */
 void wb_wl_sub_place(void *p, int x, int y, int w, int h, int pw, int ph, int scale)
 {
     glsub *g = p;
-    if (!g) return;
+    if (!g || !g->sub) return;
     if (scale < 60 || (!g->viewport && scale % 120)) scale = 120;
     int l = x < 0 ? 0 : x, t = y < 0 ? 0 : y;
     int r = x + w > pw ? pw : x + w, b = y + h > ph ? ph : y + h;
@@ -1235,7 +1250,7 @@ void wb_wl_sub_place(void *p, int x, int y, int w, int h, int pw, int ph, int sc
 void wb_wl_sub_commit_parent(void *p, int pw, int ph)
 {
     glsub *g = p;
-    if (!g) return;
+    if (!g || !g->parent) return;
     pthread_mutex_lock(&lock);
     surf *s = g->parent;
     int alive = 0;
@@ -1251,7 +1266,7 @@ void wb_wl_sub_destroy(void *p)
     glsub *g = p;
     if (!g) return;
     if (g->viewport) wp_viewport_destroy(g->viewport);
-    wl_subsurface_destroy(g->sub);
+    if (g->sub) wl_subsurface_destroy(g->sub);
     wl_surface_destroy(g->surface);
     wl_display_flush(display);
     free(g);

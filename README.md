@@ -2,7 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 7 concluída (GUI e Qt real do Roblox Studio); próxima: fase 8 (pilha do Studio: Vulkan, DXVK, rede)
+## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan; próxima: 8b (DXVK)
+
+**Vulkan (8a):** `vulkan-1.dll` próprio, com os 572 comandos gerados do registro da Khronos (`vk.xml`) e levados ao `libvulkan.so.1` pelo mesmo thunk do OpenGL. O programa vê o que um driver Windows mostraria: `VK_KHR_win32_surface`, nenhuma extensão de outra plataforma, versão até 1.3, sem camadas. A superfície de um HWND é um `wl_subsurface` do top-level (headless sem display), as capabilities dão a área cliente da janela, e um resize aparece no present como `VK_SUBOPTIMAL_KHR`. O `vk_basic` (48 checks: instância, dispositivo, clear lido pela CPU, swapchain numa janela com resize) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/vulkan.md](docs/vulkan.md).
+
+### Fase 7: GUI e Qt real do Roblox Studio
 
 **Qt do Studio (7c):** as DLLs Qt 5.15 e o CRT MSVC que vêm com o Roblox Studio rodam no WinBridge:
 - CRT e Qt inicializam; `ucrtbase` sai da pasta do Studio.

@@ -12,6 +12,7 @@
  *                per-window pixel formats and default framebuffers and uses
  *                WB_UNIX_EGL for the native side.
  *   WB_UNIX_EGL  host -> driver only (winbridge-gui.so, src/gui/egl.c).
+ *   WB_UNIX_VK*  Vulkan (phase 8a), see wb/vkinfo.h.
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -20,7 +21,8 @@
 
 #include <stdint.h>
 
-enum { WB_UNIX_GL = 1, WB_UNIX_WGL = 2, WB_UNIX_EGL = 3 };
+enum { WB_UNIX_GL = 1, WB_UNIX_WGL = 2, WB_UNIX_EGL = 3,
+       WB_UNIX_VK = 4, WB_UNIX_VKWSI = 5, WB_UNIX_VKDRV = 6 };   /* Vulkan: see wb/vkinfo.h */
 
 /* ---- WB_UNIX_WGL (PE -> host) ---- */
 enum {

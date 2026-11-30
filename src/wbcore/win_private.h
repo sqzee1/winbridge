@@ -305,10 +305,16 @@ void get_screen_app(wb_screen_info *si);
 LONG system_metric(int index, uint32_t dpi);
 void dpi_scale_changed(wwin *w, uint32_t scale);
 /* win_gl.c */
+typedef struct { int ok, w, h, x, y, scale, pw, ph; uint32_t top; void *parent; } placement;
+placement place_of(uint32_t hwnd);
 void gl_window_destroyed(uint32_t hwnd);
 void gl_window_moved(uint32_t hwnd);
 void gl_thread_sync(void);
 int gl_waiting(uint32_t top);
+/* win_vk.c */
+void vk_windows_moved(void);
+void vk_window_destroyed(uint32_t hwnd);
+NTSTATUS vk_wsi_call(ULONG func, PVOID params);
 uint32_t now_ms(void);
 wwin *get_win(uint64_t h);
 wwin *top_of(wwin *w);

@@ -28,6 +28,7 @@
 #define _GNU_SOURCE
 #include "win_private.h"
 #include "wb/glinfo.h"
+#include "wb/vkinfo.h"
 
 #define ERROR_INVALID_HANDLE        6
 #define ERROR_INVALID_PARAMETER     87
@@ -93,10 +94,11 @@ static gl_context *get_rc(uint32_t rc)
     return rc && rc <= MAX_GL_CONTEXTS && gl_contexts[rc - 1].ctx ? &gl_contexts[rc - 1] : NULL;
 }
 
-/* where a window's framebuffer goes now */
-typedef struct { int ok, w, h, x, y, scale, pw, ph; uint32_t top; void *parent; } placement;
+/* where a window's 3D surface goes now: size, place in its top-level, the
+ * top-level's driver surface (NULL: not shown), scale and client size */
 
-static placement where(uint32_t hwnd)
+
+placement place_of(uint32_t hwnd)
 {
     placement p = { 0 };
     pthread_mutex_lock(&win_lock);
@@ -121,7 +123,7 @@ static placement where(uint32_t hwnd)
 static int ensure_surface(gl_window *gw, int *recreated)
 {
     *recreated = 0;
-    placement p = where(gw->hwnd);
+    placement p = place_of(gw->hwnd);
     if (!p.ok) return -1;
     __atomic_store_n(&gw->stale, 0, __ATOMIC_RELAXED);
     gw->top = p.top;
@@ -282,7 +284,7 @@ static int wgl_call(uint32_t op, void *params)
     switch (op) {
     case WB_WGL_SET_FORMAT: {
         wb_wgl_format *f = params;
-        placement pl = where((uint32_t)f->hwnd);
+        placement pl = place_of((uint32_t)f->hwnd);
         if (!pl.ok) { r = -1; break; }
         gl_window *gw = find_window((uint32_t)f->hwnd);
         if (gw) { r = gw->format == f->format ? 0 : -1; break; }   /* set once */
@@ -374,6 +376,7 @@ static int wgl_call(uint32_t op, void *params)
 void gl_window_moved(uint32_t hwnd)
 {
     (void)hwnd;
+    vk_windows_moved();
     if (!__atomic_load_n(&gl_used, __ATOMIC_ACQUIRE)) return;
     for (int i = 0; i < MAX_GL_WINDOWS; i++)
         if (__atomic_load_n(&gl_windows[i].hwnd, __ATOMIC_ACQUIRE)) __atomic_store_n(&gl_windows[i].stale, 1, __ATOMIC_RELAXED);
@@ -416,6 +419,7 @@ int gl_waiting(uint32_t top)
 /* DestroyWindow: its pixel format and default framebuffer go with it */
 void gl_window_destroyed(uint32_t hwnd)
 {
+    vk_window_destroyed(hwnd);
     if (!__atomic_load_n(&gl_used, __ATOMIC_ACQUIRE)) return;
     pthread_mutex_lock(&gl_lock);
     gl_window *gw = find_window(hwnd);
@@ -447,6 +451,17 @@ NTSTATUS wb_NtWbUnixCall(ULONG Lib, ULONG Func, PVOID Params)
             return STATUS_NOT_SUPPORTED;
         }
         return wgl_call(Func, Params) == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    case WB_UNIX_VK: {
+        static int settled;
+        if (!__atomic_load_n(&settled, __ATOMIC_ACQUIRE)) {   /* before the driver picks Wayland or headless */
+            display();
+            __atomic_store_n(&settled, 1, __ATOMIC_RELEASE);
+        }
+        d = gui_driver();
+        return d && d->unix_call(WB_UNIX_VK, Func, Params) == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    }
+    case WB_UNIX_VKWSI:
+        return Params ? vk_wsi_call(Func, Params) : STATUS_INVALID_PARAMETER;
     }
     return STATUS_INVALID_PARAMETER;
 }

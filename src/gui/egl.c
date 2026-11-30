@@ -381,11 +381,15 @@ static int egl_call(uint32_t op, void *params)
     return -1;
 }
 
+int wb_vk_unix_call(uint32_t lib, uint32_t func, void *params);
+
 int wb_gui_unix_call(uint32_t lib, uint32_t func, void *params)
 {
     switch (lib) {
     case WB_UNIX_GL:  return gl_call(func, params);
     case WB_UNIX_EGL: return egl_call(func, params);
+    case WB_UNIX_VK:
+    case WB_UNIX_VKDRV: return wb_vk_unix_call(lib, func, params);   /* vulkan.c */
     }
     return -1;
 }

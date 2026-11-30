@@ -19,14 +19,15 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/wbcore/process.c`, `signal.c`, `kuser.c` | processos, sinais → SEH, `KUSER_SHARED_DATA` |
 | `src/wbcore/registry*.c`, `server*.c` | registro e wbserver (objetos nomeados entre processos via SCM_RIGHTS) |
 | `src/wbcore/window.c`, `win_*.c` | gerenciador de janelas (papel do win32k) |
-| `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType) |
+| `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType, EGL, Vulkan) |
+| `spec/vk.spec`, `dlls/vulkan-1/`, `src/wbcore/win_vk.c` | Vulkan: comandos gerados do `vk.xml` (`tools/vk_spec.py`, `tools/gen_vk.py`), WSI no host |
 | `dlls/<nome>/` | DLLs PE reais compiladas com mingw. O `<nome>.def` é a lista de exports (linhas `X = ntdll.Y` são forwarders) |
 | `include/wb/` | tipos e structs compartilhados entre host e DLLs (`nttypes.h`, `wintypes.h`, `pe.h`, `context.h`…) |
 | `spec/ntsvc.spec` | **fonte única** dos serviços Nt*; `tools/gen_ntsvc.py` gera stubs do ntdll e a tabela do wbcore |
 | `programs/cmd/` | `cmd.exe` próprio |
 | `tests/*.c` | programas de teste Windows; saída esperada byte a byte em `tests/expected/<nome>.out` |
 | `tools/` | gerador, `missing_imports.py` / `pe-imports.sh` (imports que faltam num exe), scripts de stress |
-| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `compat/` |
+| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `compat/` |
 
 ## Receitas de busca
 

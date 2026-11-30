@@ -1,0 +1,48 @@
+PASS  vkEnumerateInstanceVersion: 1.1 or later
+PASS  vkEnumerateInstanceExtensionProperties: count
+PASS  vkEnumerateInstanceExtensionProperties
+PASS  instance extensions: VK_KHR_surface, VK_KHR_win32_surface
+PASS  no other platform's surfaces
+PASS  a short array: VK_INCOMPLETE
+PASS  vkGetInstanceProcAddr(NULL, vkCreateInstance): the export
+PASS  vkGetInstanceProcAddr(NULL, vkCreateDevice): NULL
+PASS  vkCreateInstance with the surface extensions
+PASS  vkCreateInstance with an unknown extension: VK_ERROR_EXTENSION_NOT_PRESENT
+PASS  vkGetInstanceProcAddr(instance): win32 surface, 1.1 commands
+PASS  vkGetInstanceProcAddr: another platform, unknown: NULL
+PASS  vkEnumeratePhysicalDevices
+PASS  vkGetPhysicalDeviceProperties
+PASS  vkGetPhysicalDeviceProperties2 with a pNext chain
+PASS  device extensions: VK_KHR_swapchain
+PASS  no Linux-only device extensions
+PASS  a graphics queue family
+PASS  vkCreateDevice with VK_KHR_swapchain
+PASS  vkGetDeviceQueue
+PASS  vkGetDeviceProcAddr: vkCmdDraw, vkQueuePresentKHR
+PASS  vkGetDeviceProcAddr(vkCreateInstance): NULL
+PASS  vkCreateCommandPool
+PASS  vkCreateImage 16x16 RGBA8
+PASS  image memory
+PASS  buffer in host-visible memory
+PASS  vkQueueSubmit, vkQueueWaitIdle
+PASS  vkMapMemory
+PASS  vkCmdClearColorImage magenta, copied to the buffer
+PASS  vkCmdFillBuffer: a 32-bit word
+PASS  CreateWindowExW 200x150 client
+PASS  vkGetPhysicalDeviceWin32PresentationSupportKHR
+PASS  vkCreateWin32SurfaceKHR (window not shown yet)
+PASS  vkGetPhysicalDeviceSurfaceSupportKHR
+PASS  vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+PASS  currentExtent: the client size
+PASS  image extent range, minImageCount
+PASS  usage: color attachment; composite alpha: opaque
+PASS  surface formats: B8G8R8A8_UNORM, sRGB nonlinear
+PASS  present modes: FIFO
+PASS  vkCreateSwapchainKHR 200x150 FIFO, images
+PASS  acquire, clear, vkQueuePresentKHR
+PASS  a second frame
+PASS  after a resize: VK_SUBOPTIMAL_KHR or VK_ERROR_OUT_OF_DATE_KHR
+PASS  currentExtent: the new client size
+PASS  vkCreateSwapchainKHR 300x200 with oldSwapchain
+PASS  present on the new swapchain
+PASS  vkDestroyDevice, vkDestroyInstance

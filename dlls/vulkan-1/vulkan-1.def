@@ -1,0 +1,4 @@
+; vulkan-1.dll exports (WinBridge phase 8a): the core and WSI commands
+; generated from spec/vk.spec (tools/gen_vk.py) are appended at build time
+LIBRARY vulkan-1.dll
+EXPORTS

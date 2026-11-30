@@ -19,7 +19,8 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/server.c src/wbcore/server_client.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
-             src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c
+             src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c \
+             src/wbcore/win_vk.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -61,7 +62,8 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
              $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe \
-             $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe
+             $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe \
+             $(BUILD)/tests/vk_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -92,6 +94,16 @@ $(GEN)/.glstamp: spec/gl.spec tools/gen_gl.py
 	$(PYTHON) tools/gen_gl.py spec/gl.spec $(GEN)
 	@touch $@
 $(GL_GEN_FILES): $(GEN)/.glstamp
+
+# Vulkan commands (phase 8a): vulkan-1's thunks, the driver's table and the
+# ids the host uses, from one spec (tools/vk_spec.py makes it from vk.xml)
+VK_GEN_FILES := $(GEN)/vk_thunks.c $(GEN)/vulkan-1_vk.def $(GEN)/vk_host.c $(GEN)/vk_ids.h
+$(GEN)/.vkstamp: spec/vk.spec tools/gen_vk.py tools/gen_gl.py
+	@mkdir -p $(GEN)
+	$(PYTHON) tools/gen_vk.py spec/vk.spec $(GEN)
+	@touch $@
+$(VK_GEN_FILES): $(GEN)/.vkstamp
+$(BUILD)/host/src/wbcore/win_vk.o $(BUILD)/host/src/wbcore/win_gl.o: $(GEN)/.vkstamp
 $(GEN_FILES): $(GEN)/.stamp
 
 # ---- host
@@ -110,7 +122,7 @@ $(BUILD)/host/%.o: %.S
 WL_PROTO := /usr/share/wayland-protocols
 GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
             $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c
-GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/egl.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
+GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/egl.c src/gui/vulkan.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
 GUI_PKGS := wayland-client wayland-egl wayland-cursor xkbcommon freetype2 fontconfig
 
 $(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
@@ -139,7 +151,8 @@ $(GEN)/fractional-scale-v1-protocol.c: $(WL_PROTO)/staging/fractional-scale/frac
 	@mkdir -p $(dir $@)
 	wayland-scanner private-code $< $@
 
-$(GUI_SO): $(GUI_SRCS) $(GUI_GEN) $(GEN)/.glstamp src/gui/gui.h include/wb/guiinfo.h include/wb/glinfo.h
+$(GUI_SO): $(GUI_SRCS) $(GUI_GEN) $(GEN)/.glstamp $(GEN)/.vkstamp src/gui/gui.h include/wb/guiinfo.h include/wb/glinfo.h \
+          include/wb/vkinfo.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fPIC -shared -fvisibility=hidden -Wno-unused-parameter -Wno-missing-field-initializers -o $@ $(GUI_SRCS) \
 		$$(pkg-config --cflags --libs $(GUI_PKGS)) -lpthread
@@ -274,6 +287,32 @@ $(OPENGL32): $(OPENGL32_OBJS) $(GEN)/opengl32_all.def $(LIB)/libuser32.a $(BASE_
 $(LIB)/libopengl32.a: $(OPENGL32)
 -include $(BUILD)/pe/opengl32/wgl.d
 all: $(OPENGL32)
+
+# ---- vulkan-1.dll (phase 8a): vkGet*ProcAddr + the generated thunks
+VULKAN1 := $(WINLIB)/vulkan-1.dll
+VULKAN1_OBJS := $(BUILD)/pe/vulkan-1/vulkan.o $(BUILD)/pe/vulkan-1/vk_thunks.o
+$(BUILD)/pe/vulkan-1/vulkan.o: dlls/vulkan-1/vulkan.c dlls/vulkan-1/vkthunk.h include/wb/vkinfo.h include/wb/glinfo.h $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+$(BUILD)/pe/vulkan-1/vk_thunks.o: $(GEN)/vk_thunks.c dlls/vulkan-1/vkthunk.h include/wb/glinfo.h $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -Wno-unused-function -Wno-unused-parameter -Idlls/vulkan-1 -c -o $@ $<
+$(GEN)/vulkan-1_all.def: dlls/vulkan-1/vulkan-1.def $(GEN)/vulkan-1_vk.def
+	cat $^ > $@
+$(VULKAN1): $(VULKAN1_OBJS) $(GEN)/vulkan-1_all.def $(BASE_LIBS)
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libvulkan-1.a -o $@ $(VULKAN1_OBJS) $(GEN)/vulkan-1_all.def 		$(BASE_LIBS)
+$(LIB)/libvulkan-1.a: $(VULKAN1)
+-include $(BUILD)/pe/vulkan-1/vulkan.d
+all: $(VULKAN1)
+
+# the Khronos headers for the PE tests (mingw has none): the host's, unchanged
+VK_HEADERS := /usr/include/vulkan
+$(GEN)/vkinc/.stamp:
+	@mkdir -p $(GEN)/vkinc
+	ln -sfn $(VK_HEADERS) $(GEN)/vkinc/vulkan
+	[ ! -d /usr/include/vk_video ] || ln -sfn /usr/include/vk_video $(GEN)/vkinc/vk_video
+	@touch $@
 
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
@@ -410,6 +449,10 @@ clean:
 	rm -rf $(BUILD)
 
 -include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d) $(GDI32_OBJS:.o=.d) $(USER32_OBJS:.o=.d)
+
+$(BUILD)/tests/vk_basic.exe: tests/vk_basic.c $(LIB)/libvulkan-1.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(GEN)/vkinc/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -I$(GEN)/vkinc -Wl,-e,start -o $@ $< $(LIB)/libvulkan-1.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 
 $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
