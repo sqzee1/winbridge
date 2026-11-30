@@ -12,6 +12,7 @@
  */
 #include "wb/ntdllapi.h"
 #include "wb/wintypes.h"
+#include "wb/cryptinfo.h"
 
 #define ADV __attribute__((used))
 
@@ -401,6 +402,8 @@ static uint64_t rand64(void)
 
 ADV BOOLEAN SystemFunction036(PVOID buf, ULONG len)
 {
+    wb_crypto_random r = { buf, len };                  /* the host's getrandom (phase 8d) */
+    if (NT_SUCCESS(NtWbUnixCall(WB_UNIX_CRYPTO, WB_CRYPTO_RANDOM, &r))) return TRUE;
     uint8_t *p = buf;
     while (len) {
         uint64_t v = rand64();

@@ -60,3 +60,34 @@ OpenThreadToken
 SystemFunction036
     AllocateLocallyUniqueId
     RegNotifyChangeKeyValue
+; ---- CryptoAPI and credentials (crypt.c) ----
+    CredDeleteW
+    CredEnumerateW
+    CredFree
+    CredGetSessionTypes
+    CredReadW
+    CredWriteW
+    CryptAcquireContextA
+    CryptAcquireContextW
+    CryptContextAddRef
+    CryptCreateHash
+    CryptDecrypt
+    CryptDeriveKey
+    CryptDestroyHash
+    CryptDestroyKey
+    CryptDuplicateHash
+    CryptEncrypt
+    CryptEnumProvidersA
+    CryptEnumProvidersW
+    CryptExportKey
+    CryptGenKey
+    CryptGenRandom
+    CryptGetDefaultProviderW
+    CryptGetHashParam
+    CryptGetProvParam
+    CryptGetUserKey
+    CryptHashData
+    CryptImportKey
+    CryptReleaseContext
+    CryptSetHashParam
+    CryptSetProvParam

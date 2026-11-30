@@ -1,0 +1,17 @@
+; bcrypt.dll exports (WinBridge phase 8d): RNG, hashes, HMAC, PBKDF2
+LIBRARY bcrypt.dll
+EXPORTS
+    BCryptCloseAlgorithmProvider
+    BCryptCreateHash
+    BCryptDeriveKeyPBKDF2
+    BCryptDestroyHash
+    BCryptDuplicateHash
+    BCryptEnumAlgorithms
+    BCryptFinishHash
+    BCryptFreeBuffer
+    BCryptGenRandom
+    BCryptGetProperty
+    BCryptHash
+    BCryptHashData
+    BCryptOpenAlgorithmProvider
+    BCryptSetProperty

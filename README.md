@@ -2,7 +2,9 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK, 8c ✅ rede; próxima: 8d (cripto e TLS)
+## Estado: fase 8 em andamento (pilha do Studio); 8a ✅ Vulkan, 8b ✅ DXVK, 8c ✅ rede, 8d ✅ cripto e TLS; próxima: 8e (COM/WinRT mínimo)
+
+**Cripto e TLS (8d):** `bcrypt`, `bcryptprimitives`, `crypt32`, `secur32` (Schannel) e a CryptoAPI legada e o `Cred*` do `advapi32`, todos PE próprios, com os algoritmos no `libcrypto`/`libssl` do host via `NtWbUnixCall`. Hashes e HMAC do CNG, RNG, stores de certificados (o `ROOT` vem do bundle de CAs do host), busca e decodificação de certificados, base64, import de PFX, DPAPI com uma chave mestra por prefixo e credenciais seladas no registro. O Schannel faz TLS 1.0–1.2 por memory BIOs: tokens, `SECBUFFER_MISSING`/`EXTRA` e `Encrypt`/`DecryptMessage` no lugar, validando cadeia e nome contra as raízes do host. O `tls_basic` (48 checks, incluindo um handshake cliente/servidor no mesmo processo) dá saída idêntica à do Windows 11 nativo. Detalhes em [docs/crypto.md](docs/crypto.md).
 
 **Rede (8c):** `ws2_32`, `mswsock`, `iphlpapi`, `dnsapi` e o pedaço de `wininet` que diz se há conexão, todos PE próprios. Um socket é um arquivo em `\Device\Afd` cujas operações são ioctls privados tratados no host por sockets Linux e um reactor `epoll` por processo: bloqueante, não bloqueante (`select`, `WSAPoll`, `WSAEventSelect`, `WSAAsyncSelect`) e overlapped com portas de completion (`CreateIoCompletionPort`, `GetQueuedCompletionStatusEx`, `AcceptEx`, `ConnectEx`). Nomes resolvem pelo `getaddrinfo` do host; adaptadores, rotas e DNS vêm de `getifaddrs`, `/sys/class/net` e `/etc/resolv.conf`, com nomes, GUIDs e LUIDs no formato do Windows. O `net_basic` (80 checks) dá saída idêntica à do Windows 11 nativo, e o Studio não pede mais nenhum import de rede que falte. Detalhes em [docs/network.md](docs/network.md).
 

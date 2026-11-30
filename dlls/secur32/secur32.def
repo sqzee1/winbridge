@@ -1,0 +1,33 @@
+; secur32.dll exports (WinBridge phase 8d): SSPI with the Schannel package
+LIBRARY secur32.dll
+EXPORTS
+    AcceptSecurityContext
+    AcquireCredentialsHandleA
+    AcquireCredentialsHandleW
+    ApplyControlToken
+    CompleteAuthToken
+    DecryptMessage
+    DeleteSecurityContext
+    EncryptMessage
+    EnumerateSecurityPackagesA
+    EnumerateSecurityPackagesW
+    FreeContextBuffer
+    FreeCredentialsHandle
+    ImpersonateSecurityContext
+    InitSecurityInterfaceA
+    InitSecurityInterfaceW
+    InitializeSecurityContextA
+    InitializeSecurityContextW
+    MakeSignature
+    QueryContextAttributesA
+    QueryContextAttributesExW
+    QueryContextAttributesW
+    QueryCredentialsAttributesA
+    QueryCredentialsAttributesW
+    QuerySecurityContextToken
+    QuerySecurityPackageInfoA
+    QuerySecurityPackageInfoW
+    RevertSecurityContext
+    SetContextAttributesA
+    SetContextAttributesW
+    VerifySignature

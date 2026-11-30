@@ -29,6 +29,7 @@
 #include "win_private.h"
 #include "wb/glinfo.h"
 #include "wb/vkinfo.h"
+#include "wb/cryptinfo.h"
 
 #define ERROR_INVALID_HANDLE        6
 #define ERROR_INVALID_PARAMETER     87
@@ -462,6 +463,8 @@ NTSTATUS wb_NtWbUnixCall(ULONG Lib, ULONG Func, PVOID Params)
     }
     case WB_UNIX_VKWSI:
         return Params ? vk_wsi_call(Func, Params) : STATUS_INVALID_PARAMETER;
+    case WB_UNIX_CRYPTO:
+        return wb_crypto_call(Func, Params);
     }
     return STATUS_INVALID_PARAMETER;
 }

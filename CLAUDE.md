@@ -19,6 +19,7 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/wbcore/process.c`, `signal.c`, `kuser.c` | processos, sinais → SEH, `KUSER_SHARED_DATA` |
 | `src/wbcore/registry*.c`, `server*.c` | registro e wbserver (objetos nomeados entre processos via SCM_RIGHTS) |
 | `src/wbcore/sock.c`, `iocp.c`, `netinfo.c`, `include/wb/afd.h` | sockets (`\Device\Afd` + ioctls privados, reactor epoll), portas de completion, info de rede do host; DLLs em `dlls/ws2_32`, `iphlpapi`, `dnsapi`, `mswsock` |
+| `src/wbcore/crypto.c`, `include/wb/cryptinfo.h` | cripto no host (OpenSSL por dlopen: RNG, hash, PKCS#12, TLS por memory BIOs); DLLs em `dlls/bcrypt`, `crypt32`, `secur32` (Schannel), `advapi32/crypt.c` |
 | `src/wbcore/window.c`, `win_*.c` | gerenciador de janelas (papel do win32k) |
 | `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType, EGL, Vulkan) |
 | `spec/vk.spec`, `dlls/vulkan-1/`, `src/wbcore/win_vk.c` | Vulkan: comandos gerados do `vk.xml` (`tools/vk_spec.py`, `tools/gen_vk.py`), WSI no host |
@@ -29,7 +30,7 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `programs/cmd/` | `cmd.exe` próprio |
 | `tests/*.c` | programas de teste Windows; saída esperada byte a byte em `tests/expected/<nome>.out` |
 | `tools/` | gerador, `missing_imports.py` / `pe-imports.sh` (imports que faltam num exe), scripts de stress |
-| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `direct3d`, `network`, `compat/` |
+| `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `direct3d`, `network`, `crypto`, `compat/` |
 
 ## Receitas de busca
 

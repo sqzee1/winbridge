@@ -20,7 +20,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
              src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c \
-             src/wbcore/win_vk.c src/wbcore/iocp.c src/wbcore/sock.c src/wbcore/netinfo.c
+             src/wbcore/win_vk.c src/wbcore/iocp.c src/wbcore/sock.c src/wbcore/netinfo.c src/wbcore/crypto.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -63,7 +63,8 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
              $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe \
              $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe \
-             $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe
+             $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe \
+             $(BUILD)/tests/tls_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -250,6 +251,7 @@ $(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 # ---- small DLLs (phase 7c): one directory each, sources + <name>.def
 SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore setupapi
 SIMPLE_DLLS += mswsock iphlpapi dnsapi wininet
+SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32
 # Direct3D: DXVK when its source is there (phase 8b), else the placeholders that fail
 DXVK_SRC   ?= third_party/dxvk
 ifeq ($(wildcard $(DXVK_SRC)/meson.build),)
@@ -261,6 +263,8 @@ ole32_LIBS   := $(LIB)/libuser32.a $(LIB)/libadvapi32.a $(BASE_LIBS)
 shell32_LIBS := $(LIB)/libole32.a $(BASE_LIBS)
 mswsock_LIBS  := $(LIB)/libws2_32.a $(BASE_LIBS)
 iphlpapi_LIBS := $(LIB)/libws2_32.a $(BASE_LIBS)
+crypt32_LIBS  := $(LIB)/libadvapi32.a $(BASE_LIBS)
+secur32_LIBS  := $(LIB)/libcrypt32.a $(BASE_LIBS)
 
 define simple_dll
 $(1)_OBJS := $$(patsubst dlls/$(1)/%.c,$$(BUILD)/pe/$(1)/%.o,$$(wildcard dlls/$(1)/*.c))
@@ -418,6 +422,11 @@ $(BUILD)/tests/pipe_basic.exe: tests/pipe_basic.c $(LIB)/libadvapi32.a $(LIB)/li
 $(BUILD)/tests/net_basic.exe: tests/net_basic.c $(LIB)/libws2_32.a $(LIB)/libiphlpapi.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libws2_32.a $(LIB)/libiphlpapi.a $(LIB)/libkernel32.a
+
+TLS_TEST_LIBS := $(LIB)/libsecur32.a $(LIB)/libcrypt32.a $(LIB)/libbcrypt.a $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
+$(BUILD)/tests/tls_basic.exe: tests/tls_basic.c tests/tls_basic_pfx.h $(TLS_TEST_LIBS)
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(TLS_TEST_LIBS)
 
 $(BUILD)/tests/gui_basic.exe: tests/gui_basic.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)

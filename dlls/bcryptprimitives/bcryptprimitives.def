@@ -1,0 +1,4 @@
+; bcryptprimitives.dll exports (WinBridge phase 8d)
+LIBRARY bcryptprimitives.dll
+EXPORTS
+    ProcessPrng

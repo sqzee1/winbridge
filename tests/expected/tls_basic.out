@@ -1,0 +1,49 @@
+PASS  BCryptHash SHA256(abc)
+PASS  BCryptOpenAlgorithmProvider HMAC SHA256
+PASS  BCRYPT_HASH_LENGTH 32
+PASS  BCryptCreateHash with key
+PASS  BCryptDuplicateHash
+PASS  HMAC-SHA256 RFC 4231 case 2
+PASS  BCryptFinishHash with a short buffer fails
+PASS  duplicate hash gives the same value
+PASS  BCryptGenRandom gives fresh bytes
+PASS  unknown algorithm is STATUS_NOT_FOUND
+PASS  CryptAcquireContext VERIFYCONTEXT
+PASS  CryptCreateHash MD5
+PASS  MD5(abc)
+PASS  hashing after the value is read fails
+PASS  CryptGenRandom
+PASS  CryptBinaryToStringA base64
+PASS  CryptStringToBinaryA base64
+PASS  CryptStringToBinaryA hex
+PASS  CryptProtectData
+PASS  CryptUnprotectData round trip
+PASS  description comes back
+PASS  wrong entropy is refused
+PASS  CryptProtectMemory round trip
+PASS  CredWriteW
+PASS  CredReadW, target case-insensitive
+PASS  CredEnumerateW with a filter
+PASS  CredDeleteW
+PASS  deleted credential is gone
+PASS  CertOpenSystemStore ROOT
+PASS  ROOT store has trusted roots
+PASS  PFXIsPFXBlob
+PASS  PFXVerifyPassword refuses a wrong password
+PASS  PFXImportCertStore with a wrong password fails
+PASS  PFXImportCertStore
+PASS  imported certificate has a private key
+PASS  certificate SHA1 hash
+PASS  CertGetNameString is localhost
+PASS  AcquireCredentialsHandle server
+PASS  AcquireCredentialsHandle client
+PASS  TLS handshake completes
+PASS  negotiated TLS 1.2
+PASS  stream sizes
+PASS  client sees the server certificate
+PASS  client to server message
+PASS  first of two records, the second left over
+PASS  second record
+PASS  partial record is incomplete
+PASS  whole record decrypts
+tls_basic: all passed
