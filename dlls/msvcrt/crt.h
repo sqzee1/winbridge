@@ -31,6 +31,31 @@ __declspec(dllimport) LPVOID TlsGetValue(DWORD);
 __declspec(dllimport) BOOL   TlsSetValue(DWORD, LPVOID);
 __declspec(dllimport) int    WideCharToMultiByte(UINT, DWORD, LPCWSTR, int, LPSTR, int, LPCSTR, LPBOOL);
 __declspec(dllimport) int    MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int);
+__declspec(dllimport) HANDLE CreateFileA(LPCSTR, DWORD, DWORD, LPVOID, DWORD, DWORD, HANDLE);
+__declspec(dllimport) BOOL   SetFilePointerEx(HANDLE, LARGE_INTEGER, LARGE_INTEGER *, DWORD);
+__declspec(dllimport) BOOL   GetFileAttributesExA(LPCSTR, int, LPVOID);
+__declspec(dllimport) DWORD  GetFileAttributesA(LPCSTR);
+__declspec(dllimport) BOOL   DeleteFileA(LPCSTR);
+__declspec(dllimport) BOOL   MoveFileExA(LPCSTR, LPCSTR, DWORD);
+__declspec(dllimport) BOOL   CreateDirectoryA(LPCSTR, LPVOID);
+__declspec(dllimport) BOOL   RemoveDirectoryA(LPCSTR);
+__declspec(dllimport) BOOL   SetCurrentDirectoryA(LPCSTR);
+__declspec(dllimport) DWORD  GetCurrentDirectoryA(DWORD, LPSTR);
+__declspec(dllimport) HANDLE FindFirstFileA(LPCSTR, LPVOID);
+__declspec(dllimport) BOOL   FindNextFileA(HANDLE, LPVOID);
+__declspec(dllimport) BOOL   FindClose(HANDLE);
+__declspec(dllimport) DWORD  GetFileType(HANDLE);
+__declspec(dllimport) BOOL   GetFileInformationByHandle(HANDLE, LPVOID);
+__declspec(dllimport) LPWSTR GetEnvironmentStringsW(void);
+__declspec(dllimport) BOOL   FreeEnvironmentStringsW(LPWSTR);
+__declspec(dllimport) BOOL   SetEnvironmentVariableA(LPCSTR, LPCSTR);
+__declspec(dllimport) void   GetSystemTimeAsFileTime(LPVOID);
+__declspec(dllimport) DWORD  GetTimeZoneInformation(LPVOID);
+__declspec(dllimport) uint64_t GetTickCount64(void);
+__declspec(dllimport) DWORD  GetCurrentProcessId(void);
+
+/* Win32 error -> errno (msvcrt's _dosmaperr) */
+int crt_dosmaperr(DWORD err);
 
 /* ---- per-thread data (errno, strtok, rand) ---- */
 typedef struct {

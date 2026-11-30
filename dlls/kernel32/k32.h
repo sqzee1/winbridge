@@ -7,6 +7,22 @@
 
 #include "wb/ntdllapi.h"
 #include "wb/wintypes.h"
+#include "wb/fileinfo.h"
+
+typedef struct { DWORD dwLowDateTime, dwHighDateTime; } FILETIME, *LPFILETIME;
+typedef struct { WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds; } SYSTEMTIME, *LPSYSTEMTIME;
+
+static inline FILETIME k32_ft(LARGE_INTEGER t)
+{
+    FILETIME f = { (DWORD)t.QuadPart, (DWORD)((uint64_t)t.QuadPart >> 32) };
+    return f;
+}
+static inline int64_t k32_ft64(const FILETIME *f) { return (int64_t)(((uint64_t)f->dwHighDateTime << 32) | f->dwLowDateTime); }
+
+/* DOS path -> NT path (heap). FALSE + ERROR_PATH_NOT_FOUND on failure. */
+BOOL  k32_nt_path(LPCWSTR dos, UNICODE_STRING *nt);
+/* open by DOS path with NtOpenFile */
+NTSTATUS k32_open(LPCWSTR dos, ACCESS_MASK access, ULONG options, HANDLE *out);
 
 #define K32 __attribute__((used))   /* exported through kernel32.def */
 
@@ -37,6 +53,14 @@ static inline PLARGE_INTEGER k32_timeout(DWORD ms, LARGE_INTEGER *t)
 
 /* exports used across kernel32 files */
 void    SetLastError(DWORD err);
+DWORD   GetLastError(void);
+BOOL    ReadFile(HANDLE h, LPVOID buf, DWORD len, LPDWORD got, LPVOID overlapped);
+int     WideCharToMultiByte(UINT cp, DWORD flags, LPCWSTR src, int len, LPSTR dst, int cap, LPCSTR defchar, LPBOOL used);
+int     MultiByteToWideChar(UINT cp, DWORD flags, LPCSTR src, int len, LPWSTR dst, int cap);
+DWORD   GetFileType(HANDLE h);
+HANDLE  GetStdHandle(DWORD which);
+DWORD   GetFileAttributesW(LPCWSTR name);
+DWORD   GetEnvironmentVariableW(LPCWSTR name, LPWSTR buf, DWORD size);
 HMODULE GetModuleHandleW(LPCWSTR name);
 BOOL    WriteFile(HANDLE h, LPCVOID buf, DWORD len, LPDWORD written, LPVOID overlapped);
 

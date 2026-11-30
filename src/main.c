@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +57,15 @@ int main(int argc, char **argv)
         return 2;
     }
     wb_trace = getenv("WB_TRACE") != NULL;
+    signal(SIGPIPE, SIG_IGN);                     /* writes to closed pipes return STATUS_PIPE_BROKEN */
+    if (wb_prefix_init() < 0) {
+        fprintf(stderr, "winbridge: cannot create the prefix at %s\n", wb_prefix_dir());
+        return 1;
+    }
+    if (wb_kuser_init() < 0) {
+        fprintf(stderr, "winbridge: cannot map KUSER_SHARED_DATA at 0x7ffe0000\n");
+        return 1;
+    }
 
     char ntdll_path[PATH_MAX + 16];
     snprintf(ntdll_path, sizeof ntdll_path, "%s/ntdll.dll", wb_builtin_dir());

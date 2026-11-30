@@ -81,6 +81,56 @@ K32 BOOL WriteConsoleW(HANDLE h, LPCVOID buf, DWORD n, LPDWORD written, LPVOID r
 K32 int lstrlenA(LPCSTR s)  { return s ? (int)strlen(s) : 0; }
 K32 int lstrlenW(LPCWSTR s) { return s ? (int)wcslen(s) : 0; }
 
+/* lstrcmp* compare by locale on Windows; "C"-like ordering here (ASCII, case folding for -i) */
+static int fold_a(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+
+K32 int lstrcmpA(LPCSTR a, LPCSTR b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return (uint8_t)*a < (uint8_t)*b ? -1 : (uint8_t)*a > (uint8_t)*b;
+}
+
+K32 int lstrcmpiA(LPCSTR a, LPCSTR b)
+{
+    while (*a && fold_a((uint8_t)*a) == fold_a((uint8_t)*b)) { a++; b++; }
+    int x = fold_a((uint8_t)*a), y = fold_a((uint8_t)*b);
+    return x < y ? -1 : x > y;
+}
+
+K32 int lstrcmpW(LPCWSTR a, LPCWSTR b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a < *b ? -1 : *a > *b;
+}
+
+K32 int lstrcmpiW(LPCWSTR a, LPCWSTR b)
+{
+    while (*a && fold_a(*a) == fold_a(*b)) { a++; b++; }
+    int x = fold_a(*a), y = fold_a(*b);
+    return x < y ? -1 : x > y;
+}
+
+K32 LPSTR  lstrcpyA(LPSTR d, LPCSTR s)   { LPSTR r = d; while ((*d++ = *s++)) {} return r; }
+K32 LPWSTR lstrcpyW(LPWSTR d, LPCWSTR s) { LPWSTR r = d; while ((*d++ = *s++)) {} return r; }
+K32 LPSTR  lstrcatA(LPSTR d, LPCSTR s)   { lstrcpyA(d + strlen(d), s); return d; }
+K32 LPWSTR lstrcatW(LPWSTR d, LPCWSTR s) { lstrcpyW(d + wcslen(d), s); return d; }
+
+K32 LPSTR lstrcpynA(LPSTR d, LPCSTR s, int n)
+{
+    int i = 0;
+    for (; i < n - 1 && s[i]; i++) d[i] = s[i];
+    if (n > 0) d[i] = 0;
+    return d;
+}
+
+K32 LPWSTR lstrcpynW(LPWSTR d, LPCWSTR s, int n)
+{
+    int i = 0;
+    for (; i < n - 1 && s[i]; i++) d[i] = s[i];
+    if (n > 0) d[i] = 0;
+    return d;
+}
+
 K32 UINT GetACP(void)   { return CP_UTF8; }
 K32 UINT GetOEMCP(void) { return CP_UTF8; }
 

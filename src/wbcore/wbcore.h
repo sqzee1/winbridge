@@ -43,7 +43,19 @@ struct wb_object {
     wb_obj_type type;
     atomic_int  refs;
     union {
-        struct { int fd; int owns_fd; } file;
+        struct {
+            int   fd;
+            int   owns_fd;
+            char *path;            /* Unix path (NULL for std streams / pipes) */
+            int   is_dir;
+            int   is_pipe;
+            int   append;          /* FILE_APPEND_DATA without FILE_WRITE_DATA */
+            int   delete_on_close;
+            /* directory enumeration (NtQueryDirectoryFile) */
+            char **names;
+            size_t nnames, pos;
+            WCHAR *mask;
+        } file;
         struct { int manual; int signaled; } event;
         struct { wb_object *owner; uint32_t recursion; } mutant;
         struct { int32_t count, max; } sem;
@@ -88,6 +100,19 @@ void *wb_teb_create(void);           /* TEB for the calling thread, loads GS */
 
 NTSTATUS wb_file_from_fd(int fd, int owns_fd, HANDLE *out);
 NTSTATUS wb_errno_to_status(int err);
+
+void     wb_file_destroy(wb_object *o);     /* close fd, delete-on-close, free enumeration */
+
+/* ---------------- prefix (prefix.c) ---------------- */
+
+int         wb_prefix_init(void);
+const char *wb_prefix_dir(void);
+const char *wb_user_name(void);
+
+/* ---------------- system (kuser.c) ---------------- */
+
+int  wb_kuser_init(void);                   /* KUSER_SHARED_DATA at 0x7FFE0000 + updater thread */
+void wb_unix_time_to_nt(const struct timespec *ts, LARGE_INTEGER *out);
 
 /* ---------------- paths (path.c) ---------------- */
 

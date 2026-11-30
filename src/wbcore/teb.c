@@ -6,8 +6,11 @@
 #include "teb.h"
 
 #include <asm/prctl.h>
+#include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -43,6 +46,77 @@ static int put_ustr(size_t *pool, unsigned field, const char *utf8)
     return 0;
 }
 
+static int env_cmp(const void *a, const void *b)
+{
+    const char *x = *(char *const *)a, *y = *(char *const *)b;
+    for (;; x++, y++) {                               /* Windows sorts by name, case-insensitive */
+        int cx = (*x == '=') ? 0 : toupper((unsigned char)*x), cy = (*y == '=') ? 0 : toupper((unsigned char)*y);
+        if (cx != cy || !cx) return cx - cy;
+    }
+}
+
+/* Windows environment of a new process: a Windows-like default set (not the
+ * Linux environment), plus WB_ENV_<NAME>=value overrides from the host. */
+static WCHAR *build_environment(size_t *bytes)
+{
+    const char *u = wb_user_name();
+    char host[64] = "WINBRIDGE";
+    if (gethostname(host, sizeof host - 1) == 0)
+        for (char *p = host; *p; p++) *p = (char)toupper((unsigned char)*p);
+    char *vars[256];
+    int n = 0;
+#define ADD(...) do { if (n < 255 && asprintf(&vars[n], __VA_ARGS__) > 0) n++; } while (0)
+    ADD("ALLUSERSPROFILE=C:\\ProgramData");
+    ADD("APPDATA=C:\\users\\%s\\AppData\\Roaming", u);
+    ADD("CommonProgramFiles=C:\\Program Files\\Common Files");
+    ADD("COMPUTERNAME=%s", host);
+    ADD("ComSpec=C:\\windows\\system32\\cmd.exe");
+    ADD("HOMEDRIVE=C:");
+    ADD("HOMEPATH=\\users\\%s", u);
+    ADD("LOCALAPPDATA=C:\\users\\%s\\AppData\\Local", u);
+    ADD("NUMBER_OF_PROCESSORS=%ld", sysconf(_SC_NPROCESSORS_ONLN));
+    ADD("OS=Windows_NT");
+    ADD("Path=C:\\windows\\system32;C:\\windows;C:\\windows\\System32\\Wbem");
+    ADD("PATHEXT=.COM;.EXE;.BAT;.CMD");
+    ADD("PROCESSOR_ARCHITECTURE=AMD64");
+    ADD("ProgramData=C:\\ProgramData");
+    ADD("ProgramFiles=C:\\Program Files");
+    ADD("ProgramFiles(x86)=C:\\Program Files (x86)");
+    ADD("ProgramW6432=C:\\Program Files");
+    ADD("PUBLIC=C:\\users\\Public");
+    ADD("SystemDrive=C:");
+    ADD("SystemRoot=C:\\windows");
+    ADD("TEMP=C:\\users\\%s\\AppData\\Local\\Temp", u);
+    ADD("TMP=C:\\users\\%s\\AppData\\Local\\Temp", u);
+    ADD("USERDOMAIN=%s", host);
+    ADD("USERNAME=%s", u);
+    ADD("USERPROFILE=C:\\users\\%s", u);
+    ADD("windir=C:\\windows");
+    extern char **environ;
+    for (char **e = environ; *e; e++) {
+        if (strncmp(*e, "WB_ENV_", 7) || !strchr(*e, '=')) continue;
+        const char *def = *e + 7;
+        size_t nl = (size_t)(strchr(def, '=') - def);
+        for (int i = 0; i < n; i++)                   /* an override replaces the default */
+            if (!strncasecmp(vars[i], def, nl) && vars[i][nl] == '=') { free(vars[i]); vars[i] = vars[--n]; break; }
+        ADD("%s", def);
+    }
+#undef ADD
+    qsort(vars, (size_t)n, sizeof *vars, env_cmp);
+
+    size_t cap = 64 * 1024 / sizeof(WCHAR), o = 0;
+    WCHAR *blk = alloc_page(cap * sizeof(WCHAR));
+    if (!blk) return NULL;
+    for (int i = 0; i < n; i++) {
+        int k = wb_utf8_to_utf16(vars[i], blk + o, cap - o - 1);
+        if (k >= 0) o += (size_t)k + 1;
+        free(vars[i]);
+    }
+    blk[o++] = 0;                                     /* double NUL terminates the block */
+    *bytes = o * sizeof(WCHAR);
+    return blk;
+}
+
 int wb_peb_init(void *image_base, int argc, char **argv)
 {
     the_peb = alloc_page(0x1000);
@@ -63,6 +137,12 @@ int wb_peb_init(void *image_base, int argc, char **argv)
         put_ustr(&pool, PARAMS_CURRENT_DIRECTORY, dos);
     }
     put_ustr(&pool, PARAMS_DLL_PATH, "");
+
+    size_t env_bytes = 0;
+    WCHAR *env = build_environment(&env_bytes);
+    if (!env) return -1;
+    PUT64(the_params, PARAMS_ENVIRONMENT, env);
+    PUT64(the_params, 0x3F0, env_bytes);              /* EnvironmentSize */
 
     PUT64(the_peb, PEB_IMAGE_BASE, image_base);
     PUT64(the_peb, PEB_PROCESS_PARAMETERS, the_params);

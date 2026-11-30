@@ -118,11 +118,133 @@ EXPORTS
     IsDBCSLeadByteEx
     MultiByteToWideChar
     WideCharToMultiByte
+    lstrcatA
+    lstrcatW
+    lstrcmpA
+    lstrcmpW
+    lstrcmpiA
+    lstrcmpiW
+    lstrcpyA
+    lstrcpyW
+    lstrcpynA
+    lstrcpynW
     lstrlenA
     lstrlenW
 
-    ; ---- time ----
+    ; ---- files ----
+    CopyFileA
+    CopyFileW
+    CreateDirectoryA
+    CreateDirectoryW
+    CreateFileA
+    CreateFileW
+    DeleteFileA
+    DeleteFileW
+    FindClose
+    FindFirstFileA
+    FindFirstFileExA
+    FindFirstFileExW
+    FindFirstFileW
+    FindNextFileA
+    FindNextFileW
+    FlushFileBuffers
+    GetFileAttributesA
+    GetFileAttributesExA
+    GetFileAttributesExW
+    GetFileAttributesW
+    GetFileInformationByHandle
+    GetFileSize
+    GetFileSizeEx
+    GetFileTime
+    GetFileType
+    MoveFileA
+    MoveFileExA
+    MoveFileExW
+    MoveFileW
+    RemoveDirectoryA
+    RemoveDirectoryW
+    SetEndOfFile
+    SetFileAttributesA
+    SetFileAttributesW
+    SetFilePointer
+    SetFilePointerEx
+    SetFileTime
+
+    ; ---- directories / paths / drives ----
+    GetCurrentDirectoryA
+    GetCurrentDirectoryW
+    GetDiskFreeSpaceExW
+    GetDriveTypeA
+    GetDriveTypeW
+    GetFullPathNameA
+    GetFullPathNameW
+    GetLogicalDrives
+    GetLongPathNameW
+    GetShortPathNameW
+    GetSystemDirectoryA
+    GetSystemDirectoryW
+    GetSystemWindowsDirectoryW
+    GetTempFileNameA
+    GetTempFileNameW
+    GetTempPathA
+    GetTempPathW
+    GetVolumeInformationW
+    GetWindowsDirectoryA
+    GetWindowsDirectoryW
+    SetCurrentDirectoryA
+    SetCurrentDirectoryW
+
+    ; ---- environment ----
+    ExpandEnvironmentStringsA
+    ExpandEnvironmentStringsW
+    FreeEnvironmentStringsA
+    FreeEnvironmentStringsW
+    GetComputerNameA
+    GetComputerNameW
+    GetEnvironmentStringsA
+    GetEnvironmentStrings = GetEnvironmentStringsA
+    GetEnvironmentStringsW
+    GetEnvironmentVariableA
+    GetEnvironmentVariableW
+    SetEnvironmentVariableA
+    SetEnvironmentVariableW
+
+    ; ---- console ----
+    AllocConsole
+    AttachConsole
+    FlushConsoleInputBuffer
+    FreeConsole
+    GetConsoleCP
+    GetConsoleMode
+    GetConsoleOutputCP
+    GetConsoleScreenBufferInfo
+    GetConsoleWindow
+    GetNumberOfConsoleInputEvents
+    ReadConsoleA
+    ReadConsoleW
+    SetConsoleCP
+    SetConsoleCtrlHandler
+    SetConsoleMode
+    SetConsoleOutputCP
+    SetConsoleTextAttribute
+    SetConsoleTitleA
+    SetConsoleTitleW
+
+    ; ---- time / system ----
+    CompareFileTime
+    FileTimeToLocalFileTime
+    FileTimeToSystemTime
+    GetLocalTime
+    GetNativeSystemInfo
+    GetSystemInfo
+    GetSystemTime
+    GetSystemTimeAsFileTime
+    GetSystemTimePreciseAsFileTime
     GetTickCount
     GetTickCount64
+    GetTimeZoneInformation
+    IsWow64Process
+    LocalFileTimeToFileTime
     QueryPerformanceCounter
     QueryPerformanceFrequency
+    SystemTimeToFileTime

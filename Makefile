@@ -3,7 +3,7 @@ MINGW   ?= x86_64-w64-mingw32-gcc
 DLLTOOL ?= x86_64-w64-mingw32-dlltool
 PYTHON  ?= python3
 CFLAGS  ?= -O2 -g
-CFLAGS  += -std=gnu11 -Wall -Wextra -Isrc -Iinclude -I$(GEN)
+CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-format-truncation -Isrc -Iinclude -I$(GEN)
 LDFLAGS ?=
 
 BUILD   := build
@@ -15,7 +15,7 @@ WINLIB  := $(LIB)/x86_64-windows
 HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/dispatch.c src/wbcore/object.c src/wbcore/sync.c src/wbcore/thread.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
-             src/wbcore/section.c src/wbcore/signal.c
+             src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -41,7 +41,8 @@ MSVCRT    := $(WINLIB)/msvcrt.dll
 
 # ---------------------------------------------------------------- tests
 TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests/ldr_basic.exe \
-             $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe
+             $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
+             $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
@@ -96,7 +97,7 @@ $(LIB)/libkernel32.a: $(KERNEL32)
 # ---- msvcrt.dll
 $(BUILD)/pe/msvcrt/%.o: dlls/msvcrt/%.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
-	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+	$(MINGW) $(PE_CFLAGS) -D_CRTIMP= -MMD -MP -c -o $@ $<
 $(BUILD)/pe/msvcrt/%_asm.o: dlls/msvcrt/%.S
 	@mkdir -p $(dir $@)
 	$(MINGW) -c -o $@ $<
@@ -139,9 +140,17 @@ $(BUILD)/tests/seh_basic.exe: tests/seh_basic.c tests/seh_asm.S $(LIB)/libkernel
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ tests/seh_basic.c tests/seh_asm.S \
 		$(LIB)/libkernel32.a $(LIB)/libntdll.a
 
+$(BUILD)/tests/fs_basic.exe: tests/fs_basic.c $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
+
 # Ordinary programs: the normal mingw-w64 toolchain and CRT, exactly as a
 # developer would build them for Windows (imports msvcrt.dll + kernel32.dll).
 $(BUILD)/tests/crt_hello.exe: tests/crt_hello.c
+	@mkdir -p $(dir $@)
+	$(MINGW) -O2 -Wno-format -o $@ $<
+
+$(BUILD)/tests/crt_files.exe: tests/crt_files.c
 	@mkdir -p $(dir $@)
 	$(MINGW) -O2 -Wno-format -o $@ $<
 
@@ -156,7 +165,7 @@ test: all
 		name=$$(basename $$t .exe); exp=tests/expected/$$name.out; \
 		for mode in normal relocated; do \
 			if [ $$mode = relocated ]; then env="WB_FORCE_RELOC=1"; else env=""; fi; \
-			env $$env ./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
+			env $$env WB_PREFIX=$(abspath $(BUILD))/prefix ./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
 			res="exit=$$rc"; [ $$rc -eq 0 ] || fail=1; \
 			if [ -f $$exp ]; then \
 				if diff -u $$exp $(BUILD)/tests/$$name.$$mode.out > $(BUILD)/tests/$$name.$$mode.diff; then res="$$res output=ok"; \

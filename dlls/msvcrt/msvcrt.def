@@ -201,6 +201,74 @@ EXPORTS
     vprintf
     vsprintf
 
+    ; ---- low-level I/O / files ----
+    _commit
+    _creat
+    _fdopen
+    _fseeki64
+    _ftelli64
+    _lseek
+    _lseeki64
+    _open
+    _tell
+    _telli64
+    fgetpos
+    freopen
+    fseek
+    fsetpos
+    ftell
+    rewind
+    setbuf
+
+    ; ---- file system ----
+    _access
+    _chdir
+    _findclose
+    _findfirst
+    _findfirst64
+    _findfirsti64
+    _findnext
+    _findnext64
+    _findnexti64
+    _fstat
+    _fstat64
+    _fstati64
+    _getcwd
+    _getpid
+    _mkdir
+    _putenv
+    _rmdir
+    _stat
+    _stat64
+    _stati64
+    _unlink
+    _wgetcwd
+    _wstat64
+    remove
+    rename
+
+    ; ---- time ----
+    _ctime64
+    _difftime64
+    _gmtime32
+    _gmtime64
+    _localtime32
+    _localtime64
+    _mkgmtime64
+    _mktime32
+    _mktime64
+    _time32
+    _time64
+    asctime
+    clock
+    ctime
+    difftime
+    gmtime
+    localtime
+    mktime
+    strftime
+    time
+
     ; ---- misc ----
     _abs64
     abs

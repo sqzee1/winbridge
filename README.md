@@ -2,7 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 4 (exceções + CRT) concluída
+## Estado: fase 5a (arquivos, drives, ambiente, hora) concluída
+
+Programas Windows enxergam uma máquina Windows: um `C:\` no prefixo (`~/.local/share/winbridge/default`), o `Z:\` com o Linux inteiro, nomes sem diferenciar maiúsculas, a API de arquivos completa (`CreateFile`, `FindFirstFile`, `MoveFile`…), variáveis de ambiente, hora pelo `KUSER_SHARED_DATA`, console, e `fopen`/`stat`/`time` no CRT. Detalhes em [docs/filesystem.md](docs/filesystem.md). Ainda faltam a 5b (registro) e a 5c (processos, pipes, `cmd.exe`).
+
+### Fase 4: exceções + CRT
 
 Programas C e C++ comuns, compilados com o toolchain mingw-w64 normal, rodam: `printf`, `malloc`, `atexit`, `throw`/`catch`. Novidades da fase 4:
 - **Exceções:** sinais do Linux viram exceções Windows (SEH), com unwinder da `.pdata`, `RtlUnwindEx`, `__C_specific_handler`, handlers vetorizados e `PAGE_GUARD`. Detalhes em [docs/exceptions.md](docs/exceptions.md).
@@ -25,12 +29,12 @@ Programas C e C++ comuns, compilados com o toolchain mingw-w64 normal, rodam: `p
 
 ```sh
 sudo apt install build-essential gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 python3
-make test              # 6 testes, normal e relocado, saída comparada byte a byte com tests/expected/
+make test              # 8 testes, normal e relocado, saída comparada byte a byte com tests/expected/ (prefixo em build/prefix)
 sh tools/pe-imports.sh programa.exe               # o que um exe precisa das DLLs do WinBridge
 sh tools/stress.sh 30 build/tests/ldr_basic.exe   # repete para caçar race
 ```
 
-Variáveis úteis: `WB_TRACE=1`, `WB_STUBS=1`, `WB_DEBUG=1`, `WB_FORCE_RELOC=1`, `WB_ALLOW_MISSING=1` e `WB_DLL_PATH=<dir>`.
+Variáveis úteis: `WB_PREFIX=<dir>`, `WB_ENV_<NOME>=valor`, `WB_TRACE=1`, `WB_STUBS=1`, `WB_DEBUG=1`, `WB_FORCE_RELOC=1`, `WB_ALLOW_MISSING=1` e `WB_DLL_PATH=<dir>`.
 
 ## Layout
 

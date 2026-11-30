@@ -101,6 +101,19 @@ NTDLL_API ULONG    RtlNtStatusToDosError(NTSTATUS status);
 NTDLL_API ULONG    RtlGetLastWin32Error(void);
 NTDLL_API void     RtlSetLastWin32Error(ULONG err);
 
+/* ---- paths, current directory, environment ---- */
+NTDLL_API void     RtlAcquirePebLock(void);
+NTDLL_API void     RtlReleasePebLock(void);
+NTDLL_API void     RtlFreeUnicodeString(PUNICODE_STRING s);
+NTDLL_API ULONG    RtlDetermineDosPathNameType_U(const WCHAR *path);
+NTDLL_API BOOLEAN  RtlDosPathNameToNtPathName_U(const WCHAR *dos, PUNICODE_STRING nt, WCHAR **file_part, PVOID reserved);
+NTDLL_API ULONG    RtlGetFullPathName_U(const WCHAR *name, ULONG size_bytes, WCHAR *buffer, WCHAR **file_part);
+NTDLL_API ULONG    RtlGetCurrentDirectory_U(ULONG size_bytes, WCHAR *buffer);
+NTDLL_API NTSTATUS RtlSetCurrentDirectory_U(const UNICODE_STRING *dir);
+NTDLL_API NTSTATUS RtlQueryEnvironmentVariable_U(PVOID env, const UNICODE_STRING *name, PUNICODE_STRING value);
+NTDLL_API NTSTATUS RtlSetEnvironmentVariable(PVOID *env, const UNICODE_STRING *name, const UNICODE_STRING *value);
+NTDLL_API NTSTATUS RtlExpandEnvironmentStrings_U(PVOID env, const UNICODE_STRING *src, PUNICODE_STRING dst, PULONG len);
+
 /* ---- loader ---- */
 NTDLL_API NTSTATUS LdrLoadDll(const WCHAR *SearchPath, PULONG Flags, const UNICODE_STRING *Name, PVOID *Base);
 NTDLL_API NTSTATUS LdrUnloadDll(PVOID Base);

@@ -1,0 +1,61 @@
+fs_basic: files, directories, environment, time
+PASS  GetTempPath = C:\users\<user>\AppData\Local\Temp\
+PASS  CreateDirectory
+PASS  CreateDirectory again -> ERROR_ALREADY_EXISTS
+PASS  SetCurrentDirectory
+PASS  GetCurrentDirectory follows
+PASS  CREATE_NEW + WriteFile
+PASS  CREATE_NEW on existing -> ERROR_FILE_EXISTS
+PASS  open with different case, read back
+PASS  GetFileSizeEx = 12
+PASS  SetFilePointer + ReadFile
+PASS  SetFilePointerEx FILE_END -1 = 11
+PASS  read at end of file returns 0 bytes
+PASS  SetEndOfFile truncates to 5
+PASS  OPEN_ALWAYS on existing -> ERROR_ALREADY_EXISTS
+PASS  GetFileType(file) = DISK
+PASS  GetFileInformationByHandle
+PASS  SetFileTime / GetFileTime (2020-01-02 03:04:05, a Thursday)
+PASS  GetFileAttributes(file) = ARCHIVE
+PASS  SetFileAttributes READONLY
+PASS  GetFileAttributes(.) = DIRECTORY
+PASS  missing file -> ERROR_FILE_NOT_FOUND
+PASS  missing directory -> ERROR_PATH_NOT_FOUND
+listing (sorted like NTFS):
+  *: ./ ../ a.txt b.dat C.txt Hello.TXT Sub/
+  *.txt: a.txt C.txt Hello.TXT
+  ?.*: ../ a.txt b.dat C.txt
+  nomatch*: (none)
+PASS  FindFirstFile without match -> ERROR_FILE_NOT_FOUND
+PASS  MoveFile into a subdirectory
+PASS  MoveFileEx onto existing -> ERROR_ALREADY_EXISTS
+PASS  MoveFileEx REPLACE_EXISTING
+PASS  CopyFile
+PASS  CopyFile fail-if-exists -> ERROR_FILE_EXISTS
+PASS  RemoveDirectory(non-empty) -> ERROR_DIR_NOT_EMPTY
+PASS  DeleteFile(directory) -> ERROR_ACCESS_DENIED
+  *: ./ ../ C.txt copy.txt Hello.TXT Sub/
+PASS  GetFullPathName(..\x\.\y.txt)
+PASS  GetFullPathName(C:/a/b/../c/) = C:\a\c\
+PASS  GetLogicalDrives has C: and Z:
+PASS  GetDriveType
+PASS  C:\ is a directory
+PASS  C:\windows\system32 exists (case-insensitive)
+PASS  Z:\tmp maps to the Linux /tmp
+PASS  GetVolumeInformation(C:\) = NTFS, 255
+PASS  NUL device accepts writes, type CHAR
+PASS  SystemRoot = C:\windows
+PASS  names are case-insensitive
+PASS  small buffer returns the required size
+PASS  SetEnvironmentVariable
+PASS  ExpandEnvironmentStrings
+PASS  deleted variable -> ERROR_ENVVAR_NOT_FOUND
+PASS  environment block is sorted
+PASS  GetSystemTime is a sane date
+PASS  GetTickCount64 advances with Sleep
+PASS  KUSER_SHARED_DATA: Windows 10 build 19045
+PASS  FILETIME 0 = Monday 1601-01-01
+PASS  SYSTEMTIME round trip on 2000-02-29 (Tuesday)
+PASS  GetSystemInfo
+PASS  work directory removed
+fs_basic: all checks passed

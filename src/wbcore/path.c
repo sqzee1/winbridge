@@ -1,9 +1,14 @@
 /* path.c - NT path <-> Unix path translation.
  *
- * Phase 3 namespace (phase 5 replaces it with the full prefix + drives):
- *   \??\Z:\<path>                    -> /<path>        (whole Unix filesystem)
- *   \??\C:\windows\system32\<file>   -> <builtin dir>/<file, lowercased>
- * Anything else is STATUS_OBJECT_PATH_NOT_FOUND for now.
+ *   \??\X:\a\b       -> <prefix>/dosdevices/x:/a/b   (case-insensitive lookup)
+ *   \??\C:\windows\system32\<file>: WinBridge's builtin DLL when one exists
+ *   \??\NUL          -> /dev/null
+ *   \??\CON, CONOUT$ -> /dev/tty
+ * plus opens relative to a directory handle (OBJECT_ATTRIBUTES.RootDirectory).
+ *
+ * Case-insensitivity: each component is tried as given, then matched
+ * against the directory listing ignoring case. A missing last component
+ * keeps the caller's spelling (for creation).
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -11,12 +16,14 @@
 #include "wbcore.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <libgen.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 const char *wb_builtin_dir(void)
@@ -58,7 +65,7 @@ int wb_utf16_to_utf8(const WCHAR *in, size_t n, char *out, size_t outsz)
     return (int)o;
 }
 
-/* UTF-8 -> UTF-16 (no validation beyond structure). Returns code units or -1. */
+/* UTF-8 -> UTF-16. Returns code units or -1. */
 int wb_utf8_to_utf16(const char *in, WCHAR *out, size_t outsz)
 {
     size_t o = 0;
@@ -85,43 +92,140 @@ int wb_utf8_to_utf16(const char *in, WCHAR *out, size_t outsz)
     return (int)o;
 }
 
+/* Append one component to `path`, matching case-insensitively when the
+ * exact name does not exist. Returns 0 found, 1 not found (spelling kept). */
+static int append_ci(char *path, size_t cap, const char *comp)
+{
+    size_t len = strlen(path);
+    int need_slash = len && path[len - 1] != '/';
+    if (len + need_slash + strlen(comp) + 1 > cap) return -1;
+    char *tail = path + len + need_slash;
+    if (need_slash) path[len] = '/';
+    strcpy(tail, comp);
+
+    struct stat st;
+    if (lstat(path, &st) == 0) return 0;
+
+    *(need_slash ? tail - 1 : tail) = 0;             /* back to the parent */
+    DIR *d = opendir(len ? path : "/");
+    if (need_slash) path[len] = '/';
+    strcpy(tail, comp);
+    if (!d) return 1;
+    struct dirent *de;
+    int found = 1;
+    while ((de = readdir(d))) {
+        if (!strcasecmp(de->d_name, comp)) {         /* ASCII case folding; non-ASCII must match exactly */
+            strcpy(tail, de->d_name);
+            found = 0;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+/* Resolve the components of a backslash-separated relative path under
+ * `base`. missing_parent is set when a non-final component is absent. */
+static NTSTATUS resolve_under(const char *base, const char *rel, char *out, size_t cap)
+{
+    if (snprintf(out, cap, "%s", base) >= (int)cap) return STATUS_OBJECT_NAME_INVALID;
+    char comp[NAME_MAX + 1];
+    const char *p = rel;
+    while (*p) {
+        while (*p == '\\' || *p == '/') p++;
+        if (!*p) break;
+        const char *e = p;
+        while (*e && *e != '\\' && *e != '/') e++;
+        size_t n = (size_t)(e - p);
+        if (n > NAME_MAX) return STATUS_OBJECT_NAME_INVALID;
+        memcpy(comp, p, n);
+        comp[n] = 0;
+        p = e;
+        if (!strcmp(comp, ".")) continue;
+        if (!strcmp(comp, "..")) {                    /* never climb above the drive root */
+            char *s = strrchr(out, '/');
+            if (s && (size_t)(s - out) >= strlen(base)) *s = 0;
+            continue;
+        }
+        int r = append_ci(out, cap, comp);
+        if (r < 0) return STATUS_OBJECT_NAME_INVALID;
+        if (r == 1) {
+            while (*p == '\\' || *p == '/') p++;
+            if (*p) return STATUS_OBJECT_PATH_NOT_FOUND; /* a parent directory is missing */
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS wb_nt_path_to_unix(const OBJECT_ATTRIBUTES *oa, char *out, size_t outsz)
 {
     if (!oa || !oa->ObjectName || !oa->ObjectName->Buffer) return STATUS_OBJECT_NAME_INVALID;
-    if (oa->RootDirectory) return STATUS_NOT_IMPLEMENTED; /* relative opens: phase 5 */
 
     char path[PATH_MAX];
     if (wb_utf16_to_utf8(oa->ObjectName->Buffer, oa->ObjectName->Length / 2, path, sizeof path) < 0)
         return STATUS_OBJECT_NAME_INVALID;
 
+    if (oa->RootDirectory) {                          /* relative to an open directory */
+        NTSTATUS st;
+        wb_object *dir = wb_handle_ref(oa->RootDirectory, WB_OBJ_FILE, &st);
+        if (!dir) return st;
+        if (!dir->u.file.path || !dir->u.file.is_dir) { wb_obj_release(dir); return STATUS_INVALID_HANDLE; }
+        st = resolve_under(dir->u.file.path, path, out, outsz);
+        wb_obj_release(dir);
+        return st;
+    }
+
     const char *p = path;
-    if (!strncmp(p, "\\??\\", 4) || !strncmp(p, "\\\\?\\", 4)) p += 4;
-    else return STATUS_OBJECT_PATH_NOT_FOUND;          /* only DOS-device paths for now */
+    if (!strncmp(p, "\\??\\", 4) || !strncmp(p, "\\\\?\\", 4) || !strncmp(p, "\\DosDevices\\", 12))
+        p += p[1] == 'D' ? 12 : 4;
+    else
+        return STATUS_OBJECT_PATH_NOT_FOUND;          /* \Device\..., \Registry: not files */
+
+    if (!strcasecmp(p, "NUL")) { snprintf(out, outsz, "/dev/null"); return STATUS_SUCCESS; }
+    if (!strcasecmp(p, "CON") || !strcasecmp(p, "CONOUT$") || !strcasecmp(p, "CONIN$")) {
+        snprintf(out, outsz, "/dev/tty");
+        return STATUS_SUCCESS;
+    }
 
     if (!isalpha((unsigned char)p[0]) || p[1] != ':' || (p[2] != '\\' && p[2] != '\0'))
         return STATUS_OBJECT_PATH_NOT_FOUND;
     char drive = (char)tolower((unsigned char)p[0]);
     const char *rest = p[2] ? p + 3 : p + 2;
 
-    if (drive == 'z') {
-        if (snprintf(out, outsz, "/%s", rest) >= (int)outsz) return STATUS_OBJECT_NAME_INVALID;
-    } else if (drive == 'c' && !strncasecmp(rest, "windows\\system32\\", 17)) {
-        if (snprintf(out, outsz, "%s/%s", wb_builtin_dir(), rest + 17) >= (int)outsz) return STATUS_OBJECT_NAME_INVALID;
-        /* builtin DLL files are lowercase on disk */
-        for (char *q = out + strlen(wb_builtin_dir()) + 1; *q; q++) *q = (char)tolower((unsigned char)*q);
-    } else {
-        return STATUS_OBJECT_PATH_NOT_FOUND;            /* drive_c prefix: phase 5 */
+    /* WinBridge's own DLLs stand in for C:\windows\system32\*.dll */
+    if (drive == 'c' && !strncasecmp(rest, "windows\\system32\\", 17) && !strchr(rest + 17, '\\')) {
+        char b[PATH_MAX];
+        snprintf(b, sizeof b, "%s/%s", wb_builtin_dir(), rest + 17);
+        for (char *q = b + strlen(wb_builtin_dir()) + 1; *q; q++) *q = (char)tolower((unsigned char)*q);
+        if (access(b, F_OK) == 0) {
+            if (snprintf(out, outsz, "%s", b) >= (int)outsz) return STATUS_OBJECT_NAME_INVALID;
+            return STATUS_SUCCESS;
+        }
     }
-    for (char *q = out; *q; q++) if (*q == '\\') *q = '/';
-    return STATUS_SUCCESS;
+
+    char root[PATH_MAX];
+    snprintf(root, sizeof root, "%s/dosdevices/%c:", wb_prefix_dir(), drive);
+    struct stat st;
+    if (stat(root, &st) != 0) return STATUS_OBJECT_PATH_NOT_FOUND;   /* no such drive */
+    return resolve_under(root, rest, out, outsz);
 }
 
-/* /home/x/app.exe -> Z:\home\x\app.exe */
+/* Unix path -> DOS path: inside drive_c -> C:\..., anything else -> Z:\... */
 int wb_unix_to_dos_path(const char *unix_path, char *out, size_t outsz)
 {
-    char abs[PATH_MAX];
+    char abs[PATH_MAX], drive_c[PATH_MAX];
     if (!realpath(unix_path, abs)) snprintf(abs, sizeof abs, "%s", unix_path);
-    if (snprintf(out, outsz, "Z:%s", abs) >= (int)outsz) return -1;
+    char tmp[PATH_MAX + 16];
+    snprintf(tmp, sizeof tmp, "%s/drive_c", wb_prefix_dir());
+    if (!realpath(tmp, drive_c)) snprintf(drive_c, sizeof drive_c, "%s", tmp);
+
+    size_t n = strlen(drive_c);
+    int r;
+    if (!strncmp(abs, drive_c, n) && (abs[n] == '/' || abs[n] == 0))
+        r = snprintf(out, outsz, "C:%s", abs[n] ? abs + n : "/");
+    else
+        r = snprintf(out, outsz, "Z:%s", abs);
+    if (r >= (int)outsz) return -1;
     for (char *q = out; *q; q++) if (*q == '/') *q = '\\';
     return 0;
 }

@@ -33,7 +33,7 @@ void wb_obj_release(wb_object *o)
     if (!o || atomic_fetch_sub(&o->refs, 1) != 1) return;
     switch (o->type) {
     case WB_OBJ_FILE:
-        if (o->u.file.owns_fd) close(o->u.file.fd);
+        wb_file_destroy(o);
         break;
     case WB_OBJ_THREAD:
         /* a running thread holds its own reference, so we only get here

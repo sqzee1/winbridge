@@ -55,6 +55,20 @@ EXPORTS
     RtlLeaveCriticalSection
     RtlTryEnterCriticalSection
 
+    ; ---- paths / current directory / environment ----
+    RtlAcquirePebLock
+    RtlDetermineDosPathNameType_U
+    RtlDosPathNameToNtPathName_U
+    RtlDosPathNameToNtPathName_U_WithStatus
+    RtlExpandEnvironmentStrings_U
+    RtlFreeUnicodeString
+    RtlGetCurrentDirectory_U
+    RtlGetFullPathName_U
+    RtlQueryEnvironmentVariable_U
+    RtlReleasePebLock
+    RtlSetCurrentDirectory_U
+    RtlSetEnvironmentVariable
+
     ; ---- strings / errors ----
     RtlGetLastWin32Error
     RtlInitAnsiString

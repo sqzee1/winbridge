@@ -1,0 +1,30 @@
+crt_files: files through msvcrt
+PASS  getenv(TEMP)
+PASS  getenv is case-insensitive
+PASS  getenv of a missing variable is NULL
+PASS  _putenv then getenv
+PASS  _mkdir + _chdir
+PASS  _getcwd
+PASS  fopen(w)
+PASS  fclose
+PASS  stat: regular file
+PASS  text mode writes CRLF (size)
+PASS  fopen(r) another case + fgets (CRLF -> LF)
+PASS  third line
+PASS  end of file
+PASS  binary fseek/fgetc/ftell
+PASS  fseek SEEK_END
+PASS  binary size 300 (no translation)
+PASS  fopen(a) appends
+PASS  rename + _access
+PASS  rename onto an existing file fails
+  _findfirst: data.txt renamed.dat
+PASS  _findfirst lists 2 files
+PASS  remove
+PASS  fopen of a missing file fails
+PASS  _rmdir
+PASS  time() is current
+  strftime(gmtime(1700000000)) = 2023-11-14 22:13:20 Tue Nov 318
+PASS  gmtime + strftime
+PASS  mktime/localtime round trip (2024-02-29 is a Thursday)
+crt_files: all checks passed

@@ -96,6 +96,124 @@ static char *w_to_utf8(const WCHAR *w)
     return a;
 }
 
+/* ---------------- environment ----------------
+ * msvcrt keeps its own copy (environ / _wenviron), built from the Win32
+ * block at startup; _putenv updates both the copy and the process block. */
+
+static size_t env_count;
+
+static void init_env(void)
+{
+    WCHAR *blk = GetEnvironmentStringsW();
+    size_t n = 0;
+    for (WCHAR *p = blk; p && *p; p += wcslen(p) + 1) if (*p != '=') n++;
+    char **a = malloc((n + 1) * sizeof *a);
+    WCHAR **w = malloc((n + 1) * sizeof *w);
+    if (!a || !w) { _environ = __initenv = empty_env; _wenviron = __winitenv = empty_wenv; return; }
+    size_t i = 0;
+    for (WCHAR *p = blk; p && *p; p += wcslen(p) + 1) {
+        if (*p == '=') continue;                     /* "=C:=C:\dir" entries are hidden from the CRT */
+        size_t len = (wcslen(p) + 1) * sizeof(WCHAR);
+        w[i] = malloc(len);
+        if (w[i]) memcpy(w[i], p, len);
+        a[i] = w_to_utf8(p);
+        i++;
+    }
+    a[i] = NULL;
+    w[i] = NULL;
+    env_count = i;
+    if (blk) FreeEnvironmentStringsW(blk);
+    _environ = __initenv = a;
+    _wenviron = __winitenv = w;
+}
+
+static int env_match(const char *entry, const char *name, size_t nlen)
+{
+    for (size_t i = 0; i < nlen; i++) {
+        char x = entry[i], y = name[i];
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y || !x) return 0;
+    }
+    return entry[nlen] == '=';
+}
+
+static void init_args(void);
+
+CRT char *getenv(const char *name)
+{
+    init_args();
+    size_t n = strlen(name);
+    if (!n || strchr(name, '=')) return NULL;
+    for (char **e = _environ; e && *e; e++) if (env_match(*e, name, n)) return *e + n + 1;
+    return NULL;
+}
+
+CRT WCHAR *_wgetenv(const WCHAR *name)
+{
+    char *a = w_to_utf8(name);
+    char *v = a ? getenv(a) : NULL;
+    WCHAR *r = NULL;
+    if (v) {                                         /* find the matching wide entry */
+        size_t n = strlen(a);
+        for (size_t i = 0; i < env_count; i++)
+            if (env_match(_environ[i], a, n)) { r = _wenviron[i] + n + 1; break; }
+    }
+    free(a);
+    return r;
+}
+
+CRT int _putenv(const char *def)
+{
+    init_args();
+    const char *eq = strchr(def, '=');
+    if (!eq || eq == def) { crt_set_errno(EINVAL); return -1; }
+    size_t nlen = (size_t)(eq - def);
+    char name[256];
+    if (nlen >= sizeof name) { crt_set_errno(EINVAL); return -1; }
+    memcpy(name, def, nlen);
+    name[nlen] = 0;
+    int remove = !eq[1];
+
+    crt_lock(LOCK_EXIT);
+    size_t i = 0;
+    while (i < env_count && !env_match(_environ[i], name, nlen)) i++;
+    if (remove) {
+        if (i < env_count) {
+            free(_environ[i]); free(_wenviron[i]);
+            _environ[i] = _environ[env_count - 1];
+            _wenviron[i] = _wenviron[env_count - 1];
+            env_count--;
+            _environ[env_count] = NULL;
+            _wenviron[env_count] = NULL;
+        }
+    } else {
+        char *copy = malloc(strlen(def) + 1);
+        int wn = MultiByteToWideChar(65001, 0, def, -1, NULL, 0);
+        WCHAR *wcopy = malloc((size_t)wn * 2);
+        if (!copy || !wcopy) { crt_unlock(LOCK_EXIT); free(copy); free(wcopy); return -1; }
+        strcpy(copy, def);
+        MultiByteToWideChar(65001, 0, def, -1, wcopy, wn);
+        if (i == env_count) {
+            char **na = realloc(_environ, (env_count + 2) * sizeof *na);
+            WCHAR **nw = realloc(_wenviron, (env_count + 2) * sizeof *nw);
+            if (na) _environ = __initenv = na;
+            if (nw) _wenviron = __winitenv = nw;
+            if (!na || !nw) { crt_unlock(LOCK_EXIT); return -1; }
+            env_count++;
+            _environ[env_count] = NULL;
+            _wenviron[env_count] = NULL;
+        } else {
+            free(_environ[i]); free(_wenviron[i]);
+        }
+        _environ[i] = copy;
+        _wenviron[i] = wcopy;
+    }
+    crt_unlock(LOCK_EXIT);
+    SetEnvironmentVariableA(name, remove ? NULL : eq + 1);
+    return 0;
+}
+
 static void init_args(void)
 {
     if (__wargv) return;
@@ -103,9 +221,7 @@ static void init_args(void)
     __argv = malloc(((size_t)__argc + 1) * sizeof(char *));
     for (int i = 0; i < __argc; i++) __argv[i] = w_to_utf8(__wargv[i]);
     __argv[__argc] = NULL;
-    /* environment: WinBridge processes start with an empty one for now (phase 5) */
-    _environ = __initenv = empty_env;
-    _wenviron = __winitenv = empty_wenv;
+    init_env();
 }
 
 typedef struct { int newmode; } _startupinfo;
@@ -138,8 +254,6 @@ CRT WCHAR ***__p__wenviron(void){ init_args(); return &_wenviron; }
 CRT int    *__p__commode(void)  { return &_commode; }
 CRT int    *__p__fmode(void)    { return &_fmode; }
 
-CRT char  *getenv(const char *name)   { (void)name; return NULL; }
-CRT WCHAR *_wgetenv(const WCHAR *name){ (void)name; return NULL; }
 
 CRT void __set_app_type(int type)           { (void)type; }
 CRT void __setusermatherr(void *handler)    { (void)handler; }
