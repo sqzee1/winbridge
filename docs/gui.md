@@ -207,6 +207,41 @@ O Studio declara `PerMonitorV2` no manifesto. A awareness do processo fica no ho
 - **Driver (`WB_GUI_VERSION` 5).** Cada `present` leva a escala de renderização da janela. Com `wp_viewporter` o buffer é mostrado em tamanho × 120 / escala unidades de superfície; sem ele, só escalas inteiras (`wl_surface.set_buffer_scale`). Ponteiro, configure e popups são convertidos para os pixels da janela no driver. A escala preferida vem do `wp_fractional_scale_v1` (ou da escala inteira da saída, no `wl_surface.enter`) e chega ao host pelo callback `scale`, que dispara o `WM_DPICHANGED`.
 - **Limites.** Uma saída só: `GetDpiForMonitor` usa a principal, e um app *system aware* que pergunta antes da primeira janela pega a escala inteira da saída (o `wp_fractional_scale_v1` só fala depois que a superfície aparece). Popups usam a escala da saída principal. O WSLg tem `wp_viewporter` mas não `wp_fractional_scale_v1` e roda a 100 %, então o caminho escalado só foi exercitado sem display (`dpi_basic`).
 
+### 7c-5: `opengl32` sobre EGL
+
+O `opengl32.dll` é uma DLL PE própria (`dlls/opengl32/`). O GL roda no host, no EGL do sistema, carregado só quando o programa usa GL.
+
+- **Thunk PE → host (`NtWbUnixCall`).** Serviço genérico `NtWbUnixCall(lib, func, params)`, número 112, declarado em `include/wb/glinfo.h`. É o caminho único de código PE até bibliotecas nativas e será reusado pelo Vulkan na fase 8:
+  - `WB_UNIX_GL`: as funções GL, direto para o driver (`winbridge-gui.so`, `src/gui/egl.c`), sem lock.
+  - `WB_UNIX_WGL`: o lado janela do WGL, no host (`src/wbcore/win_gl.c`).
+  - `WB_UNIX_EGL`: só host → driver.
+- **Funções geradas.** `tools/gl_spec.py` tira dos headers do Mesa (`gl.h`, `glext.h`) o `spec/gl.spec`: 2971 funções, das quais 330 (GL 1.0/1.1) são exportadas. `tools/gen_gl.py` gera três arquivos no build:
+  - `gl_thunks.c` (PE): cada função empacota os argumentos em slots de 64 bits por tipo (inteiros, `float`, `double`, ponteiro) e chama o host. O resultado volta no slot seguinte. Também gera a tabela ordenada que o `wglGetProcAddress` usa.
+  - `gl_host.c` (driver): um wrapper por assinatura distinta (460) que desempacota e chama a função nativa. O compilador de cada lado cuida da ABI (Windows x64 no thunk, System V no wrapper).
+  - `opengl32_gl.def`: os exports.
+  As entradas são resolvidas sob demanda com `eglGetProcAddress`. Funções que recebem callback (`glDebugMessageCallback` & cia.) não fazem nada, porque o host receberia uma função com ABI Windows.
+- **EGL.** Plataforma surfaceless do Mesa, `EGL_KHR_no_config_context` (qualquer contexto vale em qualquer janela, como pixel formats iguais no WGL). O framebuffer padrão de cada janela é um pbuffer do tamanho da área cliente, criado no primeiro `wglMakeCurrent`. Depois de um resize ele é recriado no `SwapBuffers`, valendo a partir do quadro seguinte.
+- **`SwapBuffers`.** Lê o pbuffer com `glReadPixels` (BGRA, linhas invertidas para top-down), preservando o estado de pack, o PBO, o read framebuffer e o read buffer do app. Copia o resultado para os pixels do top-level, na posição da janela (filhos também), e apresenta como qualquer quadro. A 7c-6 troca isso por `wl_subsurface`.
+- **WGL.**
+  - Cinco pixel formats RGBA8:
+    1. D24S8, double buffer
+    2. D24S8, single buffer
+    3. sem depth, double buffer
+    4. D16, double buffer
+    5. D24S8, 4× MSAA (só o `wglChoosePixelFormatARB` escolhe)
+  - O formato é por janela, no host, e não muda depois de definido.
+  - Os `HGLRC` vêm de uma tabela do host; o contexto e o DC corrente são por thread.
+  - `wglGetProcAddress` devolve NULL sem contexto corrente, como no Windows.
+  - Extensões: `WGL_ARB_extensions_string`, `WGL_EXT_extensions_string`, `WGL_ARB_create_context(_profile)` (core por padrão a partir do 3.2), `WGL_ARB_pixel_format`, `WGL_ARB_multisample` e `WGL_EXT_swap_control` (o intervalo é só guardado; o vsync vem na 7c-6).
+  - `wglShareLists` recria o contexto de destino no grupo do de origem.
+  - O gdi32 (`ChoosePixelFormat`, `DescribePixelFormat`, `SetPixelFormat`, `GetPixelFormat`, `SwapBuffers`) carrega o `opengl32` e chama os `wgl*`, como no Windows.
+  - `WindowFromDC` passou a funcionar (export privado `WbGdiDCWindow`).
+- **Driver (`WB_GUI_VERSION` 6).** Ganhou `unix_call`.
+- **Limites.**
+  - Cada chamada GL passa pelo gate de serviço: o custo é baixo, mas não zero.
+  - A leitura do pbuffer custa uma cópia por quadro (até a 7c-6).
+  - `wglUseFont*`, overlays e `wglCopyContext` não existem.
+
 ## Testes
 
 - **Suíte automática.** `tests/gui_basic.c` tem 86 checks e roda dentro do `make test` com `WB_NO_DISPLAY=1`: sem display, mas com FreeType. Cobre:
@@ -220,6 +255,14 @@ O Studio declara `PerMonitorV2` no manifesto. A awareness do processo fica no ho
   - ordem da destruição
 - **Suíte da 7b.** `tests/gui_qtlike.c` tem 70 checks, também no `make test`. Cobre regiões, clip em lista (com conferência de pixels), `ALTERNATE`/`WINDING`, paths, `RoundRect`, world transform, hit-test não-cliente (`HTCLOSE` vira `WM_CLOSE`), cursores e ícones, z-order, props, hooks, monitores, `dwmapi`/`uxtheme`, clipboard, clip com mais de 64 bandas e DIB section bottom-up.
 - **DPI (7c-4).** `tests/dpi_basic.c` tem 38 checks e roda no `make test`. O gancho de teste `WB_DPI_TEST_SCALE` (só sem display) muda a escala da saída virtual. Cobre unaware a 150 %, troca para `PerMonitorV2`, segunda chamada negada, métricas e fontes escaladas, `WM_GETDPISCALEDSIZE`/`WM_DPICHANGED` a 200 % e `FindResource` no manifesto do próprio exe. Como o gancho não existe no Windows, a saída esperada foi escrita a partir do comportamento documentado.
+- **OpenGL (7c-5).** `tests/gl_basic.c` tem 39 checks e roda no `make test`, em EGL surfaceless. Cobre:
+  - pixel formats (`Choose`/`Describe`/`Set`/`Get`; o segundo `SetPixelFormat` com outro formato falha);
+  - contextos e corrente por thread;
+  - argumentos `float`/`double`/ponteiro/`GLboolean`;
+  - `glGetError`, `wglGetProcAddress` com e sem contexto;
+  - `wglChoosePixelFormatARB`, contexto 3.3 core;
+  - `SwapBuffers` conferido com `GetPixel`.
+  A saída esperada foi gravada rodando o mesmo `.exe` no Windows 11 nativo.
 - **Qt do Studio (7c).** `tests/qt_core.c` e `tests/qt_hello.c` rodam no `make test` quando há um Studio instalado (`STUDIO_DIR`, detectado em `/mnt/c/Users/*/AppData/Local/Roblox/Versions`); sem ele imprimem `SKIP`.
 - **Demo manual da 7b.** `tests/gui_demo7b.c`: moldura própria (arrastar a barra, duplo clique, bordas, botões), dois filhos sobrepostos com cursores próprios (mão, texto), popup no botão direito, Ctrl+C/Ctrl+V pelo clipboard e as formas do gdi32:
   ```sh

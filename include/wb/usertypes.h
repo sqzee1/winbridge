@@ -312,5 +312,6 @@ _Static_assert(sizeof(TEXTMETRICW) == 60, "TEXTMETRICW");
 /* user32 <-> gdi32 private interface */
 HDC  WbGdiGetDC(HWND hwnd, const RECT *paint);   /* window DC, clipped to `paint` (client coords) if not NULL */
 int  WbGdiReleaseDC(HDC hdc);                    /* presents what was drawn */
+HWND WbGdiDCWindow(HDC hdc);                    /* the window of a window DC, NULL otherwise */
 
 #endif

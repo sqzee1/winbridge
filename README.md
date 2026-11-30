@@ -4,12 +4,12 @@ Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. N�
 
 ## Estado: fase 7c em andamento (Qt real do Roblox Studio)
 
-**Qt do Studio (7c-1 a 7c-4):** as DLLs Qt 5.15 e o CRT MSVC que vêm com o Roblox Studio rodam no WinBridge:
+**Qt do Studio (7c-1 a 7c-5):** as DLLs Qt 5.15 e o CRT MSVC que vêm com o Roblox Studio rodam no WinBridge:
 - CRT e Qt inicializam; `ucrtbase` sai da pasta do Studio.
 - Funcionam `QString`, PCRE2, `QCoreApplication` e exceções C++ atravessando frames `__CxxFrameHandler4`.
 - `QApplication` sobe com o plugin `qwindows` e mostra uma janela real; clique e teclado chegam aos widgets.
 
-A saída dos testes (`qt_core`, `qt_hello`) é idêntica à do Windows nativo. Para isso vieram DLLs mínimas (`ole32`, `oleaut32`, `shell32`, `imm32`, `winmm`, `version`…) e o caminho de busca de DLLs (`SetDllDirectory`/`AddDllDirectory`/`LOAD_WITH_ALTERED_SEARCH_PATH`). DPI por monitor (7c-4): a awareness vem do manifesto (`PerMonitorV2` no Studio), as janelas recebem `WM_DPICHANGED` e o driver Wayland mostra o buffer com `wp_viewporter` na escala fracionária da saída. Próximo: `opengl32` sobre EGL (7c-5) e subsurfaces GL (7c-6). Detalhes em [docs/gui.md](docs/gui.md) e [docs/compat/minidlls.md](docs/compat/minidlls.md).
+A saída dos testes (`qt_core`, `qt_hello`) é idêntica à do Windows nativo. Para isso vieram DLLs mínimas (`ole32`, `oleaut32`, `shell32`, `imm32`, `winmm`, `version`…) e o caminho de busca de DLLs (`SetDllDirectory`/`AddDllDirectory`/`LOAD_WITH_ALTERED_SEARCH_PATH`). DPI por monitor (7c-4): a awareness vem do manifesto (`PerMonitorV2` no Studio), as janelas recebem `WM_DPICHANGED` e o driver Wayland mostra o buffer com `wp_viewporter` na escala fracionária da saída. OpenGL (7c-5): `opengl32.dll` próprio sobre EGL, com as 2971 funções GL geradas de um spec, WGL com `WGL_ARB_create_context`/`pixel_format` e um thunk PE→host genérico (`NtWbUnixCall`) que o Vulkan vai reusar; `gl_basic` dá a mesma saída do Windows nativo. Próximo: subsurfaces GL e resize (7c-6). Detalhes em [docs/gui.md](docs/gui.md) e [docs/compat/minidlls.md](docs/compat/minidlls.md).
 
 **GUI (7b):** popups, filhos com recorte, moldura própria, clipboard, cursores, ícones, monitores, regiões e paths: o que o Qt pede ao Windows.
 

@@ -302,6 +302,8 @@ uint32_t window_dpi(wwin *w);
 void get_screen_app(wb_screen_info *si);
 LONG system_metric(int index, uint32_t dpi);
 void dpi_scale_changed(wwin *w, uint32_t scale);
+/* win_gl.c */
+void gl_window_destroyed(uint32_t hwnd);
 uint32_t now_ms(void);
 wwin *get_win(uint64_t h);
 wwin *top_of(wwin *w);

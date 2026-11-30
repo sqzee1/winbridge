@@ -210,6 +210,7 @@ NTSTATUS wb_NtUserDestroyWindow(HANDLE Window)
     w->drv = NULL;
     pthread_mutex_unlock(&win_lock);
     if (d && drv) drv->destroy(d);
+    gl_window_destroyed(h);
     return STATUS_SUCCESS;
 }
 

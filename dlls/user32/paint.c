@@ -95,7 +95,7 @@ USER HDC GetDCEx(HWND hwnd, HRGN clip, DWORD flags) { (void)clip; (void)flags; r
 USER HDC GetWindowDC(HWND hwnd) { return GetDC(hwnd); }    /* no non-client area in 7a */
 USER int ReleaseDC(HWND hwnd, HDC hdc) { (void)hwnd; return WbGdiReleaseDC(hdc); }
 
-USER HWND WindowFromDC(HDC hdc) { (void)hdc; return NULL; }
+USER HWND WindowFromDC(HDC hdc) { return WbGdiDCWindow(hdc); }
 
 /* ---------------- system colors ---------------- */
 

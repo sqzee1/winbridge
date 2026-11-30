@@ -1,0 +1,39 @@
+PASS  DescribePixelFormat: number of formats
+PASS  GetPixelFormat before SetPixelFormat: 0
+PASS  ChoosePixelFormat
+PASS  chosen format: window, OpenGL, double buffered
+PASS  chosen format: RGBA, 8 bits per color
+PASS  chosen format: depth 24, stencil 8
+PASS  SetPixelFormat
+PASS  GetPixelFormat: the format set
+PASS  SetPixelFormat again with another format fails
+PASS  wglGetProcAddress without a context: NULL
+PASS  wglCreateContext
+PASS  wglGetCurrentContext before wglMakeCurrent: NULL
+PASS  wglMakeCurrent
+PASS  wglGetCurrentContext, wglGetCurrentDC
+PASS  glGetString(GL_VERSION)
+PASS  glGetString(GL_RENDERER, GL_VENDOR)
+PASS  glClear red, glReadPixels
+PASS  glScissor: the bottom-left quadrant blue
+PASS  glGetFloatv(GL_COLOR_CLEAR_VALUE)
+PASS  glClearDepth(0.25), glGetDoublev
+PASS  glGetIntegerv(GL_VIEWPORT)
+PASS  glIsEnabled: a GLboolean result
+PASS  glGetError: none
+PASS  glEnable(bad): GL_INVALID_ENUM
+PASS  wglGetProcAddress(glGenBuffers, glDeleteBuffers)
+PASS  glGenBuffers
+PASS  wglGetProcAddress(unknown): NULL
+PASS  wglGetExtensionsStringARB: ARB_create_context, ARB_pixel_format
+PASS  wglChoosePixelFormatARB
+PASS  wglCreateContextAttribsARB 3.3 core
+PASS  wglMakeCurrent(core)
+PASS  core context: GL_MAJOR_VERSION >= 3, core profile
+PASS  wglMakeCurrent back to the first context
+PASS  SwapBuffers
+PASS  GetPixel after SwapBuffers: red top, blue bottom-left
+PASS  wglMakeCurrent(NULL, NULL)
+PASS  wglGetCurrentContext: NULL
+PASS  wglDeleteContext
+PASS  wglDeleteContext twice fails

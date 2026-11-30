@@ -641,6 +641,12 @@ HDC WbGdiGetDC(HWND hwnd, const RECT *paint)
     return gdi_alloc(o);
 }
 
+HWND WbGdiDCWindow(HDC hdc)
+{
+    gdiobj *o = gdi_get(hdc, OBJ_DC);
+    return o && !o->u.dc.memory ? o->u.dc.hwnd : NULL;
+}
+
 int WbGdiReleaseDC(HDC hdc)
 {
     gdiobj *o = gdi_get(hdc, OBJ_DC);

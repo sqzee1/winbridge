@@ -19,7 +19,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/server.c src/wbcore/server_client.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
-             src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c
+             src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -60,7 +60,8 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
              $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
-             $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe
+             $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe \
+             $(BUILD)/tests/gl_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -83,6 +84,14 @@ $(CMD_EXE): programs/cmd/cmd.c
 $(GEN)/.stamp: spec/ntsvc.spec tools/gen_ntsvc.py
 	$(PYTHON) tools/gen_ntsvc.py spec/ntsvc.spec $(GEN)
 	@touch $@
+
+# GL entry points (phase 7c-5): opengl32's thunks and the driver's table, from one spec
+GL_GEN_FILES := $(GEN)/gl_thunks.c $(GEN)/opengl32_gl.def $(GEN)/gl_host.c
+$(GEN)/.glstamp: spec/gl.spec tools/gen_gl.py
+	@mkdir -p $(GEN)
+	$(PYTHON) tools/gen_gl.py spec/gl.spec $(GEN)
+	@touch $@
+$(GL_GEN_FILES): $(GEN)/.glstamp
 $(GEN_FILES): $(GEN)/.stamp
 
 # ---- host
@@ -101,7 +110,7 @@ $(BUILD)/host/%.o: %.S
 WL_PROTO := /usr/share/wayland-protocols
 GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
             $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c
-GUI_SRCS := src/gui/wayland.c src/gui/text.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
+GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/egl.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
 GUI_PKGS := wayland-client wayland-cursor xkbcommon freetype2 fontconfig
 
 $(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
@@ -130,7 +139,7 @@ $(GEN)/fractional-scale-v1-protocol.c: $(WL_PROTO)/staging/fractional-scale/frac
 	@mkdir -p $(dir $@)
 	wayland-scanner private-code $< $@
 
-$(GUI_SO): $(GUI_SRCS) $(GUI_GEN) src/gui/gui.h include/wb/guiinfo.h
+$(GUI_SO): $(GUI_SRCS) $(GUI_GEN) $(GEN)/.glstamp src/gui/gui.h include/wb/guiinfo.h include/wb/glinfo.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -fPIC -shared -fvisibility=hidden -Wno-unused-parameter -Wno-missing-field-initializers -o $@ $(GUI_SRCS) \
 		$$(pkg-config --cflags --libs $(GUI_PKGS)) -lpthread
@@ -246,6 +255,25 @@ endef
 $(foreach d,$(SIMPLE_DLLS),$(eval $(call simple_dll,$(d))))
 SIMPLE_DLL_FILES := $(SIMPLE_DLLS:%=$(WINLIB)/%.dll)
 all: $(SIMPLE_DLL_FILES)
+
+# ---- opengl32.dll (phase 7c-5): wgl.c + the generated GL thunks; exports = opengl32.def + the GL 1.1 names
+OPENGL32 := $(WINLIB)/opengl32.dll
+OPENGL32_OBJS := $(BUILD)/pe/opengl32/wgl.o $(BUILD)/pe/opengl32/gl_thunks.o
+$(BUILD)/pe/opengl32/wgl.o: dlls/opengl32/wgl.c dlls/opengl32/glthunk.h include/wb/glinfo.h $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -Wno-cast-function-type -MMD -MP -c -o $@ $<
+$(BUILD)/pe/opengl32/gl_thunks.o: $(GEN)/gl_thunks.c dlls/opengl32/glthunk.h include/wb/glinfo.h $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -Idlls/opengl32 -c -o $@ $<
+$(GEN)/opengl32_all.def: dlls/opengl32/opengl32.def $(GEN)/opengl32_gl.def
+	cat $^ > $@
+$(OPENGL32): $(OPENGL32_OBJS) $(GEN)/opengl32_all.def $(LIB)/libuser32.a $(BASE_LIBS)
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libopengl32.a -o $@ $(OPENGL32_OBJS) $(GEN)/opengl32_all.def \
+		$(LIB)/libuser32.a $(BASE_LIBS)
+$(LIB)/libopengl32.a: $(OPENGL32)
+-include $(BUILD)/pe/opengl32/wgl.d
+all: $(OPENGL32)
 
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
@@ -382,3 +410,7 @@ clean:
 	rm -rf $(BUILD)
 
 -include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d) $(GDI32_OBJS:.o=.d) $(USER32_OBJS:.o=.d)
+
+$(BUILD)/tests/gl_basic.exe: tests/gl_basic.c $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a

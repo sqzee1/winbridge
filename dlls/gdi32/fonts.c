@@ -328,86 +328,47 @@ GDI DWORD SetLayout(HDC hdc, DWORD layout)
     return 0;
 }
 
-typedef struct {
-    WORD  nSize, nVersion;
-    DWORD dwFlags;
-    BYTE  iPixelType, cColorBits, cRedBits, cRedShift, cGreenBits, cGreenShift, cBlueBits, cBlueShift,
-          cAlphaBits, cAlphaShift, cAccumBits, cAccumRedBits, cAccumGreenBits, cAccumBlueBits, cAccumAlphaBits,
-          cDepthBits, cStencilBits, cAuxBuffers, iLayerType, bReserved;
-    DWORD dwLayerMask, dwVisibleMask, dwDamageMask;
-} PIXELFORMATDESCRIPTOR;
+/* ---------------- OpenGL pixel formats ----------------
+ * As on Windows, gdi32 hands these to opengl32.dll (dlls/opengl32/wgl.c),
+ * loaded on first use: the format of a window lives with the GL driver. */
 
-_Static_assert(sizeof(PIXELFORMATDESCRIPTOR) == 40, "PIXELFORMATDESCRIPTOR");
+typedef struct PIXELFORMATDESCRIPTOR PIXELFORMATDESCRIPTOR;
+void *LoadLibraryA(const char *name);
+void *GetProcAddress(void *module, const char *name);
 
-/* one OpenGL format: RGBA8, depth 24, stencil 8, double buffered (phase 7c-5 backs it with EGL) */
+static void *wgl_proc(const char *name)
+{
+    static void *opengl32;
+    if (!opengl32) opengl32 = LoadLibraryA("opengl32.dll");
+    return opengl32 ? GetProcAddress(opengl32, name) : NULL;
+}
+
 GDI int DescribePixelFormat(HDC hdc, int index, UINT size, PIXELFORMATDESCRIPTOR *pfd)
 {
-    (void)hdc;
-    if (!pfd) return 1;
-    if (index != 1 || size < sizeof *pfd) { SetLastError(ERROR_INVALID_PARAMETER); return 0; }
-    memset(pfd, 0, sizeof *pfd);
-    pfd->nSize = sizeof *pfd;
-    pfd->nVersion = 1;
-    pfd->dwFlags = 0x4 | 0x20 | 0x1 | 0x8000;        /* DRAW_TO_WINDOW | SUPPORT_OPENGL | DOUBLEBUFFER | SUPPORT_COMPOSITION */
-    pfd->iPixelType = 0;                             /* PFD_TYPE_RGBA */
-    pfd->cColorBits = 32;
-    pfd->cRedBits = 8;   pfd->cRedShift = 16;
-    pfd->cGreenBits = 8; pfd->cGreenShift = 8;
-    pfd->cBlueBits = 8;  pfd->cBlueShift = 0;
-    pfd->cAlphaBits = 8; pfd->cAlphaShift = 24;
-    pfd->cDepthBits = 24;
-    pfd->cStencilBits = 8;
-    return 1;
+    int (*f)(HDC, int, UINT, PIXELFORMATDESCRIPTOR *) = wgl_proc("wglDescribePixelFormat");
+    return f ? f(hdc, index, size, pfd) : 0;
 }
 
 GDI int ChoosePixelFormat(HDC hdc, const PIXELFORMATDESCRIPTOR *pfd)
 {
-    (void)hdc; (void)pfd;
-    return 1;
+    int (*f)(HDC, const PIXELFORMATDESCRIPTOR *) = wgl_proc("wglChoosePixelFormat");
+    return f ? f(hdc, pfd) : 0;
 }
-
-/* the format set on a window, keyed by HWND (a window keeps it for life) */
-#define MAX_PF_WINDOWS 64
-static struct { HWND hwnd; int format; } pf_windows[MAX_PF_WINDOWS];
 
 GDI BOOL SetPixelFormat(HDC hdc, int format, const PIXELFORMATDESCRIPTOR *pfd)
 {
-    (void)pfd;
-    gdiobj *dc = gdi_get(hdc, OBJ_DC);
-    if (!dc || format != 1) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    HWND hwnd = dc->u.dc.hwnd;
-    if (!hwnd) return TRUE;
-    gdi_lock();
-    int free_slot = -1;
-    for (int i = 0; i < MAX_PF_WINDOWS; i++) {
-        if (pf_windows[i].hwnd == hwnd) {
-            BOOL ok = pf_windows[i].format == format;   /* the format of a window cannot change */
-            gdi_unlock();
-            return ok;
-        }
-        if (!pf_windows[i].hwnd && free_slot < 0) free_slot = i;
-    }
-    if (free_slot >= 0) { pf_windows[free_slot].hwnd = hwnd; pf_windows[free_slot].format = format; }
-    gdi_unlock();
-    return free_slot >= 0;
+    BOOL (*f)(HDC, int, const PIXELFORMATDESCRIPTOR *) = wgl_proc("wglSetPixelFormat");
+    return f ? f(hdc, format, pfd) : FALSE;
 }
 
 GDI int GetPixelFormat(HDC hdc)
 {
-    gdiobj *dc = gdi_get(hdc, OBJ_DC);
-    if (!dc) return 0;
-    int r = 0;
-    gdi_lock();
-    for (int i = 0; i < MAX_PF_WINDOWS; i++)
-        if (dc->u.dc.hwnd && pf_windows[i].hwnd == dc->u.dc.hwnd) { r = pf_windows[i].format; break; }
-    gdi_unlock();
-    return r;
+    int (*f)(HDC) = wgl_proc("wglGetPixelFormat");
+    return f ? f(hdc) : 0;
 }
 
-/* no OpenGL yet (phase 7c-5): nothing can have rendered into the back buffer */
 GDI BOOL SwapBuffers(HDC hdc)
 {
-    (void)hdc;
-    SetLastError(ERROR_INVALID_FUNCTION);
-    return FALSE;
+    BOOL (*f)(HDC) = wgl_proc("wglSwapBuffers");
+    return f ? f(hdc) : FALSE;
 }

@@ -147,6 +147,7 @@ EXPORTS
     WidenPath
     WbGdiGetDC
     WbGdiReleaseDC
+    WbGdiDCWindow
     WbGdiBitmapBits
     WbGdiBlendBits
 ; ---- fonts, bitmaps, pixel formats (fonts.c) ----

@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include "wb/guiinfo.h"
 
-#define WB_GUI_VERSION 5
+#define WB_GUI_VERSION 6
 
 enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL, WB_PTR_HWHEEL };
 enum wb_button   { WB_BTN_LEFT = 1, WB_BTN_RIGHT, WB_BTN_MIDDLE, WB_BTN_X1, WB_BTN_X2 };
@@ -104,6 +104,10 @@ typedef struct {
     /* installed font families (v4): records of a flags byte (bit 0 monospace),
      * the UTF-8 family and a NUL; returns the bytes needed, < 0 on failure */
     int  (*font_list)(char *buf, int len);
+
+    /* NtWbUnixCall libraries the driver serves (v6): WB_UNIX_GL and WB_UNIX_EGL,
+     * see wb/glinfo.h and egl.c; returns 0 = ok */
+    int  (*unix_call)(uint32_t lib, uint32_t func, void *params);
 } wb_gui_driver;
 
 /* exported by winbridge-gui.so */

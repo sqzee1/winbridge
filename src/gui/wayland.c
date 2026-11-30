@@ -62,6 +62,7 @@ int wb_text_metrics(const wb_font_req *req, wb_font_metrics *out);
 int wb_text_extent(const wb_font_req *req, const uint32_t *text, int n, int *adv);
 int wb_text_render(const wb_font_req *req, const uint32_t *text, int n, uint8_t *bm, int w, int h);
 int wb_font_list(char *buf, int len);
+int wb_gui_unix_call(uint32_t lib, uint32_t func, void *params);   /* egl.c */
 
 #define MAX_BUFFERS 4
 
@@ -1162,7 +1163,7 @@ static const wb_gui_driver driver = {
     WB_GUI_VERSION, drv_init, drv_create, drv_destroy, drv_set_title, drv_show, drv_present, drv_screen_info,
     drv_move_popup, drv_set_cursor, drv_begin_move, drv_set_state, drv_set_decorations,
     drv_set_selection, drv_get_selection,
-    wb_text_metrics, wb_text_extent, wb_text_render, drv_configured, wb_font_list,
+    wb_text_metrics, wb_text_extent, wb_text_render, drv_configured, wb_font_list, wb_gui_unix_call,
 };
 
 __attribute__((visibility("default"))) const wb_gui_driver *wb_gui_driver_get(void)

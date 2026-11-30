@@ -134,3 +134,6 @@
 
 # ---- DPI (src/wbcore/win_dpi.c): process awareness, per-window DPI, scaled metrics; see WB_DPI_*
 111 impl  NtUserWbDpi(ULONG Op, ULONG_PTR Arg, PVOID Out)
+
+# ---- unix calls (src/wbcore/win_gl.c): PE code reaching host libraries; see include/wb/glinfo.h
+112 impl  NtWbUnixCall(ULONG Lib, ULONG Func, PVOID Params)
