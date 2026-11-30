@@ -17,7 +17,9 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
              src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/server.c src/wbcore/server_client.c \
-             src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c
+             src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
+             src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
+             src/wbcore/win_message.c src/wbcore/win_state.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 

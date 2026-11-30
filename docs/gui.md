@@ -17,8 +17,12 @@ Este documento descreve a 7a e, no fim, o que a 7b acrescentou.
    gdi32.dll  (PE)   objetos GDI (handles por processo), DCs, desenho BGRX, bitmaps, fontes
         | NtUser* / NtGdiWb* (spec/ntsvc.spec, serviços 62-95)
  winbridge (host)
-   src/wbcore/window.c   o "win32k": classes, árvore de janelas, filas por thread, timers,
-                         regiões de update, foco/ativação/captura, superfícies
+   src/wbcore/window.c   o "win32k": classes e árvore de janelas
+              win_core.c      estado, driver, z-order, regiões visíveis, filas
+              win_surface.c   superfícies, present, BeginPaint/EndPaint
+              win_input.c     eventos do display: configure, ponteiro, teclado, foco
+              win_message.c   post/send/get, timers
+              win_state.c     foco/ativação/captura, métricas, texto, clipboard
         | dlopen na primeira janela mostrada ou no primeiro pedido de texto
    winbridge-gui.so      src/gui/wayland.c (xdg_toplevel, wl_shm, ponteiro, teclado xkb)
                          src/gui/text.c    (fontconfig + FreeType)

@@ -1,0 +1,295 @@
+/* win_input.c - events from the display: configure, pointer, keys, focus
+ *
+ * The wb_gui_host callbacks run on the driver's event thread and only queue
+ * work; cursors, interactive move/size and TrackMouseEvent sit here too.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#define _GNU_SOURCE
+#include "win_private.h"
+
+static void h_configure(uint32_t hwnd, int width, int height, int flags)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd);
+    queue *q = w ? get_queue(w->tid, 1) : NULL;
+    if (q) {
+        entry e;
+        memset(&e, 0, sizeof e);
+        fill_msg(&e.m, hwnd, WM_NULL, 0, 0);
+        e.internal = INT_CONFIGURE;
+        e.a = width;
+        e.b = height;
+        e.c = flags;
+        push_entry(q, &e);
+    }
+    pthread_mutex_unlock(&win_lock);
+}
+
+/* the compositor placed a popup: x, y relative to its parent surface */
+static void h_popup_configure(uint32_t hwnd, int x, int y, int width, int height)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd), *p = w ? get_win(w->pop_parent) : NULL;
+    if (w && p) {
+        int cw = width > 0 ? width : client_w(w), ch = height > 0 ? height : client_h(w);
+        w->wr = (wb_rect){ p->wr.left + x, p->wr.top + y, p->wr.left + x + cw, p->wr.top + y + ch };
+    }
+    pthread_mutex_unlock(&win_lock);
+}
+
+/* the compositor dismissed a popup (its parent went away, or it decided so) */
+static void h_popup_done(uint32_t hwnd)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd);
+    if (w) post_win(w, WM_CANCELMODE, 0, 0);
+    pthread_mutex_unlock(&win_lock);
+}
+
+/* another client took the selection: the local clipboard is stale */
+static void h_selection_lost(void)
+{
+    pthread_mutex_lock(&win_lock);
+    for (int i = 0; i < cb.n; i++) free(cb.items[i].data);
+    cb.n = 0;
+    uint32_t old = cb.owner;
+    cb.owner = 0;
+    cb.foreign = 1;
+    cb.seq++;
+    wwin *o = get_win(old);
+    if (o) post_win(o, WM_DESTROYCLIPBOARD, 0, 0);
+    pthread_mutex_unlock(&win_lock);
+}
+
+static void h_close(uint32_t hwnd)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd);
+    if (w) send_notify(w, WM_CLOSE, 0, 0);
+    pthread_mutex_unlock(&win_lock);
+}
+
+uint64_t mk_flags(void)
+{
+    uint64_t f = 0;
+    if (keystate[VK_LBUTTON] & 0x80) f |= MK_LBUTTON;
+    if (keystate[VK_RBUTTON] & 0x80) f |= MK_RBUTTON;
+    if (keystate[VK_MBUTTON] & 0x80) f |= MK_MBUTTON;
+    if (keystate[VK_SHIFT] & 0x80)   f |= MK_SHIFT;
+    if (keystate[VK_CONTROL] & 0x80) f |= MK_CONTROL;
+    if (keystate[VK_XBUTTON1] & 0x80) f |= MK_XBUTTON1;
+    if (keystate[VK_XBUTTON2] & 0x80) f |= MK_XBUTTON2;
+    return f;
+}
+
+/* the pointer left the tracked window: WM_MOUSELEAVE, tracking ends */
+static void track_leave(void)
+{
+    wwin *t = get_win(track_hwnd);
+    if (t && (track_flags & TME_LEAVE)) post_win(t, (track_flags & TME_NONCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+    track_hwnd = 0;
+    track_flags = 0;
+}
+
+static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pressed, int wheel, uint32_t time)
+{
+    (void)time;
+    pthread_mutex_lock(&win_lock);
+    wwin *top = get_win(hwnd);
+    if (!top) { pthread_mutex_unlock(&win_lock); return; }
+    cursor_pos = (wb_point){ top->wr.left + x, top->wr.top + y };
+    wwin *hit = kind == WB_PTR_LEAVE ? NULL : hit_window(top, x, y, 0);
+    ptr_hwnd = hit ? hit->hwnd : 0;
+    if (kind == WB_PTR_LEAVE && hover_hwnd == hwnd) hover_hwnd = 0;
+    if (track_hwnd && track_hwnd != ptr_hwnd) track_leave();
+    if (track_hwnd && (kind == WB_PTR_MOTION || kind == WB_PTR_ENTER) &&
+        (abs(cursor_pos.x - hover_pt.x) > 2 || abs(cursor_pos.y - hover_pt.y) > 2)) {
+        hover_pt = cursor_pos;                       /* moved beyond SM_CXMOUSEHOVER: restart the hover delay */
+        clock_gettime(CLOCK_MONOTONIC, &hover_since);
+    }
+    wwin *w = get_win(capture_hwnd) ? get_win(capture_hwnd) : hit;
+    if (!w) { pthread_mutex_unlock(&win_lock); return; }
+    /* client coordinates of the target (the capture may be another window) */
+    int ox, oy;
+    screen_origin(w, &ox, &oy);
+    int cx = cursor_pos.x - ox, cy = cursor_pos.y - oy;
+    queue *q = get_queue(w->tid, 1);
+    if (!q) { pthread_mutex_unlock(&win_lock); return; }
+
+    switch (kind) {
+    case WB_PTR_ENTER:
+        hover_hwnd = hwnd;
+        __attribute__((fallthrough));
+    case WB_PTR_MOTION:
+        /* coalesce with an unread WM_MOUSEMOVE at the end of the queue */
+        if (q->n && q->posted[q->n - 1].m.message == WM_MOUSEMOVE && q->posted[q->n - 1].m.hwnd == w->hwnd &&
+            !q->posted[q->n - 1].internal) {
+            q->posted[q->n - 1].m.lparam = pack_pt(cx, cy);
+            q->posted[q->n - 1].m.wparam = mk_flags();
+            q->posted[q->n - 1].m.pt = cursor_pos;
+            wake(q);
+        } else {
+            post_to(q, w->hwnd, WM_MOUSEMOVE, mk_flags(), pack_pt(cx, cy));
+        }
+        break;
+    case WB_PTR_LEAVE:
+        if (hover_hwnd == hwnd) hover_hwnd = 0;
+        break;
+    case WB_PTR_BUTTON: {
+        static const uint32_t down[] = { 0, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_XBUTTONDOWN };
+        static const uint32_t vks[] = { 0, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
+        if (button < 1 || button > 5) break;
+        if (pressed) keystate[vks[button]] |= 0x80; else keystate[vks[button]] &= (uint8_t)~0x80;
+        if (track_hwnd) { hover_pt = cursor_pos; clock_gettime(CLOCK_MONOTONIC, &hover_since); }
+        uint32_t msg = down[button] + (pressed ? 0 : 1);
+        uint64_t xb = button == WB_BTN_X1 ? 1u << 16 : button == WB_BTN_X2 ? 2u << 16 : 0;   /* XBUTTON1/2 in HIWORD */
+        if (pressed) {
+            uint32_t t = now_ms();
+            int dbl = (w->cls && (w->cls->style & CS_DBLCLKS)) && last_click_hwnd == w->hwnd && last_click_msg == msg &&
+                      t - last_click_time <= 500 && abs(cursor_pos.x - last_click_pt.x) <= 2 && abs(cursor_pos.y - last_click_pt.y) <= 2;
+            last_click_time = t;
+            last_click_hwnd = w->hwnd;
+            last_click_msg = msg;
+            last_click_pt = cursor_pos;
+            if (dbl) { msg += 2; last_click_hwnd = 0; }
+        }
+        post_to(q, w->hwnd, msg, mk_flags() | xb, pack_pt(cx, cy));
+        break;
+    }
+    case WB_PTR_WHEEL:
+    case WB_PTR_HWHEEL:
+        /* to the window under the pointer (Windows 10+ default), user32 bubbles it up */
+        post_to(q, w->hwnd, kind == WB_PTR_WHEEL ? WM_MOUSEWHEEL : WM_MOUSEHWHEEL,
+                ((uint64_t)(uint16_t)(int16_t)wheel << 16) | mk_flags(), pack_pt(cursor_pos.x, cursor_pos.y));
+        break;
+    }
+    pthread_mutex_unlock(&win_lock);
+}
+
+static void h_key(uint32_t hwnd, uint32_t vk, uint32_t scan, int pressed, int repeat, uint32_t ch, uint32_t time)
+{
+    (void)time;
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(focus_hwnd);
+    if (!w || top_of(w) != get_win(hwnd)) w = get_win(hwnd);
+    queue *q = w ? get_queue(w->tid, 1) : NULL;
+    if (!q) { pthread_mutex_unlock(&win_lock); return; }
+    int was_down = (keystate[vk] & 0x80) != 0;
+    if (pressed) {
+        if (!was_down) keystate[vk] ^= 1;              /* toggle state (Caps Lock & co) */
+        keystate[vk] |= 0x80;
+    } else {
+        keystate[vk] &= (uint8_t)~0x80;
+    }
+    int alt = (keystate[VK_MENU] & 0x80) != 0;
+    int sys = (alt && !(keystate[VK_CONTROL] & 0x80)) || vk == VK_F10 || (vk == VK_MENU);
+    uint32_t msg = pressed ? (sys ? WM_SYSKEYDOWN : WM_KEYDOWN) : (sys ? WM_SYSKEYUP : WM_KEYUP);
+    uint64_t lp = 1 | ((uint64_t)(scan & 0xFF) << 16) | ((scan & 0x100) ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) |
+                  ((pressed ? (was_down || repeat) : 1) ? 1u << 30 : 0) | (pressed ? 0 : 1u << 31);
+    entry e;
+    memset(&e, 0, sizeof e);
+    fill_msg(&e.m, w->hwnd, msg, vk, lp);
+    if (pressed && ch) {
+        keychar *k = &q->chars[q->nchar++ % 16];
+        k->time = e.m.time;
+        k->lparam = (uint32_t)lp;
+        k->vk = vk;
+        k->ch = ch;
+    }
+    push_entry(q, &e);
+    pthread_mutex_unlock(&win_lock);
+}
+
+static void h_focus(uint32_t hwnd, int gained)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd);
+    queue *q = w ? get_queue(w->tid, 1) : NULL;
+    if (q) {
+        entry e;
+        memset(&e, 0, sizeof e);
+        fill_msg(&e.m, hwnd, WM_NULL, 0, 0);
+        e.internal = INT_FOCUS;
+        e.a = gained;
+        push_entry(q, &e);
+    }
+    if (!gained) memset(keystate, 0, sizeof keystate);   /* keys released elsewhere are never reported */
+    pthread_mutex_unlock(&win_lock);
+}
+
+const wb_gui_host host_callbacks = {
+    h_configure, h_close, h_pointer, h_key, h_focus, h_popup_configure, h_popup_done, h_selection_lost,
+};
+
+NTSTATUS wb_NtUserWbSetCursor(PVOID Cursor)
+{
+    wb_cursor c;
+    if (Cursor) memcpy(&c, Cursor, sizeof c);
+    else memset(&c, 0, sizeof c);
+    pthread_mutex_lock(&win_lock);
+    int same = c.id && c.id == cursor_id;
+    cursor_id = c.id;
+    int ok = display_state > 0;
+    pthread_mutex_unlock(&win_lock);
+    if (!same && ok) drv->set_cursor(&c);   /* the driver copies the pixels before returning */
+    return STATUS_SUCCESS;
+}
+
+/* interactive move (Edges 0) or resize (xdg resize edges) driven by the compositor */
+NTSTATUS wb_NtUserWbBeginMoveSize(HANDLE Window, ULONG Edges)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = top_of(get_win((uint64_t)Window));
+    void *d = w && w->drv_shown && w->drv_kind != WB_SURF_POPUP ? w->drv : NULL;
+    if (w) {
+        keystate[VK_LBUTTON] &= (uint8_t)~0x80;   /* the compositor eats the release */
+        capture_hwnd = 0;
+    }
+    pthread_mutex_unlock(&win_lock);
+    if (!w) return STATUS_INVALID_HANDLE;
+    if (d && drv) drv->begin_move(d, (int)Edges);
+    return STATUS_SUCCESS;
+}
+
+typedef struct { uint32_t cbSize, dwFlags; uint64_t hwndTrack; uint32_t dwHoverTime, pad; } w_trackmouseevent;
+_Static_assert(sizeof(w_trackmouseevent) == 24, "TRACKMOUSEEVENT");
+
+NTSTATUS wb_NtUserWbTrackMouseEvent(PVOID Tme)
+{
+    w_trackmouseevent *t = Tme;
+    if (!t) return STATUS_ACCESS_VIOLATION;
+    if (t->cbSize != sizeof *t) return STATUS_INVALID_PARAMETER;
+    pthread_mutex_lock(&win_lock);
+    NTSTATUS st = STATUS_SUCCESS;
+    if (t->dwFlags & TME_QUERY) {
+        t->dwFlags = track_flags;
+        t->hwndTrack = track_hwnd;
+        t->dwHoverTime = track_hover_ms;
+    } else if (t->dwFlags & TME_CANCEL) {
+        if (track_hwnd == t->hwndTrack) {
+            track_flags &= ~(t->dwFlags & (TME_HOVER | TME_LEAVE));
+            if (!(track_flags & (TME_HOVER | TME_LEAVE))) { track_hwnd = 0; track_flags = 0; }
+        }
+    } else {
+        wwin *w = get_win(t->hwndTrack);
+        if (!w) st = STATUS_INVALID_HANDLE;
+        else if (ptr_hwnd != w->hwnd) {
+            /* not under the pointer: leave right away */
+            if (t->dwFlags & TME_LEAVE) post_win(w, (t->dwFlags & TME_NONCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+        } else {
+            if (track_hwnd != w->hwnd) track_flags = 0;
+            track_hwnd = w->hwnd;
+            track_flags |= t->dwFlags & (TME_HOVER | TME_LEAVE | TME_NONCLIENT);
+            if (t->dwFlags & TME_HOVER) {
+                track_hover_ms = t->dwHoverTime == 0xFFFFFFFFu || !t->dwHoverTime ? 400 : t->dwHoverTime;
+                hover_pt = cursor_pos;
+                clock_gettime(CLOCK_MONOTONIC, &hover_since);
+                queue *q = get_queue(w->tid, 0);
+                if (q) wake(q);
+            }
+        }
+    }
+    pthread_mutex_unlock(&win_lock);
+    return st;
+}

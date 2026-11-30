@@ -1,0 +1,234 @@
+/* win_surface.c - top-level pixels: surfaces, presenting, painting
+ *
+ * A top-level's frame waits for the last EndPaint of its tree, so the
+ * parent's background never shows on screen without its children.
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+#define _GNU_SOURCE
+#include "win_private.h"
+
+int surface_resize(wwin *w, int cw, int ch)
+{
+    if (cw < 1) cw = 1;
+    if (ch < 1) ch = 1;
+    wb_surface *s = w->surf;
+    if (!s) {
+        s = calloc(1, sizeof *s);
+        if (!s) return -1;
+        w->surf = s;
+    }
+    if (s->bits && s->width == cw && s->height == ch) return 0;
+    size_t size = (size_t)cw * ch * 4;
+    uint32_t *bits = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (bits == MAP_FAILED) return -1;
+    for (size_t i = 0; i < (size_t)cw * ch; i++) bits[i] = 0xFFFFFFFF;
+    if (s->bits) {
+        int cpw = s->width < cw ? s->width : cw, cph = s->height < ch ? s->height : ch;
+        for (int y = 0; y < cph; y++) memcpy(bits + (size_t)y * cw, s->bits + (size_t)y * s->stride, (size_t)cpw * 4);
+        if (w->old_bits) munmap(w->old_bits, w->old_size);    /* two resizes ago: nobody draws there now */
+        w->old_bits = s->bits;
+        w->old_size = w->bits_size;
+    }
+    s->bits = bits;
+    s->width = cw;
+    s->height = ch;
+    s->stride = cw;
+    s->dirty = (wb_rect){ 0, 0, cw, ch };
+    s->generation++;
+    w->bits_size = size;
+    return 0;
+}
+
+typedef struct { void *drv; const uint32_t *bits; int stride, w, h; wb_rect r; int use_fx; wb_present_fx fx; } present_job;
+
+/* a visible window of top's tree still waits for WM_PAINT: presenting now would show
+ * the parent's background where the children have not drawn yet (flicker on resize) */
+static int tree_paint_pending(wwin *top)
+{
+    if (!top->visible) return 0;
+    if (top->has_update) return 1;
+    for (int i = 1; i < win_hi; i++) {
+        wwin *c = windows[i];
+        if (!c || !c->used || !c->has_update || !c->visible || !(c->style & WS_CHILD)) continue;
+        wwin *p = c;
+        while (p && (p->style & WS_CHILD) && p->visible) p = get_win(p->parent);
+        if (p == top) return 1;
+    }
+    return 0;
+}
+
+/* take the dirty rectangle of w for presenting; lock held */
+static int take_present(wwin *w, present_job *j)
+{
+    wb_surface *s = w->surf;
+    if (!s || !w->drv || !w->drv_shown || rect_empty(&s->dirty)) return 0;
+    if (tree_paint_pending(w)) {                  /* the tree's last EndPaint presents */
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        if (!w->defer_ms) w->defer_ms = ms;
+        if (ms - w->defer_ms < 100) return 0;     /* an app that never paints still shows up */
+    }
+    w->defer_ms = 0;
+    wb_rect full = { 0, 0, s->width, s->height }, d;
+    if (!rect_intersect(&d, &s->dirty, &full)) { s->dirty = (wb_rect){ 0, 0, 0, 0 }; return 0; }
+    j->drv = w->drv;
+    j->bits = s->bits;
+    j->stride = s->stride;
+    j->w = s->width;
+    j->h = s->height;
+    j->r = d;
+    j->use_fx = (w->lflags & WB_LAYERED_ON) != 0;
+    if (j->use_fx) {
+        j->fx.per_pixel = (w->lflags & WB_LAYERED_PIXEL) != 0;
+        j->fx.use_key = (w->lflags & WB_LAYERED_KEY) != 0;
+        j->fx.key = w->lkey;
+        j->fx.const_alpha = (w->lflags & WB_LAYERED_ALPHA) ? (int)w->lalpha : 255;
+    }
+    s->dirty = (wb_rect){ 0, 0, 0, 0 };
+    return 1;
+}
+
+static void do_present(const present_job *j)
+{
+    if (drv) drv->present(j->drv, j->bits, j->stride, j->w, j->h, j->r.left, j->r.top,
+                          j->r.right - j->r.left, j->r.bottom - j->r.top, j->use_fx ? &j->fx : NULL);
+}
+
+/* present every dirty top-level window of a thread; call without the lock */
+void flush_thread(uint32_t tid)
+{
+    present_job jobs[16];
+    int n = 0;
+    pthread_mutex_lock(&win_lock);
+    for (int i = 1; i < win_hi && n < 16; i++) {
+        wwin *w = windows[i];
+        if (w && w->used && w->tid == tid && w->surf && take_present(w, &jobs[n])) n++;
+    }
+    pthread_mutex_unlock(&win_lock);
+    for (int i = 0; i < n; i++) do_present(&jobs[i]);
+}
+
+
+NTSTATUS wb_NtUserInvalidateRect(HANDLE Window, PVOID Rect, ULONG Erase)
+{
+    pthread_mutex_lock(&win_lock);
+    NTSTATUS st = STATUS_SUCCESS;
+    int all = !Window;                     /* NULL: every window (of the process, here) */
+    for (int i = 1; i < win_hi; i++) {
+        wwin *w = windows[i];
+        if (!w || !w->used || (!all && w->hwnd != (uint64_t)Window)) continue;
+        invalidate(w, all ? NULL : (const wb_rect *)Rect, Erase != 0);
+    }
+    if (!all && !get_win((uint64_t)Window)) st = STATUS_INVALID_HANDLE;
+    pthread_mutex_unlock(&win_lock);
+    return st;
+}
+
+NTSTATUS wb_NtUserValidateRect(HANDLE Window, PVOID Rect)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    const wb_rect *r = Rect;
+    /* bounding-rectangle update regions: validating a part that covers it clears it */
+    if (!r || (r->left <= w->update.left && r->top <= w->update.top && r->right >= w->update.right && r->bottom >= w->update.bottom)) {
+        w->has_update = 0;
+        w->erase = 0;
+        w->update = (wb_rect){ 0, 0, 0, 0 };
+    }
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserBeginPaint(HANDLE Window, PVOID PaintStruct)
+{
+    w_paintstruct *ps = PaintStruct;
+    if (!ps) return STATUS_ACCESS_VIOLATION;
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    memset(ps, 0, sizeof *ps);
+    ps->fErase = w->erase;
+    ps->rcPaint = w->has_update ? w->update : (wb_rect){ 0, 0, 0, 0 };
+    w->has_update = 0;
+    w->erase = 0;
+    w->update = (wb_rect){ 0, 0, 0, 0 };
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserGetUpdateRect(HANDLE Window, PVOID Rect, PULONG NonEmpty)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    wb_rect r = w->has_update ? w->update : (wb_rect){ 0, 0, 0, 0 };
+    int ne = w->has_update;
+    pthread_mutex_unlock(&win_lock);
+    if (Rect) memcpy(Rect, &r, sizeof r);
+    if (NonEmpty) *NonEmpty = (ULONG)ne;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserGetSurface(HANDLE Window, PVOID Info)
+{
+    wb_surface_info *si = Info;
+    if (!si) return STATUS_ACCESS_VIOLATION;
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    wwin *top = top_of(w);
+    memset(si, 0, sizeof *si);
+    if (top && top->surf) {
+        int ox, oy;
+        origin_in_top(w, &ox, &oy);
+        si->surface = top->surf;
+        si->org_x = ox;
+        si->org_y = oy;
+        wb_rect full = { 0, 0, top->surf->width, top->surf->height };
+        int n = really_visible(w) ? vis_region(w, si->clips, WB_MAX_CLIP) : 0;
+        if (n < 0) {
+            /* too fragmented: the bounding box of the client area (may paint over siblings) */
+            wb_rect c = { ox, oy, ox + client_w(w), oy + client_h(w) };
+            n = rect_intersect(&si->clips[0], &c, &full);
+        }
+        int k = 0;
+        for (int i = 0; i < n; i++) if (rect_intersect(&si->clips[k], &si->clips[i], &full)) k++;
+        si->nclip = (uint32_t)k;
+        si->clip = wbr_box(si->clips, k);
+    }
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserFlushSurface(HANDLE Window)
+{
+    present_job j;
+    int have = 0;
+    pthread_mutex_lock(&win_lock);
+    wwin *w = top_of(get_win((uint64_t)Window));
+    if (w) have = take_present(w, &j);
+    pthread_mutex_unlock(&win_lock);
+    if (!w) return STATUS_INVALID_HANDLE;
+    if (have) do_present(&j);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserWbSetLayered(HANDLE Window, ULONG Flags, ULONG Key, ULONG Alpha)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    w->lflags = Flags;
+    /* COLORREF 0x00BBGGRR -> pixel 0x00RRGGBB */
+    w->lkey = ((Key & 0xFF) << 16) | (Key & 0xFF00) | ((Key >> 16) & 0xFF);
+    w->lalpha = Alpha > 255 ? 255 : Alpha;
+    if (w->surf) {
+        w->surf->alpha = (Flags & WB_LAYERED_ON) && (Flags & WB_LAYERED_PIXEL);
+        w->surf->dirty = (wb_rect){ 0, 0, w->surf->width, w->surf->height };
+    }
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
