@@ -146,7 +146,26 @@ typedef struct {
     int32_t  scale;            /* integer output scale */
     int32_t  phys_w_mm, phys_h_mm;
     char     name[64];         /* output model */
+    int32_t  scale120;         /* fractional scale in 120ths (0: use scale) */
 } wb_screen_info;
+
+/* NtUserWbDpi operations (src/wbcore/win_dpi.c) */
+#define WB_DPI_GET_PROCESS 0   /* Out: wb_dpi_info */
+#define WB_DPI_SET_PROCESS 1   /* Arg: awareness | WB_DPIF_* << 8; STATUS_ACCESS_DENIED once set */
+#define WB_DPI_WINDOW      2   /* Arg: HWND; Out: ULONG dpi */
+#define WB_DPI_MONITOR     3   /* Arg: monitor; Out: ULONG effective dpi */
+#define WB_DPI_METRIC      4   /* Arg: index | dpi << 16 (0: system dpi); Out: LONG */
+#define WB_DPI_TEST_SCALE  5   /* Arg: scale in 120ths; no display only (tests) */
+
+#define WB_DPIF_SET        0x1 /* set explicitly (manifest or API) */
+#define WB_DPIF_V2         0x2 /* per monitor v2 */
+#define WB_DPIF_GDISCALED  0x4 /* unaware, GDI scaled */
+
+typedef struct {
+    int32_t  awareness;        /* DPI_AWARENESS: 0 unaware, 1 system, 2 per monitor */
+    uint32_t flags;            /* WB_DPIF_* */
+    uint32_t system_dpi;       /* what an unaware process sees: 96 */
+} wb_dpi_info;
 
 /* window handles: the desktop and the first window */
 #define WB_HWND_DESKTOP  0x10010u

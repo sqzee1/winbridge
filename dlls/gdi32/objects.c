@@ -1034,8 +1034,11 @@ GDI int GetDeviceCaps(HDC hdc, int index)
     case 14:  return 1;                     /* PLANES */
     case 24:  return -1;                    /* NUMCOLORS */
     case 38:  return 0x7E99;                /* RASTERCAPS: BITBLT, BANDING, SCALING, BITMAP64, DI_BITMAP, DIBTODEV, BIGFONT, STRETCHBLT, STRETCHDIB */
-    case 88:  return 96;                    /* LOGPIXELSX */
-    case 90:  return 96;                    /* LOGPIXELSY */
+    case 88:                                /* LOGPIXELSX */
+    case 90: {                              /* LOGPIXELSY: the system DPI */
+        wb_dpi_info i;
+        return NT_SUCCESS(NtUserWbDpi(WB_DPI_GET_PROCESS, 0, &i)) ? (int)i.system_dpi : 96;
+    }
     case 104: return 0;                     /* SIZEPALETTE */
     case 108: return 24;                    /* COLORRES */
     case 116: return 60;                    /* VREFRESH */

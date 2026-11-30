@@ -8,6 +8,7 @@ EXPORTS
     AllowSetForegroundWindow
     AppendMenuA
     AppendMenuW
+    AreDpiAwarenessContextsEqual
     BeginPaint
     BringWindowToTop
     CallNextHookEx
@@ -63,6 +64,7 @@ EXPORTS
     DrawTextW
     EmptyClipboard
     EnableMenuItem
+    EnableNonClientDpiScaling
     EnableWindow
     EndMenu
     EndPaint
@@ -90,6 +92,7 @@ EXPORTS
     GetActiveWindow
     GetAncestor
     GetAsyncKeyState
+    GetAwarenessFromDpiAwarenessContext
     GetCapture
     GetCaretBlinkTime
     GetClassInfoA
@@ -117,8 +120,10 @@ EXPORTS
     GetDesktopWindow
     GetDlgCtrlID
     GetDoubleClickTime
+    GetDpiAwarenessContextForProcess
     GetDpiForSystem
     GetDpiForWindow
+    GetDpiFromDpiAwarenessContext
     GetFocus
     GetForegroundWindow
     GetIconInfo
@@ -148,14 +153,17 @@ EXPORTS
     GetQueueStatus
     GetSysColor
     GetSysColorBrush
+    GetSystemDpiForProcess
     GetSystemMenu
     GetSystemMetrics
     GetSystemMetricsForDpi
+    GetThreadDpiAwarenessContext
     GetTopWindow
     GetUpdateRect
     GetUpdateRgn
     GetWindow
     GetWindowDC
+    GetWindowDpiAwarenessContext
     GetWindowLongA
     GetWindowLongPtrA
     GetWindowLongPtrW
@@ -188,6 +196,7 @@ EXPORTS
     IsIconic
     IsProcessDPIAware
     IsRectEmpty
+    IsValidDpiAwarenessContext
     IsWindow
     IsWindowEnabled
     IsWindowUnicode
@@ -200,6 +209,8 @@ EXPORTS
     LoadIconW
     LoadImageA
     LoadImageW
+    LogicalToPhysicalPoint
+    LogicalToPhysicalPointForPerMonitorDPI
     MapVirtualKeyA
     MapVirtualKeyW
     MapWindowPoints
@@ -219,6 +230,8 @@ EXPORTS
     OpenClipboard
     PeekMessageA
     PeekMessageW
+    PhysicalToLogicalPoint
+    PhysicalToLogicalPointForPerMonitorDPI
     PostMessageA
     PostMessageW
     PostQuitMessage
@@ -278,6 +291,7 @@ EXPORTS
     SetRectEmpty
     SetSysColors
     SetSystemCursor
+    SetThreadDpiAwarenessContext
     SetTimer
     SetWindowLongA
     SetWindowLongPtrA
@@ -296,6 +310,7 @@ EXPORTS
     ShowWindowAsync
     SubtractRect
     SystemParametersInfoA
+    SystemParametersInfoForDpi
     SystemParametersInfoW
     TrackMouseEvent
     TrackPopupMenu

@@ -162,6 +162,8 @@ NTDLL_API NTSTATUS RtlExpandEnvironmentStrings_U(PVOID env, const UNICODE_STRING
 NTDLL_API NTSTATUS LdrLoadDll(const WCHAR *SearchPath, PULONG Flags, const UNICODE_STRING *Name, PVOID *Base);
 NTDLL_API NTSTATUS LdrUnloadDll(PVOID Base);
 NTDLL_API NTSTATUS LdrGetDllHandle(const WCHAR *SearchPath, PULONG Flags, const UNICODE_STRING *Name, PVOID *Base);
+NTDLL_API NTSTATUS LdrFindResource_U(PVOID Base, const ULONG_PTR *Path, ULONG Level, PVOID *Entry);
+NTDLL_API NTSTATUS LdrAccessResource(PVOID Base, PVOID Entry, PVOID *Ptr, PULONG Size);
 NTDLL_API NTSTATUS LdrGetProcedureAddress(PVOID Base, const ANSI_STRING *Name, ULONG Ordinal, PVOID *Address);
 NTDLL_API NTSTATUS LdrDisableThreadCalloutsForDll(PVOID Base);
 NTDLL_API NTSTATUS LdrFindEntryForAddress(PVOID Address, LDR_DATA_TABLE_ENTRY **Entry);

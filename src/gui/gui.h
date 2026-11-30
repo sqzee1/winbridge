@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include "wb/guiinfo.h"
 
-#define WB_GUI_VERSION 4
+#define WB_GUI_VERSION 5
 
 enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL, WB_PTR_HWHEEL };
 enum wb_button   { WB_BTN_LEFT = 1, WB_BTN_RIGHT, WB_BTN_MIDDLE, WB_BTN_X1, WB_BTN_X2 };
@@ -43,6 +43,8 @@ typedef struct {
     void (*popup_done)(uint32_t win);
     /* another client took the selection (clipboard) */
     void (*selection_lost)(void);
+    /* the compositor's preferred scale for a surface changed, in 120ths (v5) */
+    void (*scale)(uint32_t win, int scale120);
 } wb_gui_host;
 
 enum { WB_SURF_TOPLEVEL = 0, WB_SURF_POPUP, WB_SURF_TRANSIENT };
@@ -52,6 +54,7 @@ typedef struct {
     void    *parent;           /* popup / transient: the parent driver surface */
     int      x, y;             /* popup: position relative to the parent surface */
     int      decorations;      /* toplevel: ask for server-side decorations */
+    int      scale120;         /* the render scale of the first present (v5) */
 } wb_surf_opts;
 
 /* layered windows: how present() turns pixels into an ARGB buffer */
@@ -70,9 +73,11 @@ typedef struct {
     void (*set_title)(void *surf, const char *title);
     void (*show)(void *surf, int visible);
     /* copy the dirty rectangle of a full-size BGRX frame to the screen;
-     * size changes come with a new width/height; fx NULL = opaque */
+     * size changes come with a new width/height; fx NULL = opaque; scale120:
+     * the scale the pixels are drawn at (120 = 1:1 with surface units, v5).
+     * Input and configure sizes come back in these pixels. */
     void (*present)(void *surf, const uint32_t *pixels, int stride_px, int width, int height,
-                    int dx, int dy, int dw, int dh, const wb_present_fx *fx);
+                    int dx, int dy, int dw, int dh, const wb_present_fx *fx, int scale120);
     void (*screen_info)(wb_screen_info *out);
     /* popups: new position relative to the parent surface */
     void (*move_popup)(void *surf, int x, int y, int width, int height);

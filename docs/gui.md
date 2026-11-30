@@ -111,7 +111,7 @@ Os itens marcados com (7b) foram resolvidos na 7b; veja a seção seguinte.
 - (7b) **Sem área não-cliente.** O compositor desenha a moldura, ou ninguém desenha; client = window e `AdjustWindowRect` não muda o retângulo.
 - (7b) **Janelas filhas.** Desenham na superfície do top-level sem recorte contra as irmãs e não recebem mouse próprio. Isso fica para a 7b.
 - (7b) **Regiões são retângulos** (bounding box).
-- **Fixos:** DPI fixo em 96 (7c). Cursores e ícones eram placeholders (7b).
+- **Fixos:** DPI fixo em 96 (resolvido na 7c-4). Cursores e ícones eram placeholders (7b).
 - **`MessageBox`** escreve no stderr e devolve o primeiro botão; os diálogos reais chegam na 7d.
 - (7b) **`SetParent`** é stub.
 
@@ -171,7 +171,7 @@ O Qt desenha tudo sozinho: o que ele pede ao Windows é janela, recorte, mouse, 
 
 - World transform só com translação; sem escala nem rotação.
 - Clipboard só texto; sem imagens nem drag and drop.
-- Um monitor; DPI fixo em 96 (7c).
+- Um monitor; DPI fixo em 96 (DPI resolvido na 7c-4).
 - Menus, diálogos de template, controles padrão e recursos: 7d.
 
 ## 7c: Qt real (Roblox Studio)
@@ -192,6 +192,21 @@ A 7c roda o Qt 5.15 que vem com o Studio, sem toolchain MSVC: os testes em C cha
 - **Referência.** A saída esperada de `qt_core` e `qt_hello` foi gravada rodando o mesmo `.exe` no Windows nativo, com `WBTEST_STUDIO` apontando para a pasta do Studio.
 - **Falta.** O Qt tenta carregar o `dwrite.dll` e, como ele não existe, cai no motor de fontes GDI. O DirectWrite fica para depois.
 
+### 7c-4: DPI
+
+O Studio declara `PerMonitorV2` no manifesto. A awareness do processo fica no host (`src/wbcore/win_dpi.c`, serviço `NtUserWbDpi`); o user32 só traduz a API.
+
+- **Escalas em 120 avos**, como no `wp_fractional_scale_v1`: 120 = 100 %, 180 = 150 %. DPI = 96 × escala / 120.
+- **Awareness**, definida uma vez (manifesto, `SetProcessDpiAwarenessContext`, `SetProcessDPIAware`, `SetProcessDpiAwareness` do shcore; a segunda tentativa dá `ERROR_ACCESS_DENIED`/`E_ACCESSDENIED`):
+  - *unaware*: tudo a 96 DPI. A tela aparece em pixels de 96 DPI (1920x1080 a 150 % vira 1280x720) e o compositor estica a janela, como o Windows estica o bitmap.
+  - *system*: tudo no DPI do sistema, a escala da saída principal travada na primeira consulta.
+  - *per monitor* (v1 e v2): cada top-level no DPI da sua saída. Na troca de escala, v2 recebe `WM_GETDPISCALEDSIZE` e todos recebem `WM_DPICHANGED` com o retângulo sugerido (canto superior esquerdo fixo, tamanho escalado). As mensagens vão como notificações assíncronas, então o tamanho devolvido pelo `WM_GETDPISCALEDSIZE` não muda o retângulo sugerido.
+- **Manifesto.** No attach do user32, `<dpiAwareness>` (lista separada por vírgulas, vale o primeiro valor conhecido) e, se ele faltar, `<dpiAware>` (`true`, `true/pm`, `per monitor`), lidos do `RT_MANIFEST` 1 do exe. Para isso vieram `LdrFindResource_U`/`LdrAccessResource` no ntdll e `FindResource`/`LoadResource`/`LockResource`/`SizeofResource` no kernel32.
+- **Contextos.** Entram os pseudo-handles documentados (-1 a -5); `Get*DpiAwarenessContext` devolve os valores reais do Windows 10 (`0x6010`, `dpi << 8 | 0x11`, `0x12`, `0x22`, `0x40006010`). O contexto por thread só é guardado, não muda o comportamento.
+- **Métricas.** `GetSystemMetrics` escala no DPI do sistema as métricas que dependem de DPI (barras de rolagem, legenda, menu, ícones, bordas); `GetSystemMetricsForDpi` e `SystemParametersInfoForDpi` em qualquer DPI. `SPI_GETNONCLIENTMETRICS` segue o DPI do sistema (Segoe UI -18 a 144 DPI). `GetDeviceCaps(LOGPIXELSX/Y)` = DPI do sistema. No shcore, `GetDpiForMonitor` (efetivo para todos os tipos) e `GetScaleFactorForMonitor`.
+- **Driver (`WB_GUI_VERSION` 5).** Cada `present` leva a escala de renderização da janela. Com `wp_viewporter` o buffer é mostrado em tamanho × 120 / escala unidades de superfície; sem ele, só escalas inteiras (`wl_surface.set_buffer_scale`). Ponteiro, configure e popups são convertidos para os pixels da janela no driver. A escala preferida vem do `wp_fractional_scale_v1` (ou da escala inteira da saída, no `wl_surface.enter`) e chega ao host pelo callback `scale`, que dispara o `WM_DPICHANGED`.
+- **Limites.** Uma saída só: `GetDpiForMonitor` usa a principal, e um app *system aware* que pergunta antes da primeira janela pega a escala inteira da saída (o `wp_fractional_scale_v1` só fala depois que a superfície aparece). Popups usam a escala da saída principal. O WSLg tem `wp_viewporter` mas não `wp_fractional_scale_v1` e roda a 100 %, então o caminho escalado só foi exercitado sem display (`dpi_basic`).
+
 ## Testes
 
 - **Suíte automática.** `tests/gui_basic.c` tem 86 checks e roda dentro do `make test` com `WB_NO_DISPLAY=1`: sem display, mas com FreeType. Cobre:
@@ -204,6 +219,7 @@ A 7c roda o Qt 5.15 que vem com o Studio, sem toolchain MSVC: os testes em C cha
   - janelas ANSI, `wsprintf`, `RegisterWindowMessage`
   - ordem da destruição
 - **Suíte da 7b.** `tests/gui_qtlike.c` tem 70 checks, também no `make test`. Cobre regiões, clip em lista (com conferência de pixels), `ALTERNATE`/`WINDING`, paths, `RoundRect`, world transform, hit-test não-cliente (`HTCLOSE` vira `WM_CLOSE`), cursores e ícones, z-order, props, hooks, monitores, `dwmapi`/`uxtheme`, clipboard, clip com mais de 64 bandas e DIB section bottom-up.
+- **DPI (7c-4).** `tests/dpi_basic.c` tem 38 checks e roda no `make test`. O gancho de teste `WB_DPI_TEST_SCALE` (só sem display) muda a escala da saída virtual. Cobre unaware a 150 %, troca para `PerMonitorV2`, segunda chamada negada, métricas e fontes escaladas, `WM_GETDPISCALEDSIZE`/`WM_DPICHANGED` a 200 % e `FindResource` no manifesto do próprio exe. Como o gancho não existe no Windows, a saída esperada foi escrita a partir do comportamento documentado.
 - **Qt do Studio (7c).** `tests/qt_core.c` e `tests/qt_hello.c` rodam no `make test` quando há um Studio instalado (`STUDIO_DIR`, detectado em `/mnt/c/Users/*/AppData/Local/Roblox/Versions`); sem ele imprimem `SKIP`.
 - **Demo manual da 7b.** `tests/gui_demo7b.c`: moldura própria (arrastar a barra, duplo clique, bordas, botões), dois filhos sobrepostos com cursores próprios (mão, texto), popup no botão direito, Ctrl+C/Ctrl+V pelo clipboard e as formas do gdi32:
   ```sh

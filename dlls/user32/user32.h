@@ -170,6 +170,12 @@ void    frame_check(HWND hwnd);
 void    nc_translate(MSG *m);                                         /* WM_NCHITTEST routing of a mouse message */
 int     def_nc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT *r); /* DefWindowProc: non-client, cursor, syscommand */
 
+/* dpi.c */
+void    dpi_from_manifest(void);
+UINT    GetDpiForSystem(void);
+int     GetSystemMetricsForDpi(int index, UINT dpi);
+BOOL    AdjustWindowRectEx(RECT *r, DWORD style, BOOL menu, DWORD exstyle);
+
 /* system.c */
 void    props_destroy(HWND hwnd);
 void    hooks_getmessage(MSG *m, int removed);                       /* WH_GETMESSAGE */

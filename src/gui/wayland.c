@@ -21,6 +21,15 @@
  * Windows virtual keys and set-1 scancodes; repeat runs on a timerfd in the
  * event thread with the compositor's rate and delay.
  *
+ * Scale: the host draws each window at a "render scale" (120ths, from the
+ * process DPI awareness) and passes it with every present. With
+ * wp_viewporter the buffer is shown at size * 120 / scale surface units, so
+ * a 150 % window has 1.5x the pixels in the same logical size; without it
+ * only integer scales map (wl_surface.set_buffer_scale). Pointer, configure
+ * and popup coordinates are converted to the window's pixels here. The
+ * compositor's preferred scale (wp_fractional_scale_v1, or the output's
+ * integer scale) goes to the host, which sends WM_DPICHANGED.
+ *
  * Clipboard: wl_data_device selection, text only (UTF-8). Reading an offer
  * happens on the caller's thread through a pipe while the event thread
  * keeps dispatching (so reading our own selection does not deadlock).
@@ -31,6 +40,8 @@
 #include "gui.h"
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "viewporter-client-protocol.h"
+#include "fractional-scale-v1-client-protocol.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -84,6 +95,10 @@ typedef struct surf {
     int ack_pending, ack_w, ack_h, ack_host;   /* configure not acknowledged yet (see xdg_configure) */
     uint32_t ack_serial;
     int pop_x, pop_y, pop_w, pop_h, pop_new;
+    int rscale;               /* render scale of the presented pixels, 120ths */
+    int pscale;               /* the compositor's preferred scale (0: not told) */
+    struct wp_viewport *viewport;
+    struct wp_fractional_scale_v1 *fscale;
 } surf;
 
 static const wb_gui_host *host;
@@ -98,17 +113,54 @@ static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct wl_output *output;
 static struct zxdg_decoration_manager_v1 *deco_mgr;
+static struct wp_viewporter *viewporter;
+static struct wp_fractional_scale_manager_v1 *fscale_mgr;
 static struct wl_data_device_manager *ddm;
 static struct wl_data_device *data_device;
 static struct wl_cursor_theme *cursor_theme;
 static struct wl_surface *cursor_surface;
-static wb_screen_info screen = { 1920, 1080, 60000, 1, 0, 0, "" };
+static wb_screen_info screen = { 1920, 1080, 60000, 1, 0, 0, "", 0 };
 static uint32_t input_serial;      /* last input event: selection, popups */
 static uint32_t button_serial;     /* last button press: interactive move/resize */
 static surf *surfaces;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* surfaces, buffers, cursor, selection */
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
+
+/* ---------------- scale ---------------- */
+
+static int div_round(int64_t v, int d) { return (int)(v >= 0 ? (v + d / 2) / d : (v - d / 2) / d); }
+/* surface units to the window's pixels and back */
+static int to_px(const surf *s, int v) { return s->rscale == 120 ? v : div_round((int64_t)v * s->rscale, 120); }
+static int to_units(const surf *s, int v) { return s->rscale == 120 ? v : div_round((int64_t)v * 120, s->rscale); }
+static int fixed_px(const surf *s, wl_fixed_t v) { return (int)(wl_fixed_to_double(v) * s->rscale / 120.0); }
+
+static void frac_preferred(void *data, struct wp_fractional_scale_v1 *f, uint32_t scale)
+{
+    (void)f;
+    surf *s = data;
+    pthread_mutex_lock(&lock);
+    int changed = s->pscale != (int)scale;
+    s->pscale = (int)scale;
+    screen.scale120 = (int)scale;          /* the best guess for the primary output */
+    pthread_mutex_unlock(&lock);
+    if (changed) host->scale(s->win, (int)scale);
+}
+static const struct wp_fractional_scale_v1_listener frac_listener = { frac_preferred };
+
+/* the integer fallback: the surface entered an output (only one is bound) */
+static void surf_enter(void *data, struct wl_surface *ws, struct wl_output *o)
+{
+    (void)ws; (void)o;
+    surf *s = data;
+    if (s->fscale || s->kind == WB_SURF_POPUP) return;
+    int sc = (screen.scale > 0 ? screen.scale : 1) * 120;
+    if (s->pscale == sc) return;
+    s->pscale = sc;
+    host->scale(s->win, sc);
+}
+static void surf_leave(void *d, struct wl_surface *ws, struct wl_output *o) { (void)d; (void)ws; (void)o; }
+static const struct wl_surface_listener surface_listener = { surf_enter, surf_leave };
 
 /* ---------------- buffers ---------------- */
 
@@ -217,8 +269,8 @@ static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t
         else if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) fl |= WB_CFG_FULLSCREEN;
     }
     pthread_mutex_lock(&lock);
-    s->pending_w = w;
-    s->pending_h = h;
+    s->pending_w = w > 0 ? to_px(s, w) : 0;
+    s->pending_h = h > 0 ? to_px(s, h) : 0;
     s->pending_flags = fl;
     pthread_mutex_unlock(&lock);
 }
@@ -234,7 +286,7 @@ static void pop_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y,
     (void)p;
     surf *s = data;
     pthread_mutex_lock(&lock);
-    s->pop_x = x; s->pop_y = y; s->pop_w = w; s->pop_h = h; s->pop_new = 1;
+    s->pop_x = to_px(s, x); s->pop_y = to_px(s, y); s->pop_w = to_px(s, w); s->pop_h = to_px(s, h); s->pop_new = 1;
     pthread_mutex_unlock(&lock);
 }
 static void pop_done(void *data, struct xdg_popup *p) { (void)p; host->popup_done(((surf *)data)->win); }
@@ -326,8 +378,8 @@ static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_su
     ptr_focus = s ? wl_surface_get_user_data(s) : NULL;
     ptr_enter_serial = serial;
     input_serial = serial;
-    ptr_x = wl_fixed_to_int(x);
-    ptr_y = wl_fixed_to_int(y);
+    ptr_x = ptr_focus ? fixed_px(ptr_focus, x) : wl_fixed_to_int(x);
+    ptr_y = ptr_focus ? fixed_px(ptr_focus, y) : wl_fixed_to_int(y);
     apply_cursor();
     surf *f = ptr_focus;
     pthread_mutex_unlock(&lock);
@@ -347,9 +399,10 @@ static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_su
 static void p_motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
 {
     (void)d; (void)p;
-    ptr_x = wl_fixed_to_int(x);
-    ptr_y = wl_fixed_to_int(y);
-    if (ptr_focus) host->pointer(ptr_focus->win, WB_PTR_MOTION, ptr_x, ptr_y, 0, 0, 0, time);
+    if (!ptr_focus) return;
+    ptr_x = fixed_px(ptr_focus, x);
+    ptr_y = fixed_px(ptr_focus, y);
+    host->pointer(ptr_focus->win, WB_PTR_MOTION, ptr_x, ptr_y, 0, 0, 0, time);
 }
 
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
@@ -699,6 +752,10 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         wl_output_add_listener(output, &output_listener, NULL);
     } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
         deco_mgr = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+    else if (!strcmp(iface, wp_viewporter_interface.name))
+        viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+    else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name))
+        fscale_mgr = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
     else if (!strcmp(iface, wl_data_device_manager_interface.name))
         ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, ver < 3 ? ver : 3);
 }
@@ -791,8 +848,15 @@ static void *drv_create(uint32_t win, const char *title, int w, int h, const wb_
     s->h = h > 0 ? h : 1;
     s->pending_w = w;
     s->pending_h = h;
+    s->rscale = o && o->scale120 >= 60 ? o->scale120 : 120;
+    if (!viewporter && s->rscale % 120) s->rscale = 120;
     s->surface = wl_compositor_create_surface(compositor);
-    wl_surface_set_user_data(s->surface, s);
+    wl_surface_add_listener(s->surface, &surface_listener, s);   /* also sets the user data */
+    if (viewporter) s->viewport = wp_viewporter_get_viewport(viewporter, s->surface);
+    if (fscale_mgr && viewporter && s->kind != WB_SURF_POPUP) {
+        s->fscale = wp_fractional_scale_manager_v1_get_fractional_scale(fscale_mgr, s->surface);
+        wp_fractional_scale_v1_add_listener(s->fscale, &frac_listener, s);
+    }
     if (s->kind != WB_SURF_POPUP) {          /* popups get their role when shown */
         s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surface);
         xdg_surface_add_listener(s->xdg, &xdg_listener, s);
@@ -813,14 +877,18 @@ static void *drv_create(uint32_t win, const char *title, int w, int h, const wb_
 static struct xdg_positioner *make_positioner(surf *s)
 {
     struct xdg_positioner *p = xdg_wm_base_create_positioner(wm_base);
-    int pw = s->parent->w > 0 ? s->parent->w : 1, ph = s->parent->h > 0 ? s->parent->h : 1;
+    /* in surface units: the parent's size, our position (both in pixels) and size */
+    int pw = to_units(s->parent, s->parent->w), ph = to_units(s->parent, s->parent->h);
+    int x = to_units(s, s->px), y = to_units(s, s->py), w = to_units(s, s->w), h = to_units(s, s->h);
+    if (pw < 1) pw = 1;
+    if (ph < 1) ph = 1;
     /* the anchor point must lie in the parent; the rest goes in the offset */
-    int ax = s->px < 0 ? 0 : s->px >= pw ? pw - 1 : s->px, ay = s->py < 0 ? 0 : s->py >= ph ? ph - 1 : s->py;
-    xdg_positioner_set_size(p, s->w > 0 ? s->w : 1, s->h > 0 ? s->h : 1);
+    int ax = x < 0 ? 0 : x >= pw ? pw - 1 : x, ay = y < 0 ? 0 : y >= ph ? ph - 1 : y;
+    xdg_positioner_set_size(p, w > 0 ? w : 1, h > 0 ? h : 1);
     xdg_positioner_set_anchor_rect(p, ax, ay, 1, 1);
     xdg_positioner_set_anchor(p, XDG_POSITIONER_ANCHOR_TOP_LEFT);
     xdg_positioner_set_gravity(p, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
-    xdg_positioner_set_offset(p, s->px - ax, s->py - ay);
+    xdg_positioner_set_offset(p, x - ax, y - ay);
     xdg_positioner_set_constraint_adjustment(p, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
                                                 XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
     return p;
@@ -918,7 +986,7 @@ static inline uint32_t premul(uint32_t px, uint32_t a)
 }
 
 static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int h, int dx, int dy, int dw, int dh,
-                        const wb_present_fx *fx)
+                        const wb_present_fx *fx, int scale)
 {
     surf *s = p;
     if (w <= 0 || h <= 0) return;
@@ -956,11 +1024,24 @@ static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int 
         xdg_surface_ack_configure(s->xdg, s->ack_serial);   /* this commit is the new state */
         s->ack_pending = 0;
     }
-    if (!s->mapped || s->w != w || s->h != h) { dx = 0; dy = 0; dw = w; dh = h; }
+    if (scale < 60) scale = 120;
+    if (!s->viewport && scale % 120) scale = 120;      /* integer buffer scales only */
+    int rescale = !s->mapped || s->rscale != scale || s->w != w || s->h != h;
+    if (rescale) { dx = 0; dy = 0; dw = w; dh = h; }
     s->mapped = 1;
     s->w = w;
     s->h = h;
+    s->rscale = scale;
     pthread_mutex_unlock(&lock);
+    if (rescale && s->viewport) {
+        if (scale == 120) wp_viewport_set_destination(s->viewport, -1, -1);
+        else {
+            int uw = to_units(s, w), uh = to_units(s, h);
+            wp_viewport_set_destination(s->viewport, uw > 0 ? uw : 1, uh > 0 ? uh : 1);
+        }
+    } else if (rescale) {
+        wl_surface_set_buffer_scale(s->surface, scale / 120);
+    }
     wl_surface_attach(s->surface, b->buf, 0, 0);
     wl_surface_damage_buffer(s->surface, dx, dy, dw, dh);
     wl_surface_commit(s->surface);
@@ -994,6 +1075,8 @@ static void drv_destroy(void *p)
     for (surf *x = surfaces; x; x = x->next) if (x->parent == s) x->parent = NULL;   /* orphans stay unmapped */
     pthread_mutex_unlock(&lock);
     if (s->deco) zxdg_toplevel_decoration_v1_destroy(s->deco);
+    if (s->fscale) wp_fractional_scale_v1_destroy(s->fscale);
+    if (s->viewport) wp_viewport_destroy(s->viewport);
     if (s->popup) xdg_popup_destroy(s->popup);
     if (s->top) xdg_toplevel_destroy(s->top);
     if (s->xdg) xdg_surface_destroy(s->xdg);
@@ -1003,7 +1086,13 @@ static void drv_destroy(void *p)
      * the surf (a window is destroyed once; the amount is bounded) */
 }
 
-static void drv_screen_info(wb_screen_info *out) { *out = screen; }
+static void drv_screen_info(wb_screen_info *out)
+{
+    pthread_mutex_lock(&lock);
+    *out = screen;
+    pthread_mutex_unlock(&lock);
+    if (out->scale120 < 60 || !viewporter) out->scale120 = (out->scale > 0 ? out->scale : 1) * 120;
+}
 
 static void drv_set_cursor(const wb_cursor *c)
 {

@@ -131,3 +131,6 @@
 
 # ---- signal one object and wait on another (src/wbcore/sync.c): SignalObjectAndWait
 110 impl  NtSignalAndWaitForSingleObject(HANDLE SignalHandle, HANDLE WaitHandle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+
+# ---- DPI (src/wbcore/win_dpi.c): process awareness, per-window DPI, scaled metrics; see WB_DPI_*
+111 impl  NtUserWbDpi(ULONG Op, ULONG_PTR Arg, PVOID Out)

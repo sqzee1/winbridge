@@ -23,6 +23,8 @@
 #include <unistd.h>
 
 /* ---- Win32 constants used here ---- */
+#define WM_DPICHANGED       0x02E0
+#define WM_GETDPISCALEDSIZE 0x02E4
 #define WM_NULL         0x0000
 #define WM_SIZE         0x0005
 #define WM_ACTIVATE     0x0006
@@ -197,6 +199,9 @@ typedef struct {
     int        custom_frame;       /* the app draws its own frame: no server decorations */
     uint32_t   lflags, lkey, lalpha;   /* layered: WB_LAYERED_*, color key (pixel), constant alpha */
     int64_t    defer_ms;           /* present held back since (CLOCK_MONOTONIC ms) while the tree paints */
+    uint32_t   mon_scale;          /* top-level: its output's scale, 120ths (0: the primary's) */
+    wb_rect    dpi_rect;           /* WM_DPICHANGED's suggested rect (the lParam points here) */
+    int32_t    dpi_size[2];        /* WM_GETDPISCALEDSIZE's SIZE */
 } wwin;
 
 typedef struct entry {
@@ -287,6 +292,16 @@ extern int display_state;
 const wb_gui_driver *gui_driver(void);
 const wb_gui_driver *display(void);
 void get_screen(wb_screen_info *si);
+/* win_dpi.c */
+extern int dpi_awareness;
+extern uint32_t dpi_flags;
+uint32_t primary_scale(void);
+uint32_t system_dpi(void);
+uint32_t render_scale(wwin *w);
+uint32_t window_dpi(wwin *w);
+void get_screen_app(wb_screen_info *si);
+LONG system_metric(int index, uint32_t dpi);
+void dpi_scale_changed(wwin *w, uint32_t scale);
 uint32_t now_ms(void);
 wwin *get_win(uint64_t h);
 wwin *top_of(wwin *w);

@@ -16,7 +16,7 @@ Inventário: `tools/missing_imports.py -d <exe/dlls>` (lê os `.def` de `dlls/` 
 | `mpr`, `netapi32` | sem rede: `ERROR_NOT_CONNECTED`, `ERROR_BAD_NETPATH` |
 | `ws2_32` | só `WSAStartup`/`WSACleanup`, `gethostname`, erro; sockets na fase de rede. **Ordinais iguais ao Windows** |
 | `shell32` | `CommandLineToArgvW` com as regras do CRT; known folders e CSIDL a partir do ambiente do prefixo (com criação); PIDL próprio que só guarda o caminho; `ShellExecute*` = sem associação (31); tray aceita ícones, não mostra |
-| `shcore` | um monitor de 96 dpi até a 7c-4 |
+| `shcore` | DPI por monitor sobre o `NtUserWbDpi` do host (7c-4, [gui.md](../gui.md)) |
 | `d3d11`, `dxgi` | criação falha (`E_FAIL`) até o DXVK (fase 8): Qt cai para OpenGL/raster |
 
 Também na 7c-1, em DLLs existentes: kernel32 `misc.c` (FormatMessage, GetLogicalProcessorInformationEx, volumes, fusos, GetFileInformationByHandleEx…), `locks.c`, `threadpool.c`, `locale.c`; advapi32 `security.c` (SIDs, token de um usuário de integridade média, `SystemFunction036`); gdi32 `fonts.c` (enumeração de famílias pelo host via `NtGdiWbFontList`, glifos, pixel formats); user32 `extra.c` (layout US, caret, touch, notificações).

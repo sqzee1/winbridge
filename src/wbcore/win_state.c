@@ -118,39 +118,8 @@ NTSTATUS wb_NtUserGetKeyState(ULONG Vk, ULONG Async, PULONG State)
 NTSTATUS wb_NtUserGetSystemMetrics(LONG Index, PLONG Value)
 {
     if (!Value) return STATUS_ACCESS_VIOLATION;
-    wb_screen_info si;
     display();
-    get_screen(&si);
-    int sw = si.width, sh = si.height;
-    LONG v;
-    switch (Index) {
-    case 0: case 16: case 61: case 78: v = sw; break;            /* SM_CXSCREEN, CXFULLSCREEN, CXMAXIMIZED, CXVIRTUALSCREEN */
-    case 1: case 62: case 79: v = sh; break;                     /* SM_CYSCREEN, CYMAXIMIZED, CYVIRTUALSCREEN */
-    case 17: v = sh - 23; break;                                 /* SM_CYFULLSCREEN */
-    case 2: case 3: case 9: case 10: case 20: case 21: v = 17; break;   /* scroll bars and thumbs */
-    case 4: v = 23; break;                                       /* SM_CYCAPTION */
-    case 5: case 6: v = 1; break;                                /* SM_CXBORDER, SM_CYBORDER */
-    case 7: case 8: v = 3; break;                                /* SM_CXDLGFRAME */
-    case 11: case 12: case 13: case 14: case 38: case 39: v = 32; break;  /* icons, cursors, icon spacing (approx.) */
-    case 15: v = 20; break;                                      /* SM_CYMENU */
-    case 19: v = 1; break;                                       /* SM_MOUSEPRESENT */
-    case 28: v = 136; break;                                     /* SM_CXMIN */
-    case 29: v = 39; break;                                      /* SM_CYMIN */
-    case 30: case 31: v = 22; break;                             /* SM_CXSIZE, SM_CYSIZE */
-    case 32: case 33: v = 8; break;                              /* SM_CXFRAME, SM_CYFRAME (sizing frame + padding) */
-    case 34: v = 136; break;                                     /* SM_CXMINTRACK */
-    case 35: v = 39; break;                                      /* SM_CYMINTRACK */
-    case 36: case 37: v = 4; break;                              /* SM_CXDOUBLECLK, SM_CYDOUBLECLK */
-    case 43: v = 3; break;                                       /* SM_CMOUSEBUTTONS */
-    case 49: case 50: v = 16; break;                             /* SM_CXSMICON, SM_CYSMICON */
-    case 75: v = 1; break;                                       /* SM_MOUSEWHEELPRESENT */
-    case 76: case 77: v = 0; break;                              /* SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN */
-    case 80: v = 1; break;                                       /* SM_CMONITORS */
-    case 81: v = 1; break;                                       /* SM_SAMEDISPLAYFORMAT */
-    case 92: v = 4; break;                                       /* SM_CXPADDEDBORDER */
-    default: v = 0; break;
-    }
-    *Value = v;
+    *Value = system_metric((int)Index, system_dpi());   /* win_dpi.c: scaled to the awareness */
     return STATUS_SUCCESS;
 }
 
@@ -373,7 +342,7 @@ NTSTATUS wb_NtUserWbGetScreenInfo(PVOID Info)
     if (!Info) return STATUS_ACCESS_VIOLATION;
     wb_screen_info si;
     display();
-    get_screen(&si);
+    get_screen_app(&si);
     memcpy(Info, &si, sizeof si);
     return STATUS_SUCCESS;
 }

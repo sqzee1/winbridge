@@ -33,7 +33,7 @@ cb_store cb;
 /* last cursor sent to the driver */
 uint64_t cursor_id = ~(uint64_t)0;
 
-wb_screen_info screen_default = { 1920, 1080, 60000, 1, 0, 0, "" };
+wb_screen_info screen_default = { 1920, 1080, 60000, 1, 0, 0, "", 120 };
 
 
 const wb_gui_driver *drv;

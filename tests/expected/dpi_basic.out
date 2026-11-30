@@ -1,0 +1,39 @@
+PASS  FindResourceW: the exe's manifest
+PASS  LoadResource, LockResource, SizeofResource
+PASS  FindResourceW: no such name
+PASS  FindResourceW: no such type
+PASS  FindResourceA with "#1"
+PASS  starts DPI unaware
+PASS  IsProcessDPIAware, GetDpiForSystem: 96
+PASS  GetDpiForWindow: 96
+PASS  screen 1920x1080 at 100 %
+PASS  output scale 150 %
+PASS  unaware: still 96 DPI
+PASS  unaware: screen in 96-DPI pixels
+PASS  unaware: no WM_DPICHANGED
+PASS  IsValidDpiAwarenessContext
+PASS  SetProcessDpiAwarenessContext(PMv2)
+PASS  a second SetProcessDpiAwarenessContext: ERROR_ACCESS_DENIED
+PASS  SetProcessDpiAwareness: E_ACCESSDENIED
+PASS  GetProcessDpiAwareness
+PASS  thread context: PMv2
+PASS  GetWindowDpiAwarenessContext
+PASS  system DPI 144
+PASS  GetDpiFromDpiAwarenessContext
+PASS  GetDpiForWindow: 144
+PASS  aware: screen in physical pixels
+PASS  metrics at the system DPI
+PASS  GetSystemMetricsForDpi
+PASS  SPI_GETNONCLIENTMETRICS at 144 DPI
+PASS  SystemParametersInfoForDpi at 192 DPI
+PASS  GetDeviceCaps LOGPIXELS
+PASS  a new window: 144
+PASS  output scale 200 %
+PASS  WM_GETDPISCALEDSIZE(192): 533x400
+PASS  WM_DPICHANGED(192, 192)
+PASS  suggested rect 200,150 533x400
+PASS  the window took the suggested size
+PASS  window 192, system stays 144
+PASS  GetDpiForMonitor
+PASS  GetScaleFactorForMonitor
+dpi_basic: all passed

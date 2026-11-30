@@ -269,6 +269,14 @@ EXPORTS
     LoadLibraryA
     LoadLibraryExA
     LoadLibraryExW
+    FindResourceA
+    FindResourceExA
+    FindResourceExW
+    FindResourceW
+    FreeResource
+    LoadResource
+    LockResource
+    SizeofResource
     LoadLibraryW
 
     ; ---- I/O / console ----

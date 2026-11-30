@@ -12,6 +12,8 @@ EXPORTS
     LdrDisableThreadCalloutsForDll
     LdrFindEntryForAddress
     LdrGetDllHandle
+    LdrFindResource_U
+    LdrAccessResource
     LdrGetProcedureAddress
     LdrLoadDll
     LdrUnloadDll

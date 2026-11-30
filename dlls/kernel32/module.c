@@ -247,3 +247,64 @@ K32 DWORD GetModuleFileNameA(HMODULE m, LPSTR buf, DWORD size)
     if (bytes >= size - 1 && n * 2 > bytes) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return size; }
     return bytes;
 }
+
+/* ---------------- resources: an HRSRC is the image's data entry ---------------- */
+
+static HANDLE find_resource(HMODULE m, LPCWSTR type, LPCWSTR name, WORD lang)
+{
+    if (!m) m = GetModuleHandleW(NULL);
+    ULONG_PTR path[3] = { (ULONG_PTR)type, (ULONG_PTR)name, lang };
+    PVOID entry = NULL;
+    NTSTATUS st = LdrFindResource_U(m, path, 3, &entry);
+    if (!NT_SUCCESS(st)) { k32_fail(st); return NULL; }
+    return entry;
+}
+
+K32 HANDLE FindResourceExW(HMODULE m, LPCWSTR type, LPCWSTR name, WORD lang) { return find_resource(m, type, name, lang); }
+K32 HANDLE FindResourceW(HMODULE m, LPCWSTR name, LPCWSTR type) { return find_resource(m, type, name, 0); }
+
+/* an ANSI resource name: MAKEINTRESOURCE ids pass through, "#123" is an id too */
+static LPWSTR res_name_a(LPCSTR s)
+{
+    if (!((ULONG_PTR)s >> 16)) return (LPWSTR)s;
+    if (s[0] == '#') {
+        ULONG_PTR id = 0;
+        for (const char *p = s + 1; *p >= '0' && *p <= '9'; p++) id = id * 10 + (ULONG_PTR)(*p - '0');
+        return (LPWSTR)id;
+    }
+    return k32_a_to_w(s);
+}
+
+static void res_name_free(LPWSTR w) { if ((ULONG_PTR)w >> 16) k32_free(w); }
+
+K32 HANDLE FindResourceExA(HMODULE m, LPCSTR type, LPCSTR name, WORD lang)
+{
+    LPWSTR t = res_name_a(type), n = res_name_a(name);
+    HANDLE r = find_resource(m, t, n, lang);
+    res_name_free(t);
+    res_name_free(n);
+    return r;
+}
+
+K32 HANDLE FindResourceA(HMODULE m, LPCSTR name, LPCSTR type) { return FindResourceExA(m, type, name, 0); }
+
+K32 HANDLE LoadResource(HMODULE m, HANDLE res)
+{
+    if (!m) m = GetModuleHandleW(NULL);
+    PVOID p = NULL;
+    NTSTATUS st = LdrAccessResource(m, res, &p, NULL);
+    if (!NT_SUCCESS(st)) { k32_fail(st); return NULL; }
+    return p;
+}
+
+K32 PVOID LockResource(HANDLE h) { return h; }
+K32 BOOL FreeResource(HANDLE h) { (void)h; return FALSE; }
+
+K32 DWORD SizeofResource(HMODULE m, HANDLE res)
+{
+    if (!m) m = GetModuleHandleW(NULL);
+    ULONG size = 0;
+    NTSTATUS st = LdrAccessResource(m, res, NULL, &size);
+    if (!NT_SUCCESS(st)) { k32_fail(st); return 0; }
+    return size;
+}

@@ -156,6 +156,7 @@ NTSTATUS wb_NtUserCreateWindowEx(PVOID CreateStruct, PHANDLE Window, PVOID WndPr
     else if (parent) w->owner = top_of(parent)->hwnd;
     w->wr = (wb_rect){ x, y, x + cx, y + cy };
     w->tid = cur_tid();
+    if (!child) w->mon_scale = primary_scale();
     w->inst = cs->hInstance;
     w->id = child ? (uint64_t)cs->hMenu : 0;
     w->extra = c->wnd_extra ? calloc(1, (size_t)c->wnd_extra) : NULL;
@@ -384,7 +385,7 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     if (state == WB_STATE_MINIMIZED && show) w->style |= WS_MINIMIZE;   /* Wayland does not say; a configure clears it */
 
     /* how it goes on screen: an owned popup hangs from its owner's surface */
-    wb_surf_opts o = { WB_SURF_TOPLEVEL, NULL, 0, 0, 0 };
+    wb_surf_opts o = { WB_SURF_TOPLEVEL, NULL, 0, 0, 0, (int)render_scale(w) };
     int captioned = (w->style & WS_CAPTION) == WS_CAPTION;
     o.decorations = captioned && !w->custom_frame;
     wwin *own = get_win(w->owner);
@@ -447,7 +448,7 @@ NTSTATUS wb_NtUserGetWindowRect(HANDLE Window, ULONG Which, PVOID Rect)
     NTSTATUS st = STATUS_SUCCESS;
     if ((uint64_t)Window == WB_HWND_DESKTOP) {
         wb_screen_info si;
-        get_screen(&si);
+        get_screen_app(&si);
         r = (wb_rect){ 0, 0, si.width, si.height };
     } else {
         wwin *w = get_win((uint64_t)Window);

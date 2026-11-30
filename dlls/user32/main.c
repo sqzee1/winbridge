@@ -80,7 +80,8 @@ void class_set_ansi(ATOM a, int ansi) { if (a >= CLASS_ATOM_BASE && a < CLASS_AT
 
 int __stdcall DllMainCRTStartup(void *module, DWORD reason, void *reserved)
 {
-    (void)module; (void)reason; (void)reserved;
+    (void)module; (void)reserved;
+    if (reason == 1) dpi_from_manifest();          /* DLL_PROCESS_ATTACH */
     return 1;
 }
 
@@ -519,7 +520,6 @@ USER BOOL AdjustWindowRectEx(RECT *r, DWORD style, BOOL menu, DWORD exstyle)
     return r != NULL;
 }
 USER BOOL AdjustWindowRect(RECT *r, DWORD style, BOOL menu) { return AdjustWindowRectEx(r, style, menu, 0); }
-USER BOOL AdjustWindowRectExForDpi(RECT *r, DWORD style, BOOL menu, DWORD exstyle, UINT dpi) { (void)dpi; return AdjustWindowRectEx(r, style, menu, exstyle); }
 
 USER BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags)
 {

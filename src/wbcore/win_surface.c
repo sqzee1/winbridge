@@ -40,7 +40,7 @@ int surface_resize(wwin *w, int cw, int ch)
     return 0;
 }
 
-typedef struct { void *drv; const uint32_t *bits; int stride, w, h; wb_rect r; int use_fx; wb_present_fx fx; } present_job;
+typedef struct { void *drv; const uint32_t *bits; int stride, w, h; wb_rect r; int use_fx; wb_present_fx fx; int scale; } present_job;
 
 /* a visible window of top's tree still waits for WM_PAINT: presenting now would show
  * the parent's background where the children have not drawn yet (flicker on resize) */
@@ -79,6 +79,7 @@ static int take_present(wwin *w, present_job *j)
     j->w = s->width;
     j->h = s->height;
     j->r = d;
+    j->scale = (int)render_scale(w);
     j->use_fx = (w->lflags & WB_LAYERED_ON) != 0;
     if (j->use_fx) {
         j->fx.per_pixel = (w->lflags & WB_LAYERED_PIXEL) != 0;
@@ -93,7 +94,7 @@ static int take_present(wwin *w, present_job *j)
 static void do_present(const present_job *j)
 {
     if (drv) drv->present(j->drv, j->bits, j->stride, j->w, j->h, j->r.left, j->r.top,
-                          j->r.right - j->r.left, j->r.bottom - j->r.top, j->use_fx ? &j->fx : NULL);
+                          j->r.right - j->r.left, j->r.bottom - j->r.top, j->use_fx ? &j->fx : NULL, j->scale);
 }
 
 /* present every dirty top-level window of a thread; call without the lock */

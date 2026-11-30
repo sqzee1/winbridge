@@ -19,7 +19,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/server.c src/wbcore/server_client.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
-             src/wbcore/win_message.c src/wbcore/win_state.c
+             src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c
 HOST_ASMS := src/wbcore/gate.S src/wbcore/call_entry.S
 HOST_OBJS := $(HOST_SRCS:%.c=$(BUILD)/host/%.o) $(HOST_ASMS:%.S=$(BUILD)/host/%.o)
 
@@ -60,7 +60,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
              $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
-             $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe
+             $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe $(BUILD)/tests/dpi_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -100,8 +100,8 @@ $(BUILD)/host/%.o: %.S
 # ---- winbridge-gui.so: Wayland + FreeType, dlopen'ed by the host on first GUI use
 WL_PROTO := /usr/share/wayland-protocols
 GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
-            $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c
-GUI_SRCS := src/gui/wayland.c src/gui/text.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c
+            $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c
+GUI_SRCS := src/gui/wayland.c src/gui/text.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
 GUI_PKGS := wayland-client wayland-cursor xkbcommon freetype2 fontconfig
 
 $(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
@@ -114,6 +114,19 @@ $(GEN)/xdg-decoration-unstable-v1-client-protocol.h: $(WL_PROTO)/unstable/xdg-de
 	@mkdir -p $(dir $@)
 	wayland-scanner client-header $< $@
 $(GEN)/xdg-decoration-unstable-v1-protocol.c: $(WL_PROTO)/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner private-code $< $@
+
+$(GEN)/viewporter-client-protocol.h: $(WL_PROTO)/stable/viewporter/viewporter.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner client-header $< $@
+$(GEN)/viewporter-protocol.c: $(WL_PROTO)/stable/viewporter/viewporter.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner private-code $< $@
+$(GEN)/fractional-scale-v1-client-protocol.h: $(WL_PROTO)/staging/fractional-scale/fractional-scale-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner client-header $< $@
+$(GEN)/fractional-scale-v1-protocol.c: $(WL_PROTO)/staging/fractional-scale/fractional-scale-v1.xml
 	@mkdir -p $(dir $@)
 	wayland-scanner private-code $< $@
 
@@ -299,6 +312,13 @@ $(BUILD)/tests/pipe_basic.exe: tests/pipe_basic.c $(LIB)/libadvapi32.a $(LIB)/li
 $(BUILD)/tests/gui_basic.exe: tests/gui_basic.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+
+$(BUILD)/tests/dpi_basic_rc.o: tests/dpi_basic.rc tests/dpi_basic.manifest
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-windres -I tests -o $@ $<
+$(BUILD)/tests/dpi_basic.exe: tests/dpi_basic.c $(BUILD)/tests/dpi_basic_rc.o $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libshcore.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(BUILD)/tests/dpi_basic_rc.o $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libshcore.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
 
 $(BUILD)/tests/gui_qtlike.exe: tests/gui_qtlike.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(LIB)/libdwmapi.a $(LIB)/libuxtheme.a
 	@mkdir -p $(dir $@)

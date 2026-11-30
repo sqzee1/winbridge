@@ -219,8 +219,17 @@ static void h_focus(uint32_t hwnd, int gained)
     pthread_mutex_unlock(&win_lock);
 }
 
+/* the compositor moved a top-level to an output with another scale */
+static void h_scale(uint32_t hwnd, int scale120)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd);
+    if (w && !(w->style & WS_CHILD) && !w->pop_parent) dpi_scale_changed(w, (uint32_t)scale120);
+    pthread_mutex_unlock(&win_lock);
+}
+
 const wb_gui_host host_callbacks = {
-    h_configure, h_close, h_pointer, h_key, h_focus, h_popup_configure, h_popup_done, h_selection_lost,
+    h_configure, h_close, h_pointer, h_key, h_focus, h_popup_configure, h_popup_done, h_selection_lost, h_scale,
 };
 
 NTSTATUS wb_NtUserWbSetCursor(PVOID Cursor)
