@@ -321,12 +321,15 @@ EXPORTS
     wvsprintfW
 ; ---- layouts, caret, touch, notifications (extra.c) ----
 AttachThreadInput
+BeginDeferWindowPos
 ChangeWindowMessageFilter
 ChangeWindowMessageFilterEx
 CharNextExA
 CloseTouchInputHandle
 CreateCaret
+DeferWindowPos
 DestroyCaret
+EndDeferWindowPos
 GetCaretPos
 GetKeyboardLayout
 GetKeyboardLayoutList

@@ -8,7 +8,7 @@ EXPORTS
     BufferedPaintUnInit
     CloseThemeData
     DrawThemeBackground
-    DrawThemeBackgroundEx
+    DrawThemeBackgroundEx @47
     DrawThemeEdge
     DrawThemeParentBackground
     DrawThemeText
@@ -17,6 +17,7 @@ EXPORTS
     GetCurrentThemeName
     GetThemeAppProperties
     GetThemeBackgroundContentRect
+    GetThemeBackgroundRegion
     GetThemeBool
     GetThemeColor
     GetThemeEnumValue
@@ -24,10 +25,12 @@ EXPORTS
     GetThemeMargins
     GetThemePartSize
     GetThemePosition
+    GetThemePropertyOrigin
     GetThemeSysColor
     GetThemeSysFont
     GetThemeSysSize
     GetThemeTextExtent
+    GetThemeTransitionDuration
     GetWindowTheme
     IsAppThemed
     IsCompositionActive

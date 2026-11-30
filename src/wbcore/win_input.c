@@ -190,12 +190,13 @@ static void h_key(uint32_t hwnd, uint32_t vk, uint32_t scan, int pressed, int re
     entry e;
     memset(&e, 0, sizeof e);
     fill_msg(&e.m, w->hwnd, msg, vk, lp);
-    if (pressed && ch) {
+    if (pressed) {                                  /* also without a char: TranslateMessage tells them from posted keys */
         keychar *k = &q->chars[q->nchar++ % 16];
         k->time = e.m.time;
         k->lparam = (uint32_t)lp;
         k->vk = vk;
         k->ch = ch;
+        k->live = 1;
     }
     push_entry(q, &e);
     pthread_mutex_unlock(&win_lock);

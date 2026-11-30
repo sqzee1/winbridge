@@ -174,6 +174,24 @@ O Qt desenha tudo sozinho: o que ele pede ao Windows é janela, recorte, mouse, 
 - Um monitor; DPI fixo em 96 (7c).
 - Menus, diálogos de template, controles padrão e recursos: 7d.
 
+## 7c: Qt real (Roblox Studio)
+
+A 7c roda o Qt 5.15 que vem com o Studio, sem toolchain MSVC: os testes em C chamam as DLLs pelos nomes mangled.
+
+- **7c-1.** O inventário (`tools/missing_imports.py`) e as DLLs mínimas que o Qt importa ([compat/minidlls.md](compat/minidlls.md)).
+- **7c-2.** O CRT MSVC do Studio (`ucrtbase`, `vcruntime140`, `msvcp140`) e o `__CxxFrameHandler4` (`tests/qt_core.c`).
+- **7c-3.** Qt Widgets com o plugin `qwindows` e o estilo `qwindowsvistastyle` de `Plugins/Qt5` (`tests/qt_hello.c`).
+  - Um `QWidget` top-level com `QPushButton` e `QLineEdit` vira um HWND real. Os filhos não são nativos: o Qt desenha tudo no top-level.
+  - Um clique postado (`WM_LBUTTONDOWN`/`UP`) alterna o botão.
+  - Teclas postadas (`WM_KEYDOWN`) viram texto no `QLineEdit`.
+- **O que a 7c-3 trouxe para o user32.**
+  - **`TranslateMessage` de teclas postadas.** O host guarda toda tecla do driver, mesmo as sem caractere. Uma tecla que não veio do driver (`PostMessage`) ganha o `WM_CHAR` do layout US a partir do `GetKeyboardState`, como no Windows.
+  - **`SPI_GETNONCLIENTMETRICS`, `SPI_GETICONMETRICS` e `SPI_GETICONTITLELOGFONT`**, em W e A, com os valores do Windows 10 a 96 DPI: Segoe UI 9 pt e tamanhos coerentes com `GetSystemMetrics`. Sem eles, o Qt montava fontes com tamanho 0.
+  - **`BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`**, usados pelo Qtitan.
+- **No uxtheme:** `GetThemeBackgroundRegion`, `GetThemePropertyOrigin`, `GetThemeTransitionDuration` e o ordinal 47 (`DrawThemeBackgroundEx`). Os temas seguem inativos (`IsThemeActive` = FALSE), então o estilo Vista do Qt desenha como o estilo clássico.
+- **Referência.** A saída esperada de `qt_core` e `qt_hello` foi gravada rodando o mesmo `.exe` no Windows nativo, com `WBTEST_STUDIO` apontando para a pasta do Studio.
+- **Falta.** O Qt tenta carregar o `dwrite.dll` e, como ele não existe, cai no motor de fontes GDI. O DirectWrite fica para depois.
+
 ## Testes
 
 - **Suíte automática.** `tests/gui_basic.c` tem 86 checks e roda dentro do `make test` com `WB_NO_DISPLAY=1`: sem display, mas com FreeType. Cobre:
@@ -186,6 +204,7 @@ O Qt desenha tudo sozinho: o que ele pede ao Windows é janela, recorte, mouse, 
   - janelas ANSI, `wsprintf`, `RegisterWindowMessage`
   - ordem da destruição
 - **Suíte da 7b.** `tests/gui_qtlike.c` tem 70 checks, também no `make test`. Cobre regiões, clip em lista (com conferência de pixels), `ALTERNATE`/`WINDING`, paths, `RoundRect`, world transform, hit-test não-cliente (`HTCLOSE` vira `WM_CLOSE`), cursores e ícones, z-order, props, hooks, monitores, `dwmapi`/`uxtheme`, clipboard, clip com mais de 64 bandas e DIB section bottom-up.
+- **Qt do Studio (7c).** `tests/qt_core.c` e `tests/qt_hello.c` rodam no `make test` quando há um Studio instalado (`STUDIO_DIR`, detectado em `/mnt/c/Users/*/AppData/Local/Roblox/Versions`); sem ele imprimem `SKIP`.
 - **Demo manual da 7b.** `tests/gui_demo7b.c`: moldura própria (arrastar a barra, duplo clique, bordas, botões), dois filhos sobrepostos com cursores próprios (mão, texto), popup no botão direito, Ctrl+C/Ctrl+V pelo clipboard e as formas do gdi32:
   ```sh
   ./build/winbridge build/tests/gui_demo7b.exe          # --auto: abre o popup, salva build/demo7b_*.bmp e sai

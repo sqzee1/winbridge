@@ -225,7 +225,8 @@ typedef struct timer {
     struct timer *next;
 } timer;
 
-typedef struct { uint32_t time, lparam, vk; uint32_t ch; } keychar;
+/* a driver key press and its character (ch 0: none), for TranslateMessage */
+typedef struct { uint32_t time, lparam, vk; uint32_t ch, live; } keychar;
 
 typedef struct queue {
     uint32_t  tid;

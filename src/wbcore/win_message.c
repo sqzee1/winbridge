@@ -279,14 +279,19 @@ NTSTATUS wb_NtUserTranslateMessage(PVOID Msg, PULONG Posted)
 {
     const wb_msg *m = Msg;
     if (!m) return STATUS_ACCESS_VIOLATION;
-    ULONG posted = 0;
+    /* 1: chars queued; 0: a driver key without a char; 2: not a driver key
+     * (PostMessage'd): user32 derives the char from the key state, as Windows does */
+    ULONG posted = 2;
     if (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) {
         pthread_mutex_lock(&win_lock);
         queue *q = get_queue(cur_tid(), 0);
         if (q) {
             for (int i = 0; i < 16; i++) {
                 keychar *k = &q->chars[i];
-                if (!k->ch || k->time != m->time || k->lparam != (uint32_t)m->lparam || k->vk != (uint32_t)m->wparam) continue;
+                if (!k->live || k->time != m->time || k->lparam != (uint32_t)m->lparam || k->vk != (uint32_t)m->wparam) continue;
+                k->live = 0;
+                posted = 0;
+                if (!k->ch) break;
                 uint32_t c = k->ch, msg = m->message == WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR;
                 k->ch = 0;
                 /* insert right after the current position: before later input */

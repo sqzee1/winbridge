@@ -56,6 +56,9 @@ UXT HRESULT GetThemeBool(HTHEME t, int part, int state, int prop, BOOL *v) { (vo
 UXT HRESULT GetThemeEnumValue(HTHEME t, int part, int state, int prop, int *v) { (void)t; (void)part; (void)state; (void)prop; (void)v; return E_HANDLE; }
 UXT HRESULT GetThemePosition(HTHEME t, int part, int state, int prop, POINT *v) { (void)t; (void)part; (void)state; (void)prop; (void)v; return E_HANDLE; }
 UXT HRESULT GetThemeTextExtent(HTHEME t, HDC dc, int part, int state, LPCWSTR s, int n, DWORD f, const RECT *b, RECT *out) { (void)t; (void)dc; (void)part; (void)state; (void)s; (void)n; (void)f; (void)b; (void)out; return E_HANDLE; }
+UXT HRESULT GetThemeBackgroundRegion(HTHEME t, HDC dc, int part, int state, const RECT *r, HANDLE *out) { (void)t; (void)dc; (void)part; (void)state; (void)r; if (out) *out = NULL; return E_HANDLE; }
+UXT HRESULT GetThemePropertyOrigin(HTHEME t, int part, int state, int prop, int *origin) { (void)t; (void)part; (void)state; (void)prop; if (origin) *origin = 4 /* PO_NOTFOUND */; return E_HANDLE; }
+UXT HRESULT GetThemeTransitionDuration(HTHEME t, int part, int from, int to, int prop, DWORD *ms) { (void)t; (void)part; (void)from; (void)to; (void)prop; if (ms) *ms = 0; return E_HANDLE; }
 UXT COLORREF GetThemeSysColor(HTHEME t, int id) { (void)t; (void)id; return 0; }
 UXT int     GetThemeSysSize(HTHEME t, int id) { (void)t; (void)id; return 0; }
 

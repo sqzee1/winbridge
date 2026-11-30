@@ -62,11 +62,11 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
              $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
-             $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe
-# Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c): run only when an install is found
+             $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
+# Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
 STUDIO_DIR ?= $(patsubst %/Qt5Core.dll,%,$(firstword $(wildcard /mnt/c/Users/*/AppData/Local/Roblox/Versions/version-*/Qt5Core.dll)))
 ifneq ($(STUDIO_DIR),)
-TEST_EXES += $(BUILD)/tests/qt_core.exe
+TEST_EXES += $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 endif
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
@@ -271,6 +271,10 @@ $(BUILD)/tests/qt_core.exe: tests/qt_core.c tests/qt_core_asm.S $(LIB)/libkernel
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ tests/qt_core.c tests/qt_core_asm.S \
 		$(LIB)/libuser32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
+
+$(BUILD)/tests/qt_hello.exe: tests/qt_hello.c $(LIB)/libkernel32.a $(LIB)/libuser32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libkernel32.a
 
 $(BUILD)/tests/fs_basic.exe: tests/fs_basic.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)

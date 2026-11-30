@@ -340,11 +340,21 @@ USER BOOL PeekMessageA(MSG *msg, HWND hwnd, UINT min, UINT max, UINT flags)
     return r;
 }
 
+USER BOOL GetKeyboardState(BYTE *keys);
+
 USER BOOL TranslateMessage(const MSG *msg)
 {
     ULONG posted = 0;
     if (!msg || (msg->message != WM_KEYDOWN && msg->message != WM_SYSKEYDOWN)) return FALSE;
     NtUserTranslateMessage((PVOID)msg, &posted);
+    if (posted == 2) {
+        /* a PostMessage'd key: Windows makes the char from the key state */
+        BYTE keys[256];
+        GetKeyboardState(keys);
+        WCHAR c = us_char((UINT)msg->wParam, keys);
+        if (!c) return FALSE;
+        PostMessageW(msg->hwnd, msg->message == WM_KEYDOWN ? WM_CHAR : WM_SYSCHAR, c, msg->lParam);
+    }
     return posted != 0;
 }
 

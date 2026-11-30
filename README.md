@@ -2,7 +2,16 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 7a concluída (janelas Windows no Wayland: user32/gdi32 próprios)
+## Estado: fase 7c em andamento (Qt real do Roblox Studio)
+
+**Qt do Studio (7c-1 a 7c-3):** as DLLs Qt 5.15 e o CRT MSVC que vêm com o Roblox Studio rodam no WinBridge:
+- CRT e Qt inicializam; `ucrtbase` sai da pasta do Studio.
+- Funcionam `QString`, PCRE2, `QCoreApplication` e exceções C++ atravessando frames `__CxxFrameHandler4`.
+- `QApplication` sobe com o plugin `qwindows` e mostra uma janela real; clique e teclado chegam aos widgets.
+
+A saída dos testes (`qt_core`, `qt_hello`) é idêntica à do Windows nativo. Para isso vieram DLLs mínimas (`ole32`, `oleaut32`, `shell32`, `imm32`, `winmm`, `version`…) e o caminho de busca de DLLs (`SetDllDirectory`/`AddDllDirectory`/`LOAD_WITH_ALTERED_SEARCH_PATH`). Próximo: DPI por monitor (7c-4), `opengl32` sobre EGL (7c-5) e subsurfaces GL (7c-6). Detalhes em [docs/gui.md](docs/gui.md) e [docs/compat/minidlls.md](docs/compat/minidlls.md).
+
+**GUI (7b):** popups, filhos com recorte, moldura própria, clipboard, cursores, ícones, monitores, regiões e paths: o que o Qt pede ao Windows.
 
 **GUI (7a):** `user32.dll` e `gdi32.dll` próprios (PE) sobre um gerenciador de janelas no host (o papel do `win32k`) e um driver Wayland carregado sob demanda (`winbridge-gui.so`: `xdg_toplevel`, `wl_shm`, teclado xkb, texto com fontconfig + FreeType). Funcionam classes, `CreateWindowEx` com a sequência de mensagens do Windows, filas por thread, `SendMessage` entre threads, timers, `MsgWaitForMultipleObjects`, `BeginPaint`/`WM_PAINT`, DCs de janela e de memória, `BitBlt` com ROPs, fontes, `DrawText`, mouse e teclado. Janelas ANSI e Unicode convivem. Controles, diálogos e menus vêm na 7b; OpenGL, Qt e DPI na 7c. Detalhes em [docs/gui.md](docs/gui.md).
 

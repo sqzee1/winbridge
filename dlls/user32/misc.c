@@ -212,10 +212,106 @@ USER UINT GetCaretBlinkTime(void) { return 530; }
 #define SPI_GETCLIENTAREAANIMATION 0x1042
 #define SPI_GETDROPSHADOW      0x1024
 
+#define SPI_GETICONTITLELOGFONT 0x001F
+#define SPI_GETNONCLIENTMETRICS 0x0029
+#define SPI_GETICONMETRICS     0x002D
+
+typedef struct {
+    UINT cbSize;
+    int iBorderWidth, iScrollWidth, iScrollHeight, iCaptionWidth, iCaptionHeight;
+    LOGFONTW lfCaptionFont;
+    int iSmCaptionWidth, iSmCaptionHeight;
+    LOGFONTW lfSmCaptionFont;
+    int iMenuWidth, iMenuHeight;
+    LOGFONTW lfMenuFont, lfStatusFont, lfMessageFont;
+    int iPaddedBorderWidth;
+} NONCLIENTMETRICSW;
+typedef struct {
+    UINT cbSize;
+    int iBorderWidth, iScrollWidth, iScrollHeight, iCaptionWidth, iCaptionHeight;
+    LOGFONTA lfCaptionFont;
+    int iSmCaptionWidth, iSmCaptionHeight;
+    LOGFONTA lfSmCaptionFont;
+    int iMenuWidth, iMenuHeight;
+    LOGFONTA lfMenuFont, lfStatusFont, lfMessageFont;
+    int iPaddedBorderWidth;
+} NONCLIENTMETRICSA;
+typedef struct { UINT cbSize; int iHorzSpacing, iVertSpacing, iTitleWrap; LOGFONTW lfFont; } ICONMETRICSW;
+typedef struct { UINT cbSize; int iHorzSpacing, iVertSpacing, iTitleWrap; LOGFONTA lfFont; } ICONMETRICSA;
+
+/* the Windows 10 UI font at 96 DPI: Segoe UI 9 pt */
+static void ui_font(LOGFONTW *lf)
+{
+    static const WCHAR face[] = L"Segoe UI";
+    memset(lf, 0, sizeof *lf);
+    lf->lfHeight = -12;
+    lf->lfWeight = 400;
+    lf->lfCharSet = 1;                              /* DEFAULT_CHARSET */
+    for (int i = 0; face[i]; i++) lf->lfFaceName[i] = face[i];
+}
+
+static void ui_font_a(LOGFONTA *lf)
+{
+    LOGFONTW w;
+    ui_font(&w);
+    memcpy(lf, &w, __builtin_offsetof(LOGFONTW, lfFaceName));
+    for (int i = 0; i < 32; i++) lf->lfFaceName[i] = (char)w.lfFaceName[i];
+}
+
+/* Windows 10 defaults, consistent with GetSystemMetrics (SM_CYCAPTION = iCaptionHeight + 1) */
+#define NCM_FILL(m, font)                                                               do {                                                                                    (m)->iBorderWidth = 1;                                                              (m)->iScrollWidth = GetSystemMetrics(2);                                            (m)->iScrollHeight = GetSystemMetrics(3);                                           (m)->iCaptionWidth = 36;                                                            (m)->iCaptionHeight = GetSystemMetrics(4) - 1;                                      (m)->iSmCaptionWidth = (m)->iSmCaptionHeight = 22;                                  (m)->iMenuWidth = (m)->iMenuHeight = GetSystemMetrics(15) - 1;                      font(&(m)->lfCaptionFont); font(&(m)->lfSmCaptionFont);                             font(&(m)->lfMenuFont); font(&(m)->lfStatusFont); font(&(m)->lfMessageFont);     } while (0)
+
+static BOOL spi_fonts(UINT action, UINT uparam, void *pv, int ansi)
+{
+    if (!pv) { set_error(ERROR_INVALID_PARAMETER); return FALSE; }
+    switch (action) {
+    case SPI_GETNONCLIENTMETRICS: {
+        /* cbSize with or without iPaddedBorderWidth (pre-Vista layout) */
+        UINT full = ansi ? sizeof(NONCLIENTMETRICSA) : sizeof(NONCLIENTMETRICSW), size = *(UINT *)pv;
+        if ((size != full && size != full - sizeof(int)) || (uparam && uparam != size)) { set_error(ERROR_INVALID_PARAMETER); return FALSE; }
+        if (ansi) {
+            NONCLIENTMETRICSA m;
+            memset(&m, 0, sizeof m);
+            NCM_FILL(&m, ui_font_a);
+            m.iPaddedBorderWidth = GetSystemMetrics(92);
+            m.cbSize = size;
+            memcpy(pv, &m, size);
+        } else {
+            NONCLIENTMETRICSW m;
+            memset(&m, 0, sizeof m);
+            NCM_FILL(&m, ui_font);
+            m.iPaddedBorderWidth = GetSystemMetrics(92);
+            m.cbSize = size;
+            memcpy(pv, &m, size);
+        }
+        return TRUE;
+    }
+    case SPI_GETICONMETRICS: {
+        UINT size = *(UINT *)pv;
+        if (size != (ansi ? sizeof(ICONMETRICSA) : sizeof(ICONMETRICSW))) { set_error(ERROR_INVALID_PARAMETER); return FALSE; }
+        ICONMETRICSW *m = pv;                       /* the ints lead both layouts */
+        m->iHorzSpacing = m->iVertSpacing = 75;
+        m->iTitleWrap = 1;
+        if (ansi) ui_font_a(&((ICONMETRICSA *)pv)->lfFont);
+        else ui_font(&m->lfFont);
+        return TRUE;
+    }
+    case SPI_GETICONTITLELOGFONT:
+        if (ansi) ui_font_a(pv);
+        else ui_font(pv);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 USER BOOL SystemParametersInfoW(UINT action, UINT uparam, void *pv, UINT winini)
 {
     (void)uparam; (void)winini;
     switch (action) {
+    case SPI_GETNONCLIENTMETRICS:
+    case SPI_GETICONMETRICS:
+    case SPI_GETICONTITLELOGFONT:
+        return spi_fonts(action, uparam, pv, 0);
     case SPI_GETWORKAREA: {
         RECT *r = pv;
         if (!r) return FALSE;
@@ -243,6 +339,8 @@ USER BOOL SystemParametersInfoW(UINT action, UINT uparam, void *pv, UINT winini)
 
 USER BOOL SystemParametersInfoA(UINT action, UINT uparam, void *pv, UINT winini)
 {
+    if (action == SPI_GETNONCLIENTMETRICS || action == SPI_GETICONMETRICS || action == SPI_GETICONTITLELOGFONT)
+        return spi_fonts(action, uparam, pv, 1);
     return SystemParametersInfoW(action, uparam, pv, winini);
 }
 

@@ -35,7 +35,7 @@ static const struct { BYTE vk; char plain, shifted; } oem_keys[] = {
 };
 
 /* the character a key makes on the US layout, 0 if none */
-static WCHAR us_char(UINT vk, const BYTE *keys)
+WCHAR us_char(UINT vk, const BYTE *keys)
 {
     int shift = keys && (keys[VK_SHIFT] & 0x80);
     int ctrl = keys && (keys[VK_CONTROL] & 0x80);
@@ -209,4 +209,59 @@ USER LPSTR CharNextExA(WORD cp, LPCSTR s, DWORD flags)
     s++;
     while ((*s & 0xC0) == 0x80) s++;
     return (LPSTR)s;
+}
+
+/* ---------------- DeferWindowPos: a list applied at the end ---------------- */
+
+USER BOOL IsWindow(HWND hwnd);
+USER BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
+
+typedef struct { HWND hwnd, after; int x, y, cx, cy; UINT flags; } defer_pos;
+typedef struct { int n, cap; defer_pos *pos; } defer_list;
+
+USER HANDLE BeginDeferWindowPos(int count)
+{
+    if (count < 0) { set_error(ERROR_INVALID_PARAMETER); return NULL; }
+    defer_list *l = u_malloc(sizeof *l);
+    if (!l) return NULL;
+    l->cap = count > 0 ? count : 4;
+    l->pos = u_malloc(l->cap * sizeof *l->pos);
+    if (!l->pos) { u_free(l); return NULL; }
+    return l;
+}
+
+USER HANDLE DeferWindowPos(HANDLE h, HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags)
+{
+    defer_list *l = h;
+    if (!l) { set_error(ERROR_INVALID_PARAMETER); return NULL; }
+    if (!IsWindow(hwnd)) { set_error(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
+    for (int i = 0; i < l->n; i++)                  /* the same window again: the later call wins */
+        if (l->pos[i].hwnd == hwnd) {
+            l->pos[i] = (defer_pos){ hwnd, after, x, y, cx, cy, flags };
+            return l;
+        }
+    if (l->n == l->cap) {
+        defer_pos *p = u_malloc(2 * l->cap * sizeof *p);
+        if (!p) return NULL;
+        memcpy(p, l->pos, l->n * sizeof *p);
+        u_free(l->pos);
+        l->pos = p;
+        l->cap *= 2;
+    }
+    l->pos[l->n++] = (defer_pos){ hwnd, after, x, y, cx, cy, flags };
+    return l;
+}
+
+USER BOOL EndDeferWindowPos(HANDLE h)
+{
+    defer_list *l = h;
+    if (!l) { set_error(ERROR_INVALID_PARAMETER); return FALSE; }
+    BOOL ok = TRUE;
+    for (int i = 0; i < l->n; i++) {
+        defer_pos *p = &l->pos[i];
+        if (!SetWindowPos(p->hwnd, p->after, p->x, p->y, p->cx, p->cy, p->flags)) ok = FALSE;
+    }
+    u_free(l->pos);
+    u_free(l);
+    return ok;
 }

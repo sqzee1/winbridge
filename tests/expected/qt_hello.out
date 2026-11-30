@@ -1,0 +1,20 @@
+PASS  LoadLibraryEx Qt5Widgets.dll (with Qt5Gui, Qt5Core)
+PASS  Qt5Core and Qt5Gui loaded with it
+PASS  QApplication constructed (qwindows platform plugin loaded)
+PASS  QGuiApplication::platformName = "windows"
+PASS  top-level QWidget is a real HWND
+PASS  the HWND is visible after show()
+PASS  GetWindowText = the window title
+PASS  window class is Qt's (Qt5...QWindow...)
+PASS  client area 300x120
+PASS  child widgets are not native (no child HWNDs)
+PASS  no child HWND under the top-level
+PASS  button starts unchecked
+PASS  mouse click toggles the QPushButton
+PASS  a second click untoggles it
+PASS  QLineEdit has the focus
+PASS  keys typed into the QLineEdit
+PASS  QLineEdit::text = "qt ok"
+PASS  the HWND is gone with the widget
+PASS  QApplication destroyed
+qt_hello: all passed

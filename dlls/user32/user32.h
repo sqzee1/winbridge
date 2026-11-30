@@ -233,4 +233,7 @@ void *memmove(void *d, const void *s, size_t n);
 
 static inline HWND hwnd_of(uint64_t v) { return (HWND)(uintptr_t)v; }
 
+/* extra.c: the character a key makes on the US layout, 0 if none */
+WCHAR us_char(UINT vk, const BYTE *keys);
+
 #endif
