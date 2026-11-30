@@ -1,7 +1,12 @@
-; gdi32.dll exports (WinBridge phase 7a): objects, DCs, drawing, bitmaps, text
+; gdi32.dll exports (WinBridge phase 7b): objects, DCs, drawing, bitmaps, text
 LIBRARY gdi32.dll
 EXPORTS
+    AbortDoc
+    AbortPath
+    BeginPath
     BitBlt
+    CloseFigure
+    CombineRgn
     CreateBitmap
     CreateBrushIndirect
     CreateCompatibleBitmap
@@ -9,6 +14,8 @@ EXPORTS
     CreateDCA
     CreateDCW
     CreateDIBSection
+    CreateEllipticRgn
+    CreateEllipticRgnIndirect
     CreateFontA
     CreateFontIndirectA
     CreateFontIndirectW
@@ -18,29 +25,49 @@ EXPORTS
     CreatePenIndirect
     CreateRectRgn
     CreateRectRgnIndirect
+    CreateRoundRectRgn
     CreateSolidBrush
     DeleteDC
     DeleteObject
     Ellipse
+    EndDoc
+    EndPage
+    EndPath
+    EqualRgn
+    Escape
+    ExcludeClipRect
     ExtCreatePen
+    ExtCreateRegion
+    ExtEscape
+    ExtSelectClipRgn
     ExtTextOutA
     ExtTextOutW
+    FillPath
+    FillRgn
+    FlattenPath
+    FrameRgn
     GdiFlush
     GetBkColor
     GetBkMode
     GetCharWidth32W
     GetCharWidthW
     GetClipBox
+    GetClipRgn
     GetCurrentObject
     GetCurrentPositionEx
     GetDIBits
     GetDeviceCaps
+    GetGraphicsMode
     GetMapMode
     GetObjectA
     GetObjectType
     GetObjectW
+    GetPath
     GetPixel
+    GetPolyFillMode
     GetROP2
+    GetRandomRgn
+    GetRegionData
     GetRgnBox
     GetStockObject
     GetStretchBltMode
@@ -57,30 +84,49 @@ EXPORTS
     GetTextMetricsW
     GetViewportOrgEx
     GetWindowOrgEx
+    GetWorldTransform
     IntersectClipRect
+    InvertRgn
     LineTo
+    ModifyWorldTransform
     MoveToEx
+    OffsetClipRgn
+    OffsetRgn
     OffsetViewportOrgEx
     OffsetWindowOrgEx
+    PaintRgn
     PatBlt
+    PathToRegion
+    PolyBezier
+    PolyBezierTo
+    PolyPolygon
+    PolyPolyline
     Polygon
     Polyline
     PolylineTo
+    PtInRegion
+    PtVisible
+    RectInRegion
+    RectVisible
     Rectangle
     RestoreDC
     RoundRect
     SaveDC
+    SelectClipPath
     SelectClipRgn
     SelectObject
+    SetAbortProc
     SetBkColor
     SetBkMode
     SetDCBrushColor
     SetDCPenColor
     SetDIBits
     SetDIBitsToDevice
+    SetGraphicsMode
     SetMapMode
     SetPixel
     SetPixelV
+    SetPolyFillMode
     SetROP2
     SetRectRgn
     SetStretchBltMode
@@ -88,9 +134,18 @@ EXPORTS
     SetTextColor
     SetViewportOrgEx
     SetWindowOrgEx
+    SetWorldTransform
+    StartDocA
+    StartDocW
+    StartPage
     StretchBlt
     StretchDIBits
+    StrokeAndFillPath
+    StrokePath
     TextOutA
     TextOutW
+    WidenPath
     WbGdiGetDC
     WbGdiReleaseDC
+    WbGdiBitmapBits
+    WbGdiBlendBits

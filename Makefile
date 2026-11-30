@@ -38,6 +38,8 @@ MSVCRT_OBJS := $(patsubst dlls/msvcrt/%.c,$(BUILD)/pe/msvcrt/%.o,$(wildcard dlls
                $(patsubst dlls/msvcrt/%.S,$(BUILD)/pe/msvcrt/%_asm.o,$(wildcard dlls/msvcrt/*.S))
 
 ADVAPI_OBJS := $(patsubst dlls/advapi32/%.c,$(BUILD)/pe/advapi32/%.o,$(wildcard dlls/advapi32/*.c))
+DWMAPI_OBJS := $(BUILD)/pe/dwmapi/dwmapi.o
+UXTHEME_OBJS := $(BUILD)/pe/uxtheme/uxtheme.o
 GDI32_OBJS  := $(patsubst dlls/gdi32/%.c,$(BUILD)/pe/gdi32/%.o,$(wildcard dlls/gdi32/*.c))
 USER32_OBJS := $(patsubst dlls/user32/%.c,$(BUILD)/pe/user32/%.o,$(wildcard dlls/user32/*.c))
 
@@ -45,6 +47,8 @@ NTDLL     := $(WINLIB)/ntdll.dll
 KERNEL32  := $(WINLIB)/kernel32.dll
 MSVCRT    := $(WINLIB)/msvcrt.dll
 ADVAPI32  := $(WINLIB)/advapi32.dll
+DWMAPI    := $(WINLIB)/dwmapi.dll
+UXTHEME   := $(WINLIB)/uxtheme.dll
 GDI32     := $(WINLIB)/gdi32.dll
 USER32    := $(WINLIB)/user32.dll
 GUI_SO    := $(LIB)/winbridge-gui.so
@@ -54,14 +58,15 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/seh_basic.exe $(BUILD)/tests/crt_hello.exe $(BUILD)/tests/cxx_eh.exe \
              $(BUILD)/tests/fs_basic.exe $(BUILD)/tests/crt_files.exe $(BUILD)/tests/reg_basic.exe \
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
-             $(BUILD)/tests/gui_basic.exe
-TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe
+             $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe
+TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
+             $(BUILD)/tests/gui_demo7b.exe
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
 CMD_EXE := $(WINLIB)/cmd.exe
 
-all: $(BUILD)/winbridge $(GUI_SO) $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(GDI32) $(USER32) $(CMD_EXE) $(TEST_EXES) $(TEST_DLLS)
+all: $(BUILD)/winbridge $(GUI_SO) $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(GDI32) $(USER32) $(DWMAPI) $(UXTHEME) $(CMD_EXE) $(TEST_EXES) $(TEST_DLLS)
 
 # ---- programs shipped in system32 (ordinary Windows programs, normal mingw CRT)
 $(CMD_EXE): programs/cmd/cmd.c
@@ -182,6 +187,24 @@ $(USER32): $(USER32_OBJS) dlls/user32/user32.def $(LIB)/libgdi32.a $(LIB)/libker
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libuser32.a -o $@ $(USER32_OBJS) 		dlls/user32/user32.def $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
 $(LIB)/libuser32.a: $(USER32)
 
+# ---- dwmapi.dll, uxtheme.dll
+$(BUILD)/pe/dwmapi/%.o: dlls/dwmapi/%.c $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+
+$(DWMAPI): $(DWMAPI_OBJS) dlls/dwmapi/dwmapi.def $(LIB)/libuser32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libdwmapi.a -o $@ $(DWMAPI_OBJS) \
+		dlls/dwmapi/dwmapi.def $(LIB)/libuser32.a
+
+$(BUILD)/pe/uxtheme/%.o: dlls/uxtheme/%.c $(GEN)/.stamp
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
+
+$(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libuxtheme.a -o $@ $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
+
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
@@ -239,8 +262,16 @@ $(BUILD)/tests/gui_basic.exe: tests/gui_basic.c $(LIB)/libuser32.a $(LIB)/libgdi
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 
+$(BUILD)/tests/gui_qtlike.exe: tests/gui_qtlike.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(LIB)/libdwmapi.a $(LIB)/libuxtheme.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libdwmapi.a $(LIB)/libuxtheme.a $(LIB)/libkernel32.a
+
 # manual demo (a real window on the Wayland display): ./build/winbridge build/tests/gui_demo.exe
 $(BUILD)/tests/gui_demo.exe: tests/gui_demo.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+
+$(BUILD)/tests/gui_demo7b.exe: tests/gui_demo7b.c $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 

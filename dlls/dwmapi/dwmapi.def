@@ -1,0 +1,16 @@
+; dwmapi.dll exports (WinBridge phase 7b)
+LIBRARY dwmapi.dll
+EXPORTS
+    DwmDefWindowProc
+    DwmEnableBlurBehindWindow
+    DwmEnableComposition
+    DwmExtendFrameIntoClientArea
+    DwmFlush
+    DwmGetColorizationColor
+    DwmGetCompositionTimingInfo
+    DwmGetWindowAttribute
+    DwmInvalidateIconicBitmaps
+    DwmIsCompositionEnabled
+    DwmSetIconicLivePreviewBitmap
+    DwmSetIconicThumbnail
+    DwmSetWindowAttribute

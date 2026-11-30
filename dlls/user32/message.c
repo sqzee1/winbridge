@@ -296,7 +296,12 @@ static int get_msg(MSG *msg, HWND hwnd, UINT min, UINT max, ULONG flags)
             NtUserReplyMessage((ULONG_PTR)r);
             continue;
         }
-        if (flags & WB_GM_REMOVE) { last_time = msg->time; last_pt = msg->pt; }
+        if (flags & WB_GM_REMOVE) {
+            last_time = msg->time;
+            last_pt = msg->pt;
+            nc_translate(msg);
+        }
+        hooks_getmessage(msg, (flags & WB_GM_REMOVE) != 0);
         return 1;
     }
 }
@@ -480,6 +485,8 @@ USER HCURSOR SetCursor(HCURSOR c);
 
 USER LRESULT DefWindowProcW(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    LRESULT nr;
+    if (def_nc(hwnd, msg, wp, lp, &nr)) return nr;
     switch (msg) {
     case WM_NCCREATE:
         return TRUE;                                 /* the host stored the title at creation */
@@ -527,21 +534,14 @@ USER LRESULT DefWindowProcW(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SYSKEYDOWN:
         if (wp == VK_F4 && (lp & (1 << 29))) send_w(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
         return 0;
-    case WM_SYSCOMMAND:
-        if ((wp & 0xFFF0) == SC_CLOSE) send_w(hwnd, WM_CLOSE, 0, 0);
-        return 0;
-    case WM_SETCURSOR:
-        if (LOWORD(lp) == HTCLIENT) {
-            HCURSOR c = (HCURSOR)GetClassLongPtrW(hwnd, GCLP_HCURSOR);
-            if (c) { SetCursor(c); return TRUE; }
-        }
-        return FALSE;
     case WM_MOUSEACTIVATE:   return MA_ACTIVATE;
     case WM_NCHITTEST:       return HTCLIENT;
     case WM_NCACTIVATE:      return TRUE;
     case WM_QUERYENDSESSION: return TRUE;
-    case WM_SYSCHAR:
     case WM_NCCALCSIZE:
+        nccalc_default = hwnd;                       /* see frame_apply */
+        return 0;
+    case WM_SYSCHAR:
     case WM_GETMINMAXINFO:
     case WM_SHOWWINDOW:
     case WM_GETICON:

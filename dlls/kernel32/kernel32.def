@@ -126,6 +126,17 @@ EXPORTS
     HeapSize = ntdll.RtlSizeHeap
     LocalAlloc
     LocalFree
+    LocalLock
+    LocalUnlock
+    LocalSize
+    LocalHandle
+    LocalReAlloc
+    GlobalLock
+    GlobalUnlock
+    GlobalSize
+    GlobalHandle
+    GlobalFlags
+    GlobalReAlloc
     VirtualAlloc
     VirtualFree
     VirtualProtect

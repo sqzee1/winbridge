@@ -186,26 +186,6 @@ USER int MessageBoxA(HWND owner, LPCSTR text, LPCSTR caption, UINT type) { retur
 
 USER BOOL MessageBeep(UINT type) { (void)type; return TRUE; }
 
-/* ---------------- cursors and icons (placeholders until 7b) ---------------- */
-
-static HCURSOR cur_cursor;
-static int cursor_count;
-
-static HANDLE fake_res(uintptr_t kind, const void *name)
-{
-    return (HANDLE)(kind | (IS_INTRESOURCE(name) ? ((uintptr_t)name & 0xFFFF) : 0xFFFF));
-}
-
-USER HCURSOR LoadCursorW(HINSTANCE inst, LPCWSTR name) { (void)inst; return fake_res(0x20000, name); }
-USER HCURSOR LoadCursorA(HINSTANCE inst, LPCSTR name)  { (void)inst; return fake_res(0x20000, name); }
-USER HICON   LoadIconW(HINSTANCE inst, LPCWSTR name)   { (void)inst; return fake_res(0x30000, name); }
-USER HICON   LoadIconA(HINSTANCE inst, LPCSTR name)    { (void)inst; return fake_res(0x30000, name); }
-USER BOOL    DestroyCursor(HCURSOR c) { (void)c; return TRUE; }
-USER BOOL    DestroyIcon(HICON i) { (void)i; return TRUE; }
-USER HCURSOR SetCursor(HCURSOR c) { HCURSOR o = cur_cursor; cur_cursor = c; return o; }
-USER HCURSOR GetCursor(void) { return cur_cursor; }
-USER int     ShowCursor(BOOL show) { return show ? ++cursor_count : --cursor_count; }
-
 /* ---------------- metrics, parameters, DPI ---------------- */
 
 USER int GetSystemMetrics(int index)

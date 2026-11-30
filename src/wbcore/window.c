@@ -10,10 +10,15 @@
  * Message retrieval order, as on Windows: sent messages, posted and input
  * messages (in arrival order), WM_QUIT, WM_PAINT, WM_TIMER.
  *
- * 7a limits: top-level windows have no non-client area (the compositor
- * draws the frame, or nobody does), child windows draw into the top-level
- * surface without clipping against siblings and get no mouse input of their
- * own, update regions are bounding rectangles.
+ * Child windows draw into their top-level's surface through a visible
+ * region computed here (parent clipping, WS_CLIPSIBLINGS against siblings
+ * above, WS_CLIPCHILDREN), and get mouse input from a hit-test over the
+ * z-order. Owned popups become xdg_popups placed relative to their owner:
+ * screen coordinates are a consistent fiction (Wayland gives none).
+ *
+ * Limits: top-level windows have no non-client area of their own (the
+ * compositor draws the frame, or the app draws a custom one in its client
+ * area); update regions are bounding rectangles.
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -21,6 +26,7 @@
 #include "wbcore.h"
 #include "gui/gui.h"
 #include "wb/guiinfo.h"
+#include "wb/rgnops.h"
 #include "wb/fileinfo.h"
 
 #include <dlfcn.h>
@@ -59,13 +65,44 @@
 #define WM_MBUTTONUP    0x0208
 #define WM_MBUTTONDBLCLK 0x0209
 #define WM_MOUSEWHEEL   0x020A
+#define WM_XBUTTONDOWN  0x020B
+#define WM_MOUSEHWHEEL  0x020E
+#define WM_MOUSEHOVER   0x02A1
+#define WM_NCMOUSELEAVE 0x02A2
 #define WM_MOUSELEAVE   0x02A3
+#define WM_CANCELMODE   0x001F
+#define WM_DESTROYCLIPBOARD 0x0307
 #define WM_USER         0x0400
 
+#define WS_POPUP        0x80000000u
 #define WS_CHILD        0x40000000u
+#define WS_MINIMIZE     0x20000000u
 #define WS_VISIBLE      0x10000000u
+#define WS_DISABLED     0x08000000u
+#define WS_CLIPSIBLINGS 0x04000000u
+#define WS_CLIPCHILDREN 0x02000000u
+#define WS_MAXIMIZE     0x01000000u
 #define WS_CAPTION      0x00C00000u
+#define WS_EX_TOPMOST   0x00000008u
+#define WS_EX_TOOLWINDOW 0x00000080u
 #define CS_DBLCLKS      0x0008u
+
+#define SWP_NOZORDER    0x0004
+#define HWND_TOP        0
+#define HWND_BOTTOM     1
+#define HWND_TOPMOST    ((uint64_t)-1)
+#define HWND_NOTOPMOST  ((uint64_t)-2)
+
+#define TME_HOVER     0x00000001u
+#define TME_LEAVE     0x00000002u
+#define TME_NONCLIENT 0x00000010u
+#define TME_QUERY     0x40000000u
+#define TME_CANCEL    0x80000000u
+
+#define MK_XBUTTON1 0x20
+#define MK_XBUTTON2 0x40
+#define VK_XBUTTON1 0x05
+#define VK_XBUTTON2 0x06
 #define CW_USEDEFAULT   ((int32_t)0x80000000)
 
 #define GWLP_WNDPROC    (-4)
@@ -170,12 +207,18 @@ typedef struct {
     size_t     old_size, bits_size;
     void      *drv;                /* driver surface */
     int        drv_shown;
+    int        drv_kind;           /* WB_SURF_* it was created as */
+    uint32_t   pop_parent;         /* popup / transient: the top-level it hangs from */
+    int64_t    z;                  /* among siblings: higher = above */
+    int        custom_frame;       /* the app draws its own frame: no server decorations */
+    uint32_t   lflags, lkey, lalpha;   /* layered: WB_LAYERED_*, color key (pixel), constant alpha */
+    int64_t    defer_ms;           /* present held back since (CLOCK_MONOTONIC ms) while the tree paints */
 } wwin;
 
 typedef struct entry {
     wb_msg m;
     int    internal;               /* INT_* */
-    int    a, b;
+    int    a, b, c;
 } entry;
 
 enum { INT_NONE = 0, INT_CONFIGURE, INT_FOCUS };
@@ -228,6 +271,31 @@ static uint8_t keystate[256];     /* bit 7 down, bit 0 toggled */
 static uint32_t last_click_time, last_click_hwnd, last_click_msg;
 static wb_point last_click_pt;
 static int next_x = 100, next_y = 100;
+static int win_hi = 1;            /* windows[] slots in use are below this */
+static int64_t z_top, z_bottom;   /* z counters: new top-levels above, new children below */
+
+/* TrackMouseEvent (one pointer, one tracked window) */
+static uint32_t track_hwnd, track_flags, track_hover_ms;
+static struct timespec hover_since;
+static wb_point hover_pt;
+
+/* the window under the pointer (hit-test result, not the capture) */
+static uint32_t ptr_hwnd;
+
+/* clipboard: one store per process */
+typedef struct { uint32_t format; uint32_t size; uint8_t *data; } cb_item;
+static struct {
+    cb_item  items[32];
+    int      n;
+    uint32_t seq, owner, opener, opener_tid;
+    int      open, dirty;
+    int      foreign;              /* another client holds the selection; not fetched yet */
+} cb;
+
+/* last cursor sent to the driver */
+static uint64_t cursor_id = ~(uint64_t)0;
+
+static wb_screen_info screen_default = { 1920, 1080, 60000, 1, 0, 0, "" };
 
 /* ---------------- GUI driver ---------------- */
 
@@ -271,6 +339,14 @@ static const wb_gui_driver *display(void)
     return display_state > 0 ? drv : NULL;
 }
 
+/* the screen; without a display (yet), a plain 1080p one */
+static void get_screen(wb_screen_info *si)
+{
+    if (display_state > 0) drv->screen_info(si);
+    else *si = screen_default;
+    if (si->width <= 0 || si->height <= 0) *si = screen_default;
+}
+
 /* ---------------- helpers ---------------- */
 
 static uint32_t now_ms(void)
@@ -281,6 +357,9 @@ static uint32_t now_ms(void)
 }
 
 static uint32_t cur_tid(void) { return wb_cur_thread ? wb_cur_thread->u.thread.tid : 0; }
+
+static queue *get_queue(uint32_t tid, int create);
+static void wake(queue *q);
 
 static wwin *get_win(uint64_t h)
 {
@@ -328,6 +407,153 @@ static void origin_in_top(wwin *w, int *x, int *y)
         *x += w->wr.left;
         *y += w->wr.top;
         w = get_win(w->parent);
+    }
+}
+
+/* client origin of w in screen coordinates */
+static void screen_origin(wwin *w, int *x, int *y)
+{
+    wwin *t = top_of(w);
+    origin_in_top(w, x, y);
+    if (t) { *x += t->wr.left; *y += t->wr.top; }
+}
+
+static int is_child(const wwin *w) { return (w->style & WS_CHILD) != 0; }
+
+static uint32_t parent_of(const wwin *w) { return is_child(w) ? w->parent : 0; }
+
+/* visible within its top-level: the window and its child ancestors (the
+ * top-level's own visibility does not matter: hidden ones still draw) */
+static int really_visible(wwin *w)
+{
+    for (; w && is_child(w); w = get_win(w->parent)) if (!w->visible) return 0;
+    return 1;
+}
+
+/* the visible region of w in its top-level surface's coordinates (y-x
+ * banded rect list); returns the count, -1 when it does not fit in cap */
+static int vis_region(wwin *w, wb_rect *out, int cap)
+{
+    enum { CAP = 512 };
+    wb_rect *a = malloc(CAP * sizeof *a), *b = malloc(CAP * sizeof *b), *sub = malloc(CAP * sizeof *sub);
+    int32_t *scratch = malloc(WBR_SCRATCH(CAP, CAP) * sizeof *scratch);
+    int n = 0, ox, oy;
+    if (!a || !b || !sub || !scratch) { n = -1; goto out; }
+    origin_in_top(w, &ox, &oy);
+    a[0] = (wb_rect){ ox, oy, ox + client_w(w), oy + client_h(w) };
+    n = rect_empty(&a[0]) ? 0 : 1;
+    /* up the chain: clip to each parent's client area, cut siblings above */
+    for (wwin *cur = w; n > 0 && is_child(cur); cur = get_win(cur->parent)) {
+        wwin *p = get_win(cur->parent);
+        if (!p) break;
+        int px, py;
+        origin_in_top(p, &px, &py);
+        wb_rect pr = { px, py, px + client_w(p), py + client_h(p) };
+        int k = 0;
+        for (int i = 0; i < n; i++) if (rect_intersect(&b[k], &a[i], &pr)) k++;
+        memcpy(a, b, (size_t)k * sizeof *a);
+        n = k;
+        if (!(cur->style & WS_CLIPSIBLINGS) || !n) continue;
+        int ns = 0;
+        for (int i = 1; i < win_hi && ns < CAP; i++) {
+            wwin *s = windows[i];
+            if (!s || !s->used || s == cur || !is_child(s) || s->parent != cur->parent || !s->visible || s->z <= cur->z) continue;
+            sub[ns++] = (wb_rect){ px + s->wr.left, py + s->wr.top, px + s->wr.right, py + s->wr.bottom };
+        }
+        if (!ns) continue;
+        int r = wbr_op(a, n, sub, ns, WBR_DIFF, b, CAP, scratch);
+        if (r < 0) { n = -1; goto out; }
+        memcpy(a, b, (size_t)r * sizeof *a);
+        n = r;
+    }
+    if (n > 0 && (w->style & WS_CLIPCHILDREN)) {
+        int ns = 0;
+        for (int i = 1; i < win_hi && ns < CAP; i++) {
+            wwin *c = windows[i];
+            if (!c || !c->used || !is_child(c) || c->parent != w->hwnd || !c->visible) continue;
+            sub[ns++] = (wb_rect){ ox + c->wr.left, oy + c->wr.top, ox + c->wr.right, oy + c->wr.bottom };
+        }
+        if (ns) {
+            int r = wbr_op(a, n, sub, ns, WBR_DIFF, b, CAP, scratch);
+            if (r < 0) { n = -1; goto out; }
+            memcpy(a, b, (size_t)r * sizeof *a);
+            n = r;
+        }
+    }
+    if (n > cap) n = -1;
+    else if (n > 0) memcpy(out, a, (size_t)n * sizeof *a);
+out:
+    free(a); free(b); free(sub); free(scratch);
+    return n;
+}
+
+/* topmost visible child of p at (x, y) in p's client coordinates */
+static wwin *child_at(wwin *p, int x, int y, int flags, uint32_t skip)
+{
+    wwin *best = NULL;
+    for (int i = 1; i < win_hi; i++) {
+        wwin *c = windows[i];
+        if (!c || !c->used || !is_child(c) || c->parent != p->hwnd || c->hwnd == skip) continue;
+        if (!c->visible && (flags & WB_WFP_SKIPINVISIBLE)) continue;
+        if ((c->style & WS_DISABLED) && (flags & WB_WFP_SKIPDISABLED)) continue;
+        if (x < c->wr.left || x >= c->wr.right || y < c->wr.top || y >= c->wr.bottom) continue;
+        if (!best || c->z > best->z) best = c;
+    }
+    return best;
+}
+
+/* the deepest window at (x, y) of top-level t's client coordinates: what
+ * gets mouse input (disabled children pass it to their parent) */
+static wwin *hit_window(wwin *t, int x, int y, uint32_t skip)
+{
+    wwin *w = t;
+    for (;;) {
+        wwin *c = child_at(w, x, y, WB_WFP_SKIPINVISIBLE | WB_WFP_SKIPDISABLED, skip);
+        if (!c) return w;
+        x -= c->wr.left;
+        y -= c->wr.top;
+        w = c;
+    }
+}
+
+/* siblings of w (same parent, or all top-levels), excluding w */
+static int same_level(const wwin *a, const wwin *b)
+{
+    return a != b && is_child(a) == is_child(b) && parent_of(a) == parent_of(b);
+}
+
+/* z-order: put w just below `below` (NULL: at the top; (wwin*)1: at the bottom) */
+static void z_place(wwin *w, wwin *below)
+{
+    if (!below) { w->z = ++z_top; return; }
+    if (below == (wwin *)1) { w->z = --z_bottom; return; }
+    int64_t z = below->z - 1;
+    for (int i = 1; i < win_hi; i++) {
+        wwin *s = windows[i];
+        if (s && s->used && same_level(s, w) && s != below && s->z <= z) s->z--;
+    }
+    w->z = z;
+    if (z <= z_bottom) z_bottom = z - 1;
+}
+
+/* invalidate r (client coordinates of w; NULL = all) on w, and on its
+ * children when w does not clip them (they paint over what w repaints) */
+static void invalidate(wwin *w, const wb_rect *r, int erase)
+{
+    if (!w->visible) return;
+    wb_rect full = { 0, 0, client_w(w), client_h(w) }, x = full;
+    if (r && !rect_intersect(&x, r, &full)) return;
+    rect_union(&w->update, &x);
+    w->has_update = !rect_empty(&w->update);
+    if (erase) w->erase = 1;
+    queue *q = get_queue(w->tid, 0);
+    if (q) wake(q);
+    if (w->style & WS_CLIPCHILDREN) return;
+    for (int i = 1; i < win_hi; i++) {
+        wwin *c = windows[i];
+        if (!c || !c->used || !is_child(c) || c->parent != w->hwnd || !c->visible) continue;
+        wb_rect cr = { x.left - c->wr.left, x.top - c->wr.top, x.right - c->wr.left, x.bottom - c->wr.top };
+        invalidate(c, &cr, erase);
     }
 }
 
@@ -462,13 +688,37 @@ static int surface_resize(wwin *w, int cw, int ch)
     return 0;
 }
 
-typedef struct { void *drv; const uint32_t *bits; int stride, w, h; wb_rect r; } present_job;
+typedef struct { void *drv; const uint32_t *bits; int stride, w, h; wb_rect r; int use_fx; wb_present_fx fx; } present_job;
+
+/* a visible window of top's tree still waits for WM_PAINT: presenting now would show
+ * the parent's background where the children have not drawn yet (flicker on resize) */
+static int tree_paint_pending(wwin *top)
+{
+    if (!top->visible) return 0;
+    if (top->has_update) return 1;
+    for (int i = 1; i < win_hi; i++) {
+        wwin *c = windows[i];
+        if (!c || !c->used || !c->has_update || !c->visible || !(c->style & WS_CHILD)) continue;
+        wwin *p = c;
+        while (p && (p->style & WS_CHILD) && p->visible) p = get_win(p->parent);
+        if (p == top) return 1;
+    }
+    return 0;
+}
 
 /* take the dirty rectangle of w for presenting; lock held */
 static int take_present(wwin *w, present_job *j)
 {
     wb_surface *s = w->surf;
     if (!s || !w->drv || !w->drv_shown || rect_empty(&s->dirty)) return 0;
+    if (tree_paint_pending(w)) {                  /* the tree's last EndPaint presents */
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        if (!w->defer_ms) w->defer_ms = ms;
+        if (ms - w->defer_ms < 100) return 0;     /* an app that never paints still shows up */
+    }
+    w->defer_ms = 0;
     wb_rect full = { 0, 0, s->width, s->height }, d;
     if (!rect_intersect(&d, &s->dirty, &full)) { s->dirty = (wb_rect){ 0, 0, 0, 0 }; return 0; }
     j->drv = w->drv;
@@ -477,6 +727,13 @@ static int take_present(wwin *w, present_job *j)
     j->w = s->width;
     j->h = s->height;
     j->r = d;
+    j->use_fx = (w->lflags & WB_LAYERED_ON) != 0;
+    if (j->use_fx) {
+        j->fx.per_pixel = (w->lflags & WB_LAYERED_PIXEL) != 0;
+        j->fx.use_key = (w->lflags & WB_LAYERED_KEY) != 0;
+        j->fx.key = w->lkey;
+        j->fx.const_alpha = (w->lflags & WB_LAYERED_ALPHA) ? (int)w->lalpha : 255;
+    }
     s->dirty = (wb_rect){ 0, 0, 0, 0 };
     return 1;
 }
@@ -484,7 +741,7 @@ static int take_present(wwin *w, present_job *j)
 static void do_present(const present_job *j)
 {
     if (drv) drv->present(j->drv, j->bits, j->stride, j->w, j->h, j->r.left, j->r.top,
-                          j->r.right - j->r.left, j->r.bottom - j->r.top);
+                          j->r.right - j->r.left, j->r.bottom - j->r.top, j->use_fx ? &j->fx : NULL);
 }
 
 /* present every dirty top-level window of a thread; call without the lock */
@@ -493,7 +750,7 @@ static void flush_thread(uint32_t tid)
     present_job jobs[16];
     int n = 0;
     pthread_mutex_lock(&win_lock);
-    for (int i = 1; i < MAX_WINDOWS && n < 16; i++) {
+    for (int i = 1; i < win_hi && n < 16; i++) {
         wwin *w = windows[i];
         if (w && w->used && w->tid == tid && w->surf && take_present(w, &jobs[n])) n++;
     }
@@ -503,21 +760,57 @@ static void flush_thread(uint32_t tid)
 
 /* ---------------- driver callbacks (event thread) ---------------- */
 
-static void h_configure(uint32_t hwnd, int width, int height, int activated)
+static void h_configure(uint32_t hwnd, int width, int height, int flags)
 {
-    (void)activated;
     pthread_mutex_lock(&win_lock);
     wwin *w = get_win(hwnd);
     queue *q = w ? get_queue(w->tid, 1) : NULL;
-    if (q && width > 0 && height > 0) {
+    if (q) {
         entry e;
         memset(&e, 0, sizeof e);
         fill_msg(&e.m, hwnd, WM_NULL, 0, 0);
         e.internal = INT_CONFIGURE;
         e.a = width;
         e.b = height;
+        e.c = flags;
         push_entry(q, &e);
     }
+    pthread_mutex_unlock(&win_lock);
+}
+
+/* the compositor placed a popup: x, y relative to its parent surface */
+static void h_popup_configure(uint32_t hwnd, int x, int y, int width, int height)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd), *p = w ? get_win(w->pop_parent) : NULL;
+    if (w && p) {
+        int cw = width > 0 ? width : client_w(w), ch = height > 0 ? height : client_h(w);
+        w->wr = (wb_rect){ p->wr.left + x, p->wr.top + y, p->wr.left + x + cw, p->wr.top + y + ch };
+    }
+    pthread_mutex_unlock(&win_lock);
+}
+
+/* the compositor dismissed a popup (its parent went away, or it decided so) */
+static void h_popup_done(uint32_t hwnd)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win(hwnd);
+    if (w) post_win(w, WM_CANCELMODE, 0, 0);
+    pthread_mutex_unlock(&win_lock);
+}
+
+/* another client took the selection: the local clipboard is stale */
+static void h_selection_lost(void)
+{
+    pthread_mutex_lock(&win_lock);
+    for (int i = 0; i < cb.n; i++) free(cb.items[i].data);
+    cb.n = 0;
+    uint32_t old = cb.owner;
+    cb.owner = 0;
+    cb.foreign = 1;
+    cb.seq++;
+    wwin *o = get_win(old);
+    if (o) post_win(o, WM_DESTROYCLIPBOARD, 0, 0);
     pthread_mutex_unlock(&win_lock);
 }
 
@@ -537,21 +830,44 @@ static uint64_t mk_flags(void)
     if (keystate[VK_MBUTTON] & 0x80) f |= MK_MBUTTON;
     if (keystate[VK_SHIFT] & 0x80)   f |= MK_SHIFT;
     if (keystate[VK_CONTROL] & 0x80) f |= MK_CONTROL;
+    if (keystate[VK_XBUTTON1] & 0x80) f |= MK_XBUTTON1;
+    if (keystate[VK_XBUTTON2] & 0x80) f |= MK_XBUTTON2;
     return f;
 }
 
 static uint64_t pack_pt(int x, int y) { return ((uint64_t)(uint16_t)(int16_t)y << 16) | (uint16_t)(int16_t)x; }
 
+/* the pointer left the tracked window: WM_MOUSELEAVE, tracking ends */
+static void track_leave(void)
+{
+    wwin *t = get_win(track_hwnd);
+    if (t && (track_flags & TME_LEAVE)) post_win(t, (track_flags & TME_NONCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+    track_hwnd = 0;
+    track_flags = 0;
+}
+
 static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pressed, int wheel, uint32_t time)
 {
     (void)time;
     pthread_mutex_lock(&win_lock);
-    wwin *w = get_win(capture_hwnd ? capture_hwnd : hwnd);
-    if (!w) { pthread_mutex_unlock(&win_lock); return; }
     wwin *top = get_win(hwnd);
-    if (top) cursor_pos = (wb_point){ top->wr.left + x, top->wr.top + y };
-    /* client coordinates of the target (capture may be another window) */
-    int cx = cursor_pos.x - w->wr.left, cy = cursor_pos.y - w->wr.top;
+    if (!top) { pthread_mutex_unlock(&win_lock); return; }
+    cursor_pos = (wb_point){ top->wr.left + x, top->wr.top + y };
+    wwin *hit = kind == WB_PTR_LEAVE ? NULL : hit_window(top, x, y, 0);
+    ptr_hwnd = hit ? hit->hwnd : 0;
+    if (kind == WB_PTR_LEAVE && hover_hwnd == hwnd) hover_hwnd = 0;
+    if (track_hwnd && track_hwnd != ptr_hwnd) track_leave();
+    if (track_hwnd && (kind == WB_PTR_MOTION || kind == WB_PTR_ENTER) &&
+        (abs(cursor_pos.x - hover_pt.x) > 2 || abs(cursor_pos.y - hover_pt.y) > 2)) {
+        hover_pt = cursor_pos;                       /* moved beyond SM_CXMOUSEHOVER: restart the hover delay */
+        clock_gettime(CLOCK_MONOTONIC, &hover_since);
+    }
+    wwin *w = get_win(capture_hwnd) ? get_win(capture_hwnd) : hit;
+    if (!w) { pthread_mutex_unlock(&win_lock); return; }
+    /* client coordinates of the target (the capture may be another window) */
+    int ox, oy;
+    screen_origin(w, &ox, &oy);
+    int cx = cursor_pos.x - ox, cy = cursor_pos.y - oy;
     queue *q = get_queue(w->tid, 1);
     if (!q) { pthread_mutex_unlock(&win_lock); return; }
 
@@ -575,11 +891,13 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
         if (hover_hwnd == hwnd) hover_hwnd = 0;
         break;
     case WB_PTR_BUTTON: {
-        static const uint32_t down[] = { 0, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN };
-        static const uint32_t vks[] = { 0, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON };
-        if (button < 1 || button > 3) break;
+        static const uint32_t down[] = { 0, WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN, WM_XBUTTONDOWN, WM_XBUTTONDOWN };
+        static const uint32_t vks[] = { 0, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
+        if (button < 1 || button > 5) break;
         if (pressed) keystate[vks[button]] |= 0x80; else keystate[vks[button]] &= (uint8_t)~0x80;
+        if (track_hwnd) { hover_pt = cursor_pos; clock_gettime(CLOCK_MONOTONIC, &hover_since); }
         uint32_t msg = down[button] + (pressed ? 0 : 1);
+        uint64_t xb = button == WB_BTN_X1 ? 1u << 16 : button == WB_BTN_X2 ? 2u << 16 : 0;   /* XBUTTON1/2 in HIWORD */
         if (pressed) {
             uint32_t t = now_ms();
             int dbl = (w->cls && (w->cls->style & CS_DBLCLKS)) && last_click_hwnd == w->hwnd && last_click_msg == msg &&
@@ -590,11 +908,13 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
             last_click_pt = cursor_pos;
             if (dbl) { msg += 2; last_click_hwnd = 0; }
         }
-        post_to(q, w->hwnd, msg, mk_flags(), pack_pt(cx, cy));
+        post_to(q, w->hwnd, msg, mk_flags() | xb, pack_pt(cx, cy));
         break;
     }
     case WB_PTR_WHEEL:
-        post_to(q, focus_hwnd && get_win(focus_hwnd) ? focus_hwnd : w->hwnd, WM_MOUSEWHEEL,
+    case WB_PTR_HWHEEL:
+        /* to the window under the pointer (Windows 10+ default), user32 bubbles it up */
+        post_to(q, w->hwnd, kind == WB_PTR_WHEEL ? WM_MOUSEWHEEL : WM_MOUSEHWHEEL,
                 ((uint64_t)(uint16_t)(int16_t)wheel << 16) | mk_flags(), pack_pt(cursor_pos.x, cursor_pos.y));
         break;
     }
@@ -652,7 +972,9 @@ static void h_focus(uint32_t hwnd, int gained)
     pthread_mutex_unlock(&win_lock);
 }
 
-static const wb_gui_host host_callbacks = { h_configure, h_close, h_pointer, h_key, h_focus };
+static const wb_gui_host host_callbacks = {
+    h_configure, h_close, h_pointer, h_key, h_focus, h_popup_configure, h_popup_done, h_selection_lost,
+};
 
 /* ---------------- classes ---------------- */
 
@@ -789,6 +1111,9 @@ NTSTATUS wb_NtUserCreateWindowEx(PVOID CreateStruct, PHANDLE Window, PVOID WndPr
     w->extra = c->wnd_extra ? calloc(1, (size_t)c->wnd_extra) : NULL;
     w->text = wdup(cs->lpszName && (uintptr_t)cs->lpszName >= 0x10000 ? cs->lpszName : NULL);
     if (!child && surface_resize(w, cx, cy) < 0) { w->used = 0; st = STATUS_NO_MEMORY; goto out; }
+    if (i >= win_hi) win_hi = i + 1;
+    /* new top-levels go on top; children at the bottom, so creation order is tab order */
+    z_place(w, child ? (wwin *)1 : NULL);
     get_queue(w->tid, 1);
     *Window = (HANDLE)(uintptr_t)w->hwnd;
     *(void **)WndProc = w->wndproc;
@@ -820,6 +1145,13 @@ NTSTATUS wb_NtUserDestroyWindow(HANDLE Window)
     if (active_hwnd == h) active_hwnd = 0;
     if (capture_hwnd == h) capture_hwnd = 0;
     if (hover_hwnd == h) hover_hwnd = 0;
+    if (ptr_hwnd == h) ptr_hwnd = 0;
+    if (track_hwnd == h) { track_hwnd = 0; track_flags = 0; }
+    if (cb.owner == h) cb.owner = 0;
+    if (cb.opener == h) cb.opener = 0;
+    /* a visible child leaves a hole in its parent */
+    wwin *p = is_child(w) && w->visible ? get_win(w->parent) : NULL;
+    if (p) invalidate(p, &w->wr, 1);
     w->used = 0;
     free(w->text);
     free(w->extra);
@@ -925,31 +1257,51 @@ NTSTATUS wb_NtUserSetWindowLong(HANDLE Window, LONG Index, ULONG_PTR NewValue, P
 /* Changed: bit 0 moved, bit 1 resized */
 NTSTATUS wb_NtUserSetWindowPos(HANDLE Window, HANDLE After, LONG X, LONG Y, LONG Cx, LONG Cy, ULONG Flags, PULONG Changed)
 {
-    (void)After;
     pthread_mutex_lock(&win_lock);
     wwin *w = get_win((uint64_t)Window);
     if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
     ULONG ch = 0;
-    wb_rect r = w->wr;
+    wb_rect r = w->wr, old = w->wr;
     if (!(Flags & SWP_NOMOVE)) { int cw = r.right - r.left, chh = r.bottom - r.top; r = (wb_rect){ X, Y, X + cw, Y + chh }; }
     if (!(Flags & SWP_NOSIZE)) { if (Cx < 0) Cx = 0; if (Cy < 0) Cy = 0; r.right = r.left + Cx; r.bottom = r.top + Cy; }
     if (r.left != w->wr.left || r.top != w->wr.top) ch |= 1;
     if (r.right - r.left != client_w(w) || r.bottom - r.top != client_h(w)) ch |= 2;
-    w->wr = r;
-    if ((ch & 2) && w->surf) {
-        surface_resize(w, client_w(w), client_h(w));
-        w->has_update = 1;
-        w->erase = 1;
-        w->update = (wb_rect){ 0, 0, client_w(w), client_h(w) };
-        queue *q = get_queue(w->tid, 0);
-        if (q) wake(q);
+    if (!(Flags & SWP_NOZORDER)) {
+        uint64_t a = (uint64_t)After;
+        int64_t oz = w->z;
+        if (a == HWND_TOPMOST) { w->exstyle |= WS_EX_TOPMOST; z_place(w, NULL); }
+        else if (a == HWND_NOTOPMOST) { w->exstyle &= ~WS_EX_TOPMOST; z_place(w, NULL); }
+        else if (a == HWND_TOP) z_place(w, NULL);
+        else if (a == HWND_BOTTOM) z_place(w, (wwin *)1);
+        else {
+            /* below After, which must be a sibling */
+            wwin *s = get_win(a);
+            if (s && same_level(s, w)) z_place(w, s);
+        }
+        if (w->z != oz) ch |= 4;
     }
-    if ((ch & 2) && (w->style & WS_CHILD)) {      /* children draw into the parent: repaint it there */
+    w->wr = r;
+    if ((ch & 2) && w->surf) surface_resize(w, client_w(w), client_h(w));
+    if (ch & 2) invalidate(w, NULL, 1);
+    if (is_child(w) && w->visible && (ch & 7)) {
+        /* the parent repaints what the child uncovered; the child repaints itself */
         wwin *p = get_win(w->parent);
-        if (p) { p->has_update = 1; p->erase = 1; p->update = (wb_rect){ 0, 0, client_w(p), client_h(p) }; }
+        if (p && (ch & 3)) invalidate(p, &old, 1);
+        if (ch & 1) invalidate(w, NULL, 1);
+        if (ch & 4) invalidate(w, NULL, 1);
+    }
+    /* a shown popup follows on screen */
+    void *d = NULL;
+    int px = 0, py = 0, pw = client_w(w), ph = client_h(w);
+    wwin *pp = get_win(w->pop_parent);
+    if ((ch & 3) && w->drv && w->drv_shown && w->drv_kind == WB_SURF_POPUP && pp) {
+        d = w->drv;
+        px = r.left - pp->wr.left;
+        py = r.top - pp->wr.top;
     }
     pthread_mutex_unlock(&win_lock);
-    if (Changed) *Changed = ch;
+    if (d && drv) drv->move_popup(d, px, py, pw, ph);
+    if (Changed) *Changed = ch & 3;
     return STATUS_SUCCESS;
 }
 
@@ -964,31 +1316,76 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
         w->has_update = 1;
         w->erase = 1;
         w->update = (wb_rect){ 0, 0, client_w(w), client_h(w) };
+        if (!is_child(w)) z_place(w, NULL);         /* shown top-levels come to the front */
+        else invalidate(w, NULL, 1);
     }
-    int top = !(w->style & WS_CHILD);
+    if (!show && was && is_child(w)) {             /* the parent repaints the hole */
+        wwin *p = get_win(w->parent);
+        if (p) invalidate(p, &w->wr, 1);
+    }
+    int top = !is_child(w);
     uint32_t h = w->hwnd;
     char title[512];
     to_utf8(w->text, title, sizeof title);
     int cw = client_w(w), chh = client_h(w);
     void *d = w->drv;
+    int state = Cmd == 3 ? WB_STATE_MAXIMIZED : (Cmd == 2 || Cmd == 6 || Cmd == 7 || Cmd == 11) ? WB_STATE_MINIMIZED :
+                (Cmd == 9 || Cmd == 1) && (w->style & (WS_MAXIMIZE | WS_MINIMIZE)) ? WB_STATE_NORMAL : -1;
+    if (state == WB_STATE_MINIMIZED && show) w->style |= WS_MINIMIZE;   /* Wayland does not say; a configure clears it */
+
+    /* how it goes on screen: an owned popup hangs from its owner's surface */
+    wb_surf_opts o = { WB_SURF_TOPLEVEL, NULL, 0, 0, 0 };
+    int captioned = (w->style & WS_CAPTION) == WS_CAPTION;
+    o.decorations = captioned && !w->custom_frame;
+    wwin *own = get_win(w->owner);
+    if (own) own = top_of(own);
+    if (!own && (w->style & WS_POPUP) && !captioned && (w->exstyle & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST)) &&
+        active_hwnd != h)
+        own = get_win(active_hwnd);               /* ownerless tooltips & co: the active window */
+    if (own && (!own->drv || !own->drv_shown)) own = NULL;
+    if (own && (w->style & WS_POPUP) && !captioned) {
+        o.kind = WB_SURF_POPUP;
+        o.x = w->wr.left - own->wr.left;
+        o.y = w->wr.top - own->wr.top;
+    } else if (own && captioned) {
+        o.kind = WB_SURF_TRANSIENT;
+    } else {
+        own = NULL;
+    }
+    if (own) o.parent = own->drv;
+    int recreate = d && show && !was && (w->drv_kind != o.kind || (o.kind != WB_SURF_TOPLEVEL && w->pop_parent != own->hwnd));
+    if (show && !was) w->pop_parent = own ? own->hwnd : 0;
     pthread_mutex_unlock(&win_lock);
     if (WasVisible) *WasVisible = (ULONG)was;
-    if (!top || show == was) return STATUS_SUCCESS;
+    if (!top || (show == was && state < 0)) return STATUS_SUCCESS;
 
     /* the display, outside the lock: the driver waits for its event thread */
     const wb_gui_driver *g = display();
     if (!g) return STATUS_SUCCESS;                /* no display: windows still work, invisibly */
-    if (show && !d) d = g->create(h, title, cw, chh);
-    if (d) g->show(d, show);
-    pthread_mutex_lock(&win_lock);
-    w = get_win(h);
-    if (w) {
-        w->drv = d;
-        w->drv_shown = show;
-        if (show && w->surf) w->surf->dirty = (wb_rect){ 0, 0, w->surf->width, w->surf->height };
-        if (show && !focus_hwnd) { focus_hwnd = h; active_hwnd = h; }
+    if (show != was) {
+        if (recreate) { g->destroy(d); d = NULL; }
+        if (show && !d) {
+            if (o.kind == WB_SURF_POPUP) { o.x = 0; o.y = 0; }
+            pthread_mutex_lock(&win_lock);        /* the position may have moved meanwhile */
+            w = get_win(h);
+            wwin *pp = w ? get_win(w->pop_parent) : NULL;
+            if (w && pp && o.kind == WB_SURF_POPUP) { o.x = w->wr.left - pp->wr.left; o.y = w->wr.top - pp->wr.top; }
+            pthread_mutex_unlock(&win_lock);
+            d = g->create(h, title, cw, chh, &o);
+        }
+        if (d) g->show(d, show);
+        pthread_mutex_lock(&win_lock);
+        w = get_win(h);
+        if (w) {
+            w->drv = d;
+            w->drv_shown = show;
+            if (d && show) w->drv_kind = o.kind;
+            if (show && w->surf) w->surf->dirty = (wb_rect){ 0, 0, w->surf->width, w->surf->height };
+            if (show && !focus_hwnd && o.kind != WB_SURF_POPUP) { focus_hwnd = h; active_hwnd = h; }
+        }
+        pthread_mutex_unlock(&win_lock);
     }
-    pthread_mutex_unlock(&win_lock);
+    if (d && state >= 0 && show) g->set_state(d, state);
     return STATUS_SUCCESS;
 }
 
@@ -999,9 +1396,9 @@ NTSTATUS wb_NtUserGetWindowRect(HANDLE Window, ULONG Which, PVOID Rect)
     pthread_mutex_lock(&win_lock);
     NTSTATUS st = STATUS_SUCCESS;
     if ((uint64_t)Window == WB_HWND_DESKTOP) {
-        int sw = 1920, sh = 1080;
-        if (display_state > 0) drv->screen_size(&sw, &sh);
-        r = (wb_rect){ 0, 0, sw, sh };
+        wb_screen_info si;
+        get_screen(&si);
+        r = (wb_rect){ 0, 0, si.width, si.height };
     } else {
         wwin *w = get_win((uint64_t)Window);
         if (!w) st = STATUS_INVALID_HANDLE;
@@ -1127,14 +1524,17 @@ static int process_internal(queue *q, const entry *e, wb_msg *out)
     wwin *w = get_win(e->m.hwnd);
     if (!w) return 0;
     if (e->internal == INT_CONFIGURE) {
-        if (e->a == client_w(w) && e->b == client_h(w)) return 0;
-        w->wr.right = w->wr.left + e->a;
-        w->wr.bottom = w->wr.top + e->b;
-        if (w->surf) surface_resize(w, e->a, e->b);
-        w->has_update = 1;
-        w->erase = 1;
-        w->update = (wb_rect){ 0, 0, e->a, e->b };
-        fill_msg(out, w->hwnd, WM_SIZE, 0 /* SIZE_RESTORED */, pack_pt(e->a, e->b));
+        int cw = e->a > 0 ? e->a : client_w(w), ch = e->b > 0 ? e->b : client_h(w);
+        uint32_t st = (e->c & (WB_CFG_MAXIMIZED | WB_CFG_FULLSCREEN)) ? WS_MAXIMIZE : 0;
+        int state_changed = (w->style & (WS_MAXIMIZE | WS_MINIMIZE)) != st;
+        if (w->drv && drv) drv->configured(w->drv);   /* its next present acknowledges the configure */
+        w->style = (w->style & ~(WS_MAXIMIZE | WS_MINIMIZE)) | st;
+        if (cw == client_w(w) && ch == client_h(w) && !state_changed) return 0;
+        w->wr.right = w->wr.left + cw;
+        w->wr.bottom = w->wr.top + ch;
+        if (w->surf) surface_resize(w, cw, ch);
+        invalidate(w, NULL, 1);
+        fill_msg(out, w->hwnd, WM_SIZE, st ? 2 /* SIZE_MAXIMIZED */ : 0 /* SIZE_RESTORED */, pack_pt(cw, ch));
         return 1;
     }
     if (e->internal == INT_FOCUS) {
@@ -1246,6 +1646,23 @@ NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULO
                 }
                 if (!have_next || ts_before(&t->due, &next)) { next = t->due; have_next = 1; }
             }
+        }
+        /* TrackMouseEvent(TME_HOVER): the pointer rested long enough */
+        wwin *tw = (track_flags & TME_HOVER) ? get_win(track_hwnd) : NULL;
+        if (tw && tw->tid == tid) {
+            struct timespec due = hover_since;
+            ts_add_ms(&due, track_hover_ms);
+            if (!ts_before(&now, &due)) {
+                int ox, oy;
+                screen_origin(tw, &ox, &oy);
+                track_flags &= ~TME_HOVER;
+                post_to(q, tw->hwnd, (track_flags & TME_NONCLIENT) ? 0x02A0 /* WM_NCMOUSEHOVER */ : WM_MOUSEHOVER,
+                        mk_flags(), (track_flags & TME_NONCLIENT) ? pack_pt(cursor_pos.x, cursor_pos.y)
+                                                                  : pack_pt(cursor_pos.x - ox, cursor_pos.y - oy));
+                pthread_mutex_unlock(&win_lock);
+                continue;
+            }
+            if (!have_next || ts_before(&due, &next)) { next = due; have_next = 1; }
         }
         if (!(Flags & WB_GM_WAIT)) {
             /* nothing ready: the queue event goes quiet, so MsgWaitForMultipleObjects
@@ -1376,17 +1793,10 @@ NTSTATUS wb_NtUserInvalidateRect(HANDLE Window, PVOID Rect, ULONG Erase)
     pthread_mutex_lock(&win_lock);
     NTSTATUS st = STATUS_SUCCESS;
     int all = !Window;                     /* NULL: every window (of the process, here) */
-    for (int i = 1; i < MAX_WINDOWS; i++) {
+    for (int i = 1; i < win_hi; i++) {
         wwin *w = windows[i];
         if (!w || !w->used || (!all && w->hwnd != (uint64_t)Window)) continue;
-        wb_rect full = { 0, 0, client_w(w), client_h(w) }, r = full;
-        if (Rect && !all && !rect_intersect(&r, (const wb_rect *)Rect, &full)) continue;
-        if (!w->visible) continue;
-        rect_union(&w->update, &r);
-        w->has_update = !rect_empty(&w->update);
-        if (Erase) w->erase = 1;
-        queue *q = get_queue(w->tid, 0);
-        if (q) wake(q);
+        invalidate(w, all ? NULL : (const wb_rect *)Rect, Erase != 0);
     }
     if (!all && !get_win((uint64_t)Window)) st = STATUS_INVALID_HANDLE;
     pthread_mutex_unlock(&win_lock);
@@ -1454,8 +1864,17 @@ NTSTATUS wb_NtUserGetSurface(HANDLE Window, PVOID Info)
         si->surface = top->surf;
         si->org_x = ox;
         si->org_y = oy;
-        wb_rect c = { ox, oy, ox + client_w(w), oy + client_h(w) }, full = { 0, 0, top->surf->width, top->surf->height };
-        rect_intersect(&si->clip, &c, &full);
+        wb_rect full = { 0, 0, top->surf->width, top->surf->height };
+        int n = really_visible(w) ? vis_region(w, si->clips, WB_MAX_CLIP) : 0;
+        if (n < 0) {
+            /* too fragmented: the bounding box of the client area (may paint over siblings) */
+            wb_rect c = { ox, oy, ox + client_w(w), oy + client_h(w) };
+            n = rect_intersect(&si->clips[0], &c, &full);
+        }
+        int k = 0;
+        for (int i = 0; i < n; i++) if (rect_intersect(&si->clips[k], &si->clips[i], &full)) k++;
+        si->nclip = (uint32_t)k;
+        si->clip = wbr_box(si->clips, k);
     }
     pthread_mutex_unlock(&win_lock);
     return STATUS_SUCCESS;
@@ -1647,9 +2066,10 @@ NTSTATUS wb_NtUserGetKeyState(ULONG Vk, ULONG Async, PULONG State)
 NTSTATUS wb_NtUserGetSystemMetrics(LONG Index, PLONG Value)
 {
     if (!Value) return STATUS_ACCESS_VIOLATION;
-    int sw = 1920, sh = 1080;
-    const wb_gui_driver *g = display();
-    if (g) g->screen_size(&sw, &sh);
+    wb_screen_info si;
+    display();
+    get_screen(&si);
+    int sw = si.width, sh = si.height;
     LONG v;
     switch (Index) {
     case 0: case 16: case 61: case 78: v = sw; break;            /* SM_CXSCREEN, CXFULLSCREEN, CXMAXIMIZED, CXVIRTUALSCREEN */
@@ -1744,4 +2164,400 @@ NTSTATUS wb_NtGdiWbTextRender(PVOID FontReq, PVOID Text, ULONG Count, PVOID Bitm
     int r = g->text_render(FontReq, u, n, Bitmap, (int)Width, (int)Height);
     free(u);
     return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+/* ---------------- 7b: z-order, hit-test, input, clipboard, screen ---------------- */
+
+/* GetWindow: z-order relatives (first = topmost); Window = desktop for the top-levels */
+NTSTATUS wb_NtUserWbGetRelative(HANDLE Window, ULONG Cmd, PHANDLE Result)
+{
+    if (!Result) return STATUS_ACCESS_VIOLATION;
+    pthread_mutex_lock(&win_lock);
+    uint64_t h = (uint64_t)Window;
+    int desk = h == WB_HWND_DESKTOP || h == 0;
+    wwin *w = desk ? NULL : get_win(h);
+    if (!desk && !w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    wwin *best = NULL;
+    int child_level = 0, self = 0;
+    uint32_t parent = 0;
+    if (Cmd == WB_REL_OWNER) {
+        best = w ? get_win(w->owner) : NULL;
+        Cmd = 99;
+    } else if (Cmd == WB_REL_CHILD) {
+        child_level = w != NULL;               /* the desktop's children are the top-levels */
+        parent = w ? w->hwnd : 0;
+        Cmd = WB_REL_FIRST;
+    } else if (w) {
+        child_level = is_child(w);
+        parent = parent_of(w);
+        self = 1;                              /* FIRST/LAST among w's siblings include w */
+    } else {
+        Cmd = 99;                              /* the desktop has no siblings */
+    }
+    if (Cmd <= WB_REL_PREV) {
+        for (int i = 1; i < win_hi; i++) {
+            wwin *s = windows[i];
+            if (!s || !s->used || is_child(s) != child_level || parent_of(s) != parent) continue;
+            if (s == w && !(self && (Cmd == WB_REL_FIRST || Cmd == WB_REL_LAST))) continue;
+            int ok = Cmd == WB_REL_FIRST ? (!best || s->z > best->z) :
+                     Cmd == WB_REL_LAST  ? (!best || s->z < best->z) :
+                     Cmd == WB_REL_NEXT  ? (s->z < w->z && (!best || s->z > best->z)) :
+                                           (s->z > w->z && (!best || s->z < best->z));
+            if (ok) best = s;
+        }
+    }
+    *Result = best ? (HANDLE)(uintptr_t)best->hwnd : NULL;
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
+
+/* WindowFromPoint (screen coordinates, the deepest window) or
+ * ChildWindowFromPointEx (WB_WFP_CHILDREN: Parent's client coordinates) */
+NTSTATUS wb_NtUserWbWindowFromPoint(LONG X, LONG Y, HANDLE Parent, HANDLE Skip, ULONG Flags, PHANDLE Result)
+{
+    if (!Result) return STATUS_ACCESS_VIOLATION;
+    pthread_mutex_lock(&win_lock);
+    uint32_t skip = (uint32_t)(uintptr_t)Skip;
+    wwin *r = NULL;
+    if (Flags & WB_WFP_CHILDREN) {
+        wwin *p = get_win((uint64_t)Parent);
+        if (!p) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+        if (X >= 0 && Y >= 0 && X < client_w(p) && Y < client_h(p)) {
+            r = child_at(p, X, Y, Flags, skip);
+            if (!r) r = p;
+        }
+    } else {
+        wwin *top = NULL;
+        for (int i = 1; i < win_hi; i++) {
+            wwin *t = windows[i];
+            if (!t || !t->used || is_child(t) || !t->visible || t->hwnd == skip) continue;
+            if (X < t->wr.left || X >= t->wr.right || Y < t->wr.top || Y >= t->wr.bottom) continue;
+            /* topmost windows first, then z */
+            int tt = (t->exstyle & WS_EX_TOPMOST) != 0, bt = top && (top->exstyle & WS_EX_TOPMOST);
+            if (!top || tt > bt || (tt == bt && t->z > top->z)) top = t;
+        }
+        r = top;
+        if (top && !(Flags & WB_WFP_TOPLEVEL)) r = hit_window(top, X - top->wr.left, Y - top->wr.top, skip);
+    }
+    *Result = r ? (HANDLE)(uintptr_t)r->hwnd : NULL;
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserWbSetCursor(PVOID Cursor)
+{
+    wb_cursor c;
+    if (Cursor) memcpy(&c, Cursor, sizeof c);
+    else memset(&c, 0, sizeof c);
+    pthread_mutex_lock(&win_lock);
+    int same = c.id && c.id == cursor_id;
+    cursor_id = c.id;
+    int ok = display_state > 0;
+    pthread_mutex_unlock(&win_lock);
+    if (!same && ok) drv->set_cursor(&c);   /* the driver copies the pixels before returning */
+    return STATUS_SUCCESS;
+}
+
+/* interactive move (Edges 0) or resize (xdg resize edges) driven by the compositor */
+NTSTATUS wb_NtUserWbBeginMoveSize(HANDLE Window, ULONG Edges)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = top_of(get_win((uint64_t)Window));
+    void *d = w && w->drv_shown && w->drv_kind != WB_SURF_POPUP ? w->drv : NULL;
+    if (w) {
+        keystate[VK_LBUTTON] &= (uint8_t)~0x80;   /* the compositor eats the release */
+        capture_hwnd = 0;
+    }
+    pthread_mutex_unlock(&win_lock);
+    if (!w) return STATUS_INVALID_HANDLE;
+    if (d && drv) drv->begin_move(d, (int)Edges);
+    return STATUS_SUCCESS;
+}
+
+static void cb_free_all(void)
+{
+    for (int i = 0; i < cb.n; i++) free(cb.items[i].data);
+    cb.n = 0;
+}
+
+static cb_item *cb_find(uint32_t format)
+{
+    for (int i = 0; i < cb.n; i++) if (cb.items[i].format == format) return &cb.items[i];
+    return NULL;
+}
+
+/* the selection of another client: fetch it as CF_UNICODETEXT; called with
+ * win_lock held, drops it meanwhile (the transfer may take a while) */
+static void cb_fetch_foreign(void)
+{
+    if (!cb.foreign || display_state <= 0) return;
+    uint32_t seq = cb.seq;
+    pthread_mutex_unlock(&win_lock);
+    size_t len = 0;
+    char *s = drv->get_selection(&len);
+    WCHAR *u = NULL;
+    int n = -1;
+    if (s) {
+        u = malloc((len + 1) * sizeof(WCHAR) * 2);
+        if (u) n = wb_utf8_to_utf16(s, u, (len + 1) * 2);
+    }
+    free(s);
+    pthread_mutex_lock(&win_lock);
+    if (cb.seq != seq || !cb.foreign) { free(u); return; }
+    cb.foreign = 0;
+    if (n < 0) { free(u); return; }
+    cb_free_all();
+    cb.items[0] = (cb_item){ 13 /* CF_UNICODETEXT */, (uint32_t)(n + 1) * sizeof(WCHAR), (uint8_t *)u };
+    cb.n = 1;
+}
+
+NTSTATUS wb_NtUserWbClipboard(ULONG Op, HANDLE Window, ULONG Format, PVOID Data, ULONG Size, PULONG Out)
+{
+    uint32_t hwnd = (uint32_t)(uintptr_t)Window, tid = cur_tid();
+    NTSTATUS st = STATUS_SUCCESS;
+    ULONG out = 0;
+    char *publish = NULL;
+    size_t publish_len = 0;
+    pthread_mutex_lock(&win_lock);
+    switch (Op) {
+    case WB_CB_OPEN:
+        if (cb.open && cb.opener_tid != tid) { st = STATUS_ACCESS_DENIED; break; }
+        cb.open = 1;
+        cb.opener = hwnd;
+        cb.opener_tid = tid;
+        break;
+    case WB_CB_CLOSE:
+        if (!cb.open || cb.opener_tid != tid) { st = STATUS_ACCESS_DENIED; break; }
+        cb.open = 0;
+        cb.opener = 0;
+        if (cb.dirty) {
+            /* text goes to the Wayland selection */
+            cb.dirty = 0;
+            cb_item *t = cb_find(13);
+            if (t && t->size >= 2) {
+                size_t nch = t->size / 2;
+                const WCHAR *ws = (const WCHAR *)t->data;
+                while (nch && !ws[nch - 1]) nch--;
+                publish = malloc(nch * 3 + 1);
+                if (publish) {
+                    int r = wb_utf16_to_utf8(ws, nch, publish, nch * 3 + 1);
+                    if (r < 0) { free(publish); publish = NULL; }
+                    else publish_len = (size_t)r;
+                }
+            }
+        }
+        break;
+    case WB_CB_EMPTY:
+        if (!cb.open || cb.opener_tid != tid) { st = STATUS_ACCESS_DENIED; break; }
+        {
+            wwin *o = get_win(cb.owner);
+            if (o && cb.owner != cb.opener) post_win(o, WM_DESTROYCLIPBOARD, 0, 0);
+        }
+        cb_free_all();
+        cb.owner = cb.opener;
+        cb.foreign = 0;
+        cb.seq++;
+        cb.dirty = 1;
+        break;
+    case WB_CB_SET: {
+        if (!cb.open || cb.opener_tid != tid) { st = STATUS_ACCESS_DENIED; break; }
+        if (Size > (64u << 20)) { st = STATUS_INVALID_PARAMETER; break; }
+        uint8_t *copy = NULL;
+        if (Data && Size) {
+            copy = malloc(Size);
+            if (!copy) { st = STATUS_NO_MEMORY; break; }
+            memcpy(copy, Data, Size);
+        }
+        cb_item *it = cb_find(Format);
+        if (!it) {
+            if (cb.n == 32) { free(copy); st = STATUS_NO_MEMORY; break; }
+            it = &cb.items[cb.n++];
+            it->format = Format;
+        } else {
+            free(it->data);
+        }
+        it->data = copy;
+        it->size = copy ? Size : 0;
+        cb.seq++;
+        cb.dirty = 1;
+        break;
+    }
+    case WB_CB_GET: {
+        cb_fetch_foreign();
+        cb_item *it = cb_find(Format);
+        if (!it || !it->data) { st = STATUS_OBJECT_NAME_NOT_FOUND; break; }
+        out = it->size;
+        if (!Data || Size < it->size) { st = STATUS_BUFFER_TOO_SMALL; break; }
+        memcpy(Data, it->data, it->size);
+        break;
+    }
+    case WB_CB_HAS:
+        if (cb.foreign && (Format == 13 || Format == 1 || Format == 7)) cb_fetch_foreign();
+        out = cb_find(Format) != NULL;
+        break;
+    case WB_CB_FORMATS:
+        cb_fetch_foreign();
+        out = (ULONG)cb.n;
+        if (Data) for (int i = 0; i < cb.n && (ULONG)i < Size; i++) ((ULONG *)Data)[i] = cb.items[i].format;
+        break;
+    case WB_CB_SEQ:    out = cb.seq; break;
+    case WB_CB_OWNER:  out = cb.owner; break;
+    case WB_CB_OPENER: out = cb.open ? cb.opener : 0; break;
+    default:           st = STATUS_INVALID_PARAMETER;
+    }
+    int ok = display_state > 0;
+    pthread_mutex_unlock(&win_lock);
+    if (publish) {
+        if (ok) drv->set_selection(publish, publish_len);
+        free(publish);
+    }
+    if (Out) *Out = out;
+    return st;
+}
+
+NTSTATUS wb_NtUserWbSetLayered(HANDLE Window, ULONG Flags, ULONG Key, ULONG Alpha)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    w->lflags = Flags;
+    /* COLORREF 0x00BBGGRR -> pixel 0x00RRGGBB */
+    w->lkey = ((Key & 0xFF) << 16) | (Key & 0xFF00) | ((Key >> 16) & 0xFF);
+    w->lalpha = Alpha > 255 ? 255 : Alpha;
+    if (w->surf) {
+        w->surf->alpha = (Flags & WB_LAYERED_ON) && (Flags & WB_LAYERED_PIXEL);
+        w->surf->dirty = (wb_rect){ 0, 0, w->surf->width, w->surf->height };
+    }
+    pthread_mutex_unlock(&win_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtUserWbGetScreenInfo(PVOID Info)
+{
+    if (!Info) return STATUS_ACCESS_VIOLATION;
+    wb_screen_info si;
+    display();
+    get_screen(&si);
+    memcpy(Info, &si, sizeof si);
+    return STATUS_SUCCESS;
+}
+
+static int is_descendant(wwin *w, uint32_t of)
+{
+    for (; w; w = is_child(w) ? get_win(w->parent) : NULL) if (w->hwnd == of) return 1;
+    return 0;
+}
+
+/* SetParent: Parent 0 or the desktop makes a top-level */
+NTSTATUS wb_NtUserWbSetParent(HANDLE Window, HANDLE Parent, PHANDLE Old)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    uint64_t ph = (uint64_t)Parent == WB_HWND_DESKTOP ? 0 : (uint64_t)Parent;
+    wwin *p = ph ? get_win(ph) : NULL;
+    if (!w || (ph && !p)) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    if (p && is_descendant(p, w->hwnd)) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_PARAMETER; }
+    uint32_t old = is_child(w) ? w->parent : WB_HWND_DESKTOP;
+    int sx, sy;
+    screen_origin(w, &sx, &sy);
+    int cw = client_w(w), ch = client_h(w);
+    if (is_child(w) && w->visible) {
+        wwin *op = get_win(w->parent);
+        if (op) invalidate(op, &w->wr, 1);
+    }
+    void *d = NULL;
+    if (p) {
+        /* becomes a child: keeps its place on screen, its own surface goes away */
+        int px, py;
+        screen_origin(p, &px, &py);
+        w->style |= WS_CHILD;
+        w->parent = p->hwnd;
+        w->wr = (wb_rect){ sx - px, sy - py, sx - px + cw, sy - py + ch };
+        d = w->drv;
+        w->drv = NULL;
+        w->drv_shown = 0;
+    } else {
+        if (surface_resize(w, cw, ch) < 0) { pthread_mutex_unlock(&win_lock); return STATUS_NO_MEMORY; }
+        w->style &= ~WS_CHILD;
+        w->parent = 0;
+        w->wr = (wb_rect){ sx, sy, sx + cw, sy + ch };
+    }
+    z_place(w, NULL);
+    invalidate(w, NULL, 1);
+    int show_top = !p && w->visible;
+    if (show_top) w->visible = 0;                  /* ShowWindow below maps it */
+    pthread_mutex_unlock(&win_lock);
+    if (d && drv) drv->destroy(d);
+    if (show_top) wb_NtUserShowWindow(Window, 5 /* SW_SHOW */, NULL);
+    if (Old) *Old = (HANDLE)(uintptr_t)old;
+    return STATUS_SUCCESS;
+}
+
+/* Custom: the app draws its own frame in the client area (WM_NCCALCSIZE made client = window) */
+NTSTATUS wb_NtUserWbSetFrame(HANDLE Window, ULONG Custom)
+{
+    pthread_mutex_lock(&win_lock);
+    wwin *w = get_win((uint64_t)Window);
+    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    int changed = w->custom_frame != (Custom != 0);
+    w->custom_frame = Custom != 0;
+    void *d = changed && w->drv && w->drv_kind != WB_SURF_POPUP ? w->drv : NULL;
+    int deco = (w->style & WS_CAPTION) == WS_CAPTION && !w->custom_frame;
+    pthread_mutex_unlock(&win_lock);
+    if (d && drv) drv->set_decorations(d, deco);
+    return STATUS_SUCCESS;
+}
+
+typedef struct { uint32_t cbSize, dwFlags; uint64_t hwndTrack; uint32_t dwHoverTime, pad; } w_trackmouseevent;
+_Static_assert(sizeof(w_trackmouseevent) == 24, "TRACKMOUSEEVENT");
+
+NTSTATUS wb_NtUserWbTrackMouseEvent(PVOID Tme)
+{
+    w_trackmouseevent *t = Tme;
+    if (!t) return STATUS_ACCESS_VIOLATION;
+    if (t->cbSize != sizeof *t) return STATUS_INVALID_PARAMETER;
+    pthread_mutex_lock(&win_lock);
+    NTSTATUS st = STATUS_SUCCESS;
+    if (t->dwFlags & TME_QUERY) {
+        t->dwFlags = track_flags;
+        t->hwndTrack = track_hwnd;
+        t->dwHoverTime = track_hover_ms;
+    } else if (t->dwFlags & TME_CANCEL) {
+        if (track_hwnd == t->hwndTrack) {
+            track_flags &= ~(t->dwFlags & (TME_HOVER | TME_LEAVE));
+            if (!(track_flags & (TME_HOVER | TME_LEAVE))) { track_hwnd = 0; track_flags = 0; }
+        }
+    } else {
+        wwin *w = get_win(t->hwndTrack);
+        if (!w) st = STATUS_INVALID_HANDLE;
+        else if (ptr_hwnd != w->hwnd) {
+            /* not under the pointer: leave right away */
+            if (t->dwFlags & TME_LEAVE) post_win(w, (t->dwFlags & TME_NONCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+        } else {
+            if (track_hwnd != w->hwnd) track_flags = 0;
+            track_hwnd = w->hwnd;
+            track_flags |= t->dwFlags & (TME_HOVER | TME_LEAVE | TME_NONCLIENT);
+            if (t->dwFlags & TME_HOVER) {
+                track_hover_ms = t->dwHoverTime == 0xFFFFFFFFu || !t->dwHoverTime ? 400 : t->dwHoverTime;
+                hover_pt = cursor_pos;
+                clock_gettime(CLOCK_MONOTONIC, &hover_since);
+                queue *q = get_queue(w->tid, 0);
+                if (q) wake(q);
+            }
+        }
+    }
+    pthread_mutex_unlock(&win_lock);
+    return st;
+}
+
+NTSTATUS wb_NtUserWbSetWindowState(HANDLE Window, ULONG State)
+{
+    if (State > WB_STATE_FULLSCREEN) return STATUS_INVALID_PARAMETER;
+    pthread_mutex_lock(&win_lock);
+    wwin *w = top_of(get_win((uint64_t)Window));
+    void *d = w && w->drv_shown && w->drv_kind != WB_SURF_POPUP ? w->drv : NULL;
+    pthread_mutex_unlock(&win_lock);
+    if (!w) return STATUS_INVALID_HANDLE;
+    if (d && drv) drv->set_state(d, (int)State);
+    return STATUS_SUCCESS;
 }

@@ -1,14 +1,21 @@
-; user32.dll exports (WinBridge phase 7a): classes, windows, messages, painting, input state
+; user32.dll exports (WinBridge phase 7b): classes, windows, messages, painting, input state
 LIBRARY user32.dll
 EXPORTS
+    AddClipboardFormatListener
     AdjustWindowRect
     AdjustWindowRectEx
     AdjustWindowRectExForDpi
     AllowSetForegroundWindow
+    AppendMenuA
+    AppendMenuW
     BeginPaint
     BringWindowToTop
+    CallNextHookEx
     CallWindowProcA
     CallWindowProcW
+    ChangeClipboardChain
+    ChangeDisplaySettingsExW
+    ChangeDisplaySettingsW
     CharLowerBuffW
     CharLowerW
     CharNextA
@@ -17,26 +24,58 @@ EXPORTS
     CharPrevW
     CharUpperBuffW
     CharUpperW
+    CheckMenuItem
+    ChildWindowFromPoint
+    ChildWindowFromPointEx
     ClientToScreen
     ClipCursor
+    CloseClipboard
+    CopyIcon
+    CopyImage
     CopyRect
+    CountClipboardFormats
+    CreateCursor
+    CreateIcon
+    CreateIconFromResource
+    CreateIconFromResourceEx
+    CreateIconIndirect
+    CreateMenu
+    CreatePopupMenu
     CreateWindowExA
     CreateWindowExW
     DefWindowProcA
     DefWindowProcW
+    DeleteMenu
     DestroyCursor
     DestroyIcon
+    DestroyMenu
     DestroyWindow
     DispatchMessageA
     DispatchMessageW
+    DragDetect
     DrawFocusRect
+    DrawIcon
+    DrawIconEx
+    DrawMenuBar
     DrawTextA
     DrawTextExA
     DrawTextExW
     DrawTextW
+    EmptyClipboard
+    EnableMenuItem
     EnableWindow
+    EndMenu
     EndPaint
     EnumChildWindows
+    EnumClipboardFormats
+    EnumDesktopWindows
+    EnumDisplayDevicesW
+    EnumDisplayMonitors
+    EnumDisplaySettingsA
+    EnumDisplaySettingsExA
+    EnumDisplaySettingsExW
+    EnumDisplaySettingsW
+    EnumPropsExW
     EnumThreadWindows
     EnumWindows
     EqualRect
@@ -45,6 +84,8 @@ EXPORTS
     FindWindowExA
     FindWindowExW
     FindWindowW
+    FlashWindow
+    FlashWindowEx
     FrameRect
     GetActiveWindow
     GetAncestor
@@ -63,29 +104,51 @@ EXPORTS
     GetClassNameW
     GetClassWord
     GetClientRect
+    GetClipboardData
+    GetClipboardFormatNameA
+    GetClipboardFormatNameW
+    GetClipboardOwner
+    GetClipboardSequenceNumber
     GetCursor
+    GetCursorInfo
     GetCursorPos
     GetDC
     GetDCEx
     GetDesktopWindow
+    GetDlgCtrlID
     GetDoubleClickTime
     GetDpiForSystem
     GetDpiForWindow
     GetFocus
     GetForegroundWindow
+    GetIconInfo
     GetInputState
-    GetKeyState
     GetKeyboardState
+    GetKeyState
+    GetLastActivePopup
+    GetLayeredWindowAttributes
+    GetMenu
+    GetMenuItemCount
+    GetMenuItemID
+    GetMenuItemInfoW
     GetMessageA
     GetMessageExtraInfo
     GetMessagePos
     GetMessageTime
     GetMessageW
+    GetMonitorInfoA
+    GetMonitorInfoW
+    GetNextWindow
+    GetOpenClipboardWindow
     GetParent
     GetPhysicalCursorPos
+    GetPriorityClipboardFormat
+    GetPropA
+    GetPropW
     GetQueueStatus
     GetSysColor
     GetSysColorBrush
+    GetSystemMenu
     GetSystemMetrics
     GetSystemMetricsForDpi
     GetTopWindow
@@ -97,16 +160,21 @@ EXPORTS
     GetWindowLongPtrA
     GetWindowLongPtrW
     GetWindowLongW
+    GetWindowPlacement
     GetWindowRect
+    GetWindowRgn
+    GetWindowRgnBox
     GetWindowTextA
     GetWindowTextLengthA
     GetWindowTextLengthW
     GetWindowTextW
     GetWindowThreadProcessId
     GetWindowWord
+    InflateRect
     InSendMessage
     InSendMessageEx
-    InflateRect
+    InsertMenuItemW
+    InsertMenuW
     IntersectRect
     InvalidateRect
     InvalidateRgn
@@ -116,6 +184,7 @@ EXPORTS
     IsCharLowerW
     IsCharUpperW
     IsChild
+    IsClipboardFormatAvailable
     IsIconic
     IsProcessDPIAware
     IsRectEmpty
@@ -129,6 +198,8 @@ EXPORTS
     LoadCursorW
     LoadIconA
     LoadIconW
+    LoadImageA
+    LoadImageW
     MapVirtualKeyA
     MapVirtualKeyW
     MapWindowPoints
@@ -137,10 +208,15 @@ EXPORTS
     MessageBoxExA
     MessageBoxExW
     MessageBoxW
+    ModifyMenuW
+    MonitorFromPoint
+    MonitorFromRect
+    MonitorFromWindow
     MoveWindow
     MsgWaitForMultipleObjects
     MsgWaitForMultipleObjectsEx
     OffsetRect
+    OpenClipboard
     PeekMessageA
     PeekMessageW
     PostMessageA
@@ -149,15 +225,22 @@ EXPORTS
     PostThreadMessageA
     PostThreadMessageW
     PtInRect
+    RealChildWindowFromPoint
     RedrawWindow
     RegisterClassA
     RegisterClassExA
     RegisterClassExW
     RegisterClassW
+    RegisterClipboardFormatA
+    RegisterClipboardFormatW
     RegisterWindowMessageA
     RegisterWindowMessageW
     ReleaseCapture
     ReleaseDC
+    RemoveClipboardFormatListener
+    RemoveMenu
+    RemovePropA
+    RemovePropW
     ReplyMessage
     ScreenToClient
     SendMessageA
@@ -173,23 +256,38 @@ EXPORTS
     SetClassLongPtrA
     SetClassLongPtrW
     SetClassLongW
+    SetClipboardData
+    SetClipboardViewer
     SetCoalescableTimer
     SetCursor
     SetCursorPos
     SetFocus
     SetForegroundWindow
+    SetLayeredWindowAttributes
+    SetMenu
+    SetMenuDefaultItem
+    SetMenuInfo
+    SetMenuItemInfoA
+    SetMenuItemInfoW
     SetParent
     SetProcessDPIAware
     SetProcessDpiAwarenessContext
+    SetPropA
+    SetPropW
     SetRect
     SetRectEmpty
     SetSysColors
+    SetSystemCursor
     SetTimer
     SetWindowLongA
     SetWindowLongPtrA
     SetWindowLongPtrW
     SetWindowLongW
+    SetWindowPlacement
     SetWindowPos
+    SetWindowRgn
+    SetWindowsHookExA
+    SetWindowsHookExW
     SetWindowTextA
     SetWindowTextW
     SetWindowWord
@@ -199,18 +297,25 @@ EXPORTS
     SubtractRect
     SystemParametersInfoA
     SystemParametersInfoW
+    TrackMouseEvent
+    TrackPopupMenu
+    TrackPopupMenuEx
     TranslateMessage
+    UnhookWindowsHookEx
     UnionRect
     UnregisterClassA
     UnregisterClassW
+    UpdateLayeredWindow
+    UpdateLayeredWindowIndirect
     UpdateWindow
     ValidateRect
     ValidateRgn
     WaitForInputIdle
     WaitMessage
     WindowFromDC
+    WindowFromPhysicalPoint
+    WindowFromPoint
     wsprintfA
     wsprintfW
     wvsprintfA
     wvsprintfW
-    GetDlgCtrlID

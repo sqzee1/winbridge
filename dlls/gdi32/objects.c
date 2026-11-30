@@ -246,32 +246,254 @@ GDI HFONT CreateFontA(int h, int w, int esc, int orient, int weight, DWORD itali
     return CreateFontW(h, w, esc, orient, weight, italic, underline, strike, charset, outprec, clipprec, quality, pitch, wf);
 }
 
-/* ---------------- regions (rectangles only for now) ---------------- */
+/* ---------------- regions: y-x banded rectangle lists ---------------- */
+
+enum { NULLREGION = 1, SIMPLEREGION = 2, COMPLEXREGION = 3, RGN_AND = 1, RGN_OR = 2, RGN_XOR = 3, RGN_DIFF = 4, RGN_COPY = 5 };
+
+static int rgn_kind(int n) { return n == 0 ? NULLREGION : n == 1 ? SIMPLEREGION : COMPLEXREGION; }
+
+/* takes ownership of r */
+static void rgn_take(gdiobj *o, RECT *r, int n)
+{
+    gdi_free(o->u.rgn.r);
+    o->u.rgn.r = n > 0 ? r : NULL;
+    o->u.rgn.n = n > 0 ? n : 0;
+    if (n <= 0) gdi_free(r);
+}
+
+static int rgn_set_rect(gdiobj *o, int l, int t, int r, int b)
+{
+    RECT q = { l < r ? l : r, t < b ? t : b, l < r ? r : l, t < b ? b : t };
+    if (rect_empty(&q)) { rgn_take(o, NULL, 0); return 1; }
+    RECT *p = gdi_malloc(sizeof *p);
+    if (!p) return 0;
+    *p = q;
+    rgn_take(o, p, 1);
+    return 1;
+}
+
+static HRGN rgn_new(RECT *r, int n)
+{
+    gdiobj *o = make(OBJ_REGION);
+    if (!o) { gdi_free(r); return NULL; }
+    rgn_take(o, r, n);
+    HANDLE h = gdi_alloc(o);
+    if (!h) { gdi_free(o->u.rgn.r); gdi_free(o); }
+    return h;
+}
+
+/* banded list from arbitrary rectangles */
+static RECT *rects_normalize(const RECT *in, int nin, int *n)
+{
+    RECT *acc = NULL;
+    int na = 0;
+    for (int i = 0; i < nin; i++) {
+        if (rect_empty(&in[i])) continue;
+        int k;
+        RECT *x = rects_op(acc, na, &in[i], 1, WBR_OR, &k);
+        if (!x) { gdi_free(acc); *n = -1; return NULL; }
+        gdi_free(acc);
+        acc = x;
+        na = k;
+    }
+    *n = na;
+    return acc;
+}
 
 GDI HRGN CreateRectRgn(int l, int t, int r, int b)
 {
     gdiobj *o = make(OBJ_REGION);
     if (!o) return NULL;
-    o->u.rgn.r = (RECT){ l < r ? l : r, t < b ? t : b, l < r ? r : l, t < b ? b : t };
-    return gdi_alloc(o);
+    if (!rgn_set_rect(o, l, t, r, b)) { gdi_free(o); return NULL; }
+    HANDLE h = gdi_alloc(o);
+    if (!h) { gdi_free(o->u.rgn.r); gdi_free(o); }
+    return h;
 }
 
 GDI HRGN CreateRectRgnIndirect(const RECT *r) { return r ? CreateRectRgn(r->left, r->top, r->right, r->bottom) : NULL; }
 
+/* ellipse inside (l,t)-(r,b) as one band per scanline, equal rows merged */
+static HRGN ellipse_rgn(int l, int t, int r, int b, int ew, int eh)
+{
+    if (l > r) { int s = l; l = r; r = s; }
+    if (t > b) { int s = t; t = b; b = s; }
+    int w = r - l, h = b - t;
+    if (ew > w) ew = w;
+    if (eh > h) eh = h;
+    if (w <= 0 || h <= 0) return rgn_new(NULL, 0);
+    if (ew < 2 || eh < 2) return CreateRectRgn(l, t, r, b);
+    RECT *out = gdi_malloc((size_t)h * sizeof *out);
+    if (!out) return NULL;
+    int n = 0;
+    double a = ew / 2.0, bb = eh / 2.0;
+    for (int y = 0; y < h; y++) {
+        /* distance into a corner band; 0 in the straight middle */
+        double dy = 0;
+        if (y < eh / 2) dy = bb - (y + 0.5);
+        else if (y >= h - eh / 2) dy = (y + 0.5) - (h - bb);
+        int inset = 0;
+        if (dy > 0) {
+            double f = 1.0 - (dy * dy) / (bb * bb);
+            double s = 0;
+            if (f > 0) { __asm__("sqrtsd %1, %0" : "=x"(s) : "x"(f)); s *= a; }
+            inset = (int)(a - s + 0.5);
+        }
+        RECT row = { l + inset, t + y, r - inset, t + y + 1 };
+        if (rect_empty(&row)) continue;
+        if (n && out[n - 1].left == row.left && out[n - 1].right == row.right && out[n - 1].bottom == row.top)
+            out[n - 1].bottom = row.bottom;
+        else out[n++] = row;
+    }
+    return rgn_new(out, n);
+}
+
+GDI HRGN CreateEllipticRgn(int l, int t, int r, int b) { return ellipse_rgn(l, t, r, b, r > l ? r - l : l - r, b > t ? b - t : t - b); }
+GDI HRGN CreateEllipticRgnIndirect(const RECT *r) { return r ? CreateEllipticRgn(r->left, r->top, r->right, r->bottom) : NULL; }
+GDI HRGN CreateRoundRectRgn(int l, int t, int r, int b, int ew, int eh) { return ellipse_rgn(l, t, r, b, ew, eh); }
+
 GDI BOOL SetRectRgn(HRGN h, int l, int t, int r, int b)
 {
     gdiobj *o = gdi_get(h, OBJ_REGION);
-    if (!o) return FALSE;
-    o->u.rgn.r = (RECT){ l, t, r, b };
-    return TRUE;
+    return o && rgn_set_rect(o, l, t, r, b);
 }
 
 GDI int GetRgnBox(HRGN h, RECT *r)
 {
     gdiobj *o = gdi_get(h, OBJ_REGION);
     if (!o || !r) return 0;
-    *r = o->u.rgn.r;
-    return rect_empty(r) ? 1 /* NULLREGION */ : 2 /* SIMPLEREGION */;
+    wb_rect b = wbr_box(CWR(o->u.rgn.r), o->u.rgn.n);
+    memcpy(r, &b, sizeof *r);
+    return rgn_kind(o->u.rgn.n);
+}
+
+GDI int CombineRgn(HRGN dst, HRGN s1, HRGN s2, int mode)
+{
+    gdiobj *d = gdi_get(dst, OBJ_REGION), *a = gdi_get(s1, OBJ_REGION);
+    if (!d || !a) return 0;
+    if (mode == RGN_COPY) {
+        if (d == a) return rgn_kind(d->u.rgn.n);
+        RECT *c = NULL;
+        if (a->u.rgn.n) {
+            c = gdi_malloc((size_t)a->u.rgn.n * sizeof *c);
+            if (!c) return 0;
+            memcpy(c, a->u.rgn.r, (size_t)a->u.rgn.n * sizeof *c);
+        }
+        int n = a->u.rgn.n;
+        rgn_take(d, c, n);
+        return rgn_kind(n);
+    }
+    gdiobj *b = gdi_get(s2, OBJ_REGION);
+    if (!b || mode < RGN_AND || mode > RGN_DIFF) return 0;
+    int n;
+    RECT *x = rects_op(a->u.rgn.r, a->u.rgn.n, b->u.rgn.r, b->u.rgn.n, mode, &n);
+    if (!x) return 0;
+    rgn_take(d, x, n);
+    return rgn_kind(n);
+}
+
+GDI int OffsetRgn(HRGN h, int dx, int dy)
+{
+    gdiobj *o = gdi_get(h, OBJ_REGION);
+    if (!o) return 0;
+    for (int i = 0; i < o->u.rgn.n; i++) {
+        o->u.rgn.r[i].left += dx; o->u.rgn.r[i].right += dx;
+        o->u.rgn.r[i].top += dy; o->u.rgn.r[i].bottom += dy;
+    }
+    return rgn_kind(o->u.rgn.n);
+}
+
+GDI BOOL PtInRegion(HRGN h, int x, int y)
+{
+    gdiobj *o = gdi_get(h, OBJ_REGION);
+    return o && wbr_contains(CWR(o->u.rgn.r), o->u.rgn.n, x, y);
+}
+
+GDI BOOL RectInRegion(HRGN h, const RECT *r)
+{
+    gdiobj *o = gdi_get(h, OBJ_REGION);
+    if (!o || !r) return FALSE;
+    RECT x;
+    for (int i = 0; i < o->u.rgn.n; i++) if (rect_and(&x, &o->u.rgn.r[i], r)) return TRUE;
+    return FALSE;
+}
+
+GDI BOOL EqualRgn(HRGN h1, HRGN h2)
+{
+    gdiobj *a = gdi_get(h1, OBJ_REGION), *b = gdi_get(h2, OBJ_REGION);
+    if (!a || !b || a->u.rgn.n != b->u.rgn.n) return FALSE;
+    for (int i = 0; i < a->u.rgn.n; i++) {
+        const RECT *p = &a->u.rgn.r[i], *q = &b->u.rgn.r[i];
+        if (p->left != q->left || p->top != q->top || p->right != q->right || p->bottom != q->bottom) return FALSE;
+    }
+    return TRUE;
+}
+
+/* RGNDATA: RGNDATAHEADER { dwSize = 32, iType = RDH_RECTANGLES, nCount, nRgnSize, rcBound } + rects */
+GDI DWORD GetRegionData(HRGN h, DWORD size, void *out)
+{
+    gdiobj *o = gdi_get(h, OBJ_REGION);
+    if (!o) return 0;
+    DWORD need = 32 + (DWORD)o->u.rgn.n * sizeof(RECT);
+    if (!out) return need;
+    if (size < need) return 0;
+    uint32_t *hd = out;
+    hd[0] = 32; hd[1] = 1; hd[2] = (uint32_t)o->u.rgn.n; hd[3] = (DWORD)o->u.rgn.n * sizeof(RECT);
+    wb_rect b = wbr_box(CWR(o->u.rgn.r), o->u.rgn.n);
+    memcpy(hd + 4, &b, sizeof b);
+    memcpy((uint8_t *)out + 32, o->u.rgn.r, (size_t)o->u.rgn.n * sizeof(RECT));
+    return need;
+}
+
+GDI HRGN ExtCreateRegion(const void *xform, DWORD size, const void *data)
+{
+    (void)xform;                       /* transforms: not applied */
+    if (!data || size < 32) return NULL;
+    const uint32_t *hd = data;
+    DWORD hsz = hd[0], cnt = hd[2];
+    if (hsz < 32 || hsz + (uint64_t)cnt * sizeof(RECT) > size) return NULL;
+    int n;
+    RECT *r = rects_normalize((const RECT *)((const uint8_t *)data + hsz), (int)cnt, &n);
+    if (n < 0) return NULL;
+    return rgn_new(r, n);
+}
+
+GDI BOOL PatBlt(HDC hdc, int x, int y, int w, int h, DWORD rop);
+GDI HGDIOBJ SelectObject(HDC hdc, HGDIOBJ h);
+
+/* region painting: in logical coordinates, through the brush and PatBlt */
+static BOOL rgn_paint(HDC hdc, HRGN h, HBRUSH br, DWORD rop)
+{
+    gdiobj *o = gdi_get(h, OBJ_REGION);
+    if (!o) return FALSE;
+    HGDIOBJ old = br ? SelectObject(hdc, br) : NULL;
+    for (int i = 0; i < o->u.rgn.n; i++) {
+        const RECT *r = &o->u.rgn.r[i];
+        PatBlt(hdc, r->left, r->top, r->right - r->left, r->bottom - r->top, rop);
+    }
+    if (old) SelectObject(hdc, old);
+    return TRUE;
+}
+
+GDI BOOL FillRgn(HDC hdc, HRGN h, HBRUSH br)  { return rgn_paint(hdc, h, br, 0x00F00021); }
+GDI BOOL PaintRgn(HDC hdc, HRGN h)            { return rgn_paint(hdc, h, NULL, 0x00F00021); }
+GDI BOOL InvertRgn(HDC hdc, HRGN h)           { return rgn_paint(hdc, h, NULL, 0x00550009); }
+
+GDI BOOL FrameRgn(HDC hdc, HRGN h, HBRUSH br, int w, int hh)
+{
+    gdiobj *o = gdi_get(h, OBJ_REGION);
+    if (!o) return FALSE;
+    /* frame = region minus the region shrunk by (w, hh): approximated per rectangle */
+    HGDIOBJ old = br ? SelectObject(hdc, br) : NULL;
+    for (int i = 0; i < o->u.rgn.n; i++) {
+        const RECT *r = &o->u.rgn.r[i];
+        int rw = r->right - r->left, rh = r->bottom - r->top;
+        PatBlt(hdc, r->left, r->top, rw, hh < rh ? hh : rh, 0x00F00021);
+        PatBlt(hdc, r->left, r->bottom - hh, rw, hh < rh ? hh : rh, 0x00F00021);
+        PatBlt(hdc, r->left, r->top, w < rw ? w : rw, rh, 0x00F00021);
+        PatBlt(hdc, r->right - w, r->top, w < rw ? w : rw, rh, 0x00F00021);
+    }
+    if (old) SelectObject(hdc, old);
+    return TRUE;
 }
 
 /* ---------------- generic object calls ---------------- */
@@ -295,6 +517,7 @@ GDI BOOL DeleteObject(HGDIOBJ h)
             else gdi_free(o->u.bitmap.bits);
         }
     }
+    if (o->type == OBJ_REGION) gdi_free(o->u.rgn.r);
     release_handle(o);
     return TRUE;
 }
@@ -366,6 +589,36 @@ static void dc_defaults(gdiobj *dc)
     s->bk_mode = OPAQUE;
     s->rop2 = 13;                                     /* R2_COPYPEN */
     s->map_mode = 1;                                  /* MM_TEXT */
+    s->graphics_mode = 1;                             /* GM_COMPATIBLE */
+    s->poly_fill = 1;                                 /* ALTERNATE */
+    s->xf_m11 = s->xf_m22 = 1.0f;
+}
+
+static RECT *rects_dup(const RECT *r, int n)
+{
+    if (n <= 0) return NULL;
+    RECT *c = gdi_malloc((size_t)n * sizeof *c);
+    if (c) memcpy(c, r, (size_t)n * sizeof *c);
+    return c;
+}
+
+/* a saved/current state owns its clip list */
+static void state_dup_clip(dcstate *s)
+{
+    if (!s->nclip) { s->clip = NULL; return; }
+    s->clip = rects_dup(s->clip, s->nclip);
+    if (!s->clip) s->nclip = 0;
+}
+
+/* everything a DC owns besides its handle */
+static void dc_free_lists(gdiobj *o)
+{
+    gdi_free(o->u.dc.st.clip);
+    for (int i = 0; i < o->u.dc.nsaved; i++) gdi_free(o->u.dc.saved[i].clip);
+    gdi_free(o->u.dc.base);
+    gdi_free(o->u.dc.path.pts);
+    gdi_free(o->u.dc.cbuf);
+    o->u.dc.cbuf = NULL;
 }
 
 HDC WbGdiGetDC(HWND hwnd, const RECT *paint)
@@ -379,7 +632,9 @@ HDC WbGdiGetDC(HWND hwnd, const RECT *paint)
         o->u.dc.surf = si.surface;
         o->u.dc.org_x = si.org_x;
         o->u.dc.org_y = si.org_y;
-        o->u.dc.base_clip = (RECT){ si.clip.left, si.clip.top, si.clip.right, si.clip.bottom };
+        int n = si.nclip > WB_MAX_CLIP ? WB_MAX_CLIP : (int)si.nclip;
+        o->u.dc.base = rects_dup((const RECT *)si.clips, n);
+        o->u.dc.nbase = o->u.dc.base ? n : 0;
     }
     if (paint) { o->u.dc.paint = *paint; o->u.dc.has_paint = 1; }
     dc_defaults(o);
@@ -391,6 +646,7 @@ int WbGdiReleaseDC(HDC hdc)
     gdiobj *o = gdi_get(hdc, OBJ_DC);
     if (!o || o->u.dc.memory) return 0;
     HWND hwnd = o->u.dc.hwnd;
+    dc_free_lists(o);
     release_handle(o);
     if (hwnd) NtUserFlushSurface(hwnd);
     return 1;
@@ -425,10 +681,13 @@ GDI BOOL DeleteDC(HDC hdc)
     if (!o) return FALSE;
     if (o->u.dc.memory && o->u.dc.st.bitmap) o->u.dc.st.bitmap->selected--;
     HWND hwnd = o->u.dc.memory ? NULL : o->u.dc.hwnd;
+    dc_free_lists(o);
     release_handle(o);
     if (hwnd) NtUserFlushSurface(hwnd);
     return TRUE;
 }
+
+GDI int ExtSelectClipRgn(HDC hdc, HRGN rgn, int mode);
 
 GDI HGDIOBJ SelectObject(HDC hdc, HGDIOBJ h)
 {
@@ -448,11 +707,8 @@ GDI HGDIOBJ SelectObject(HDC hdc, HGDIOBJ h)
         s->bitmap = o;
         o->selected++;
         break;
-    case OBJ_REGION: {
-        s->has_clip = 1;
-        s->clip = o->u.rgn.r;
-        return (HGDIOBJ)(uintptr_t)2;                 /* SIMPLEREGION */
-    }
+    case OBJ_REGION:
+        return (HGDIOBJ)(uintptr_t)(unsigned)ExtSelectClipRgn(hdc, h, 5 /* RGN_COPY */);
     default: return NULL;
     }
     return old ? old->handle : NULL;
@@ -472,7 +728,9 @@ GDI int SaveDC(HDC hdc)
 {
     gdiobj *dc = gdi_get(hdc, OBJ_DC);
     if (!dc || dc->u.dc.nsaved == 16) return 0;
-    dc->u.dc.saved[dc->u.dc.nsaved++] = dc->u.dc.st;
+    dc->u.dc.saved[dc->u.dc.nsaved] = dc->u.dc.st;
+    state_dup_clip(&dc->u.dc.saved[dc->u.dc.nsaved]);
+    dc->u.dc.nsaved++;
     if (dc->u.dc.st.bitmap) dc->u.dc.st.bitmap->selected++;
     return dc->u.dc.nsaved;
 }
@@ -484,8 +742,12 @@ GDI BOOL RestoreDC(HDC hdc, int level)
     int n = dc->u.dc.nsaved;
     int target = level < 0 ? n + level : level - 1;
     if (target < 0 || target >= n) return FALSE;
-    for (int i = n - 1; i > target; i--) if (dc->u.dc.saved[i].bitmap) dc->u.dc.saved[i].bitmap->selected--;
+    for (int i = n - 1; i > target; i--) {
+        if (dc->u.dc.saved[i].bitmap) dc->u.dc.saved[i].bitmap->selected--;
+        gdi_free(dc->u.dc.saved[i].clip);
+    }
     if (dc->u.dc.st.bitmap) dc->u.dc.st.bitmap->selected--;
+    gdi_free(dc->u.dc.st.clip);
     dc->u.dc.st = dc->u.dc.saved[target];
     dc->u.dc.nsaved = target;
     return TRUE;
@@ -567,6 +829,7 @@ GDI BOOL MoveToEx(HDC hdc, int x, int y, POINT *old)
     gdiobj *dc = gdi_get(hdc, OBJ_DC);
     if (!dc) return FALSE;
     if (old) *old = dc->u.dc.st.cur;
+    path_moveto(hdc, x, y);
     dc->u.dc.st.cur = (POINT){ x, y };
     return TRUE;
 }
@@ -579,29 +842,162 @@ GDI BOOL GetCurrentPositionEx(HDC hdc, POINT *p)
     return TRUE;
 }
 
-/* clipping: rectangles in logical (client) coordinates */
+/* clipping: the user clip is a banded list in device (client) coordinates;
+ * rectangles given to IntersectClipRect/ExcludeClipRect are logical */
+
+static void clip_take(dcstate *s, RECT *r, int n)
+{
+    gdi_free(s->clip);
+    s->clip = n > 0 ? r : NULL;
+    s->nclip = n > 0 ? n : 0;
+    if (n <= 0) gdi_free(r);
+    s->has_clip = 1;
+}
+
+static RECT logical_rect(const dcstate *s, int l, int t, int r, int b)
+{
+    int dx = s->vp_org.x - s->win_org.x + (int)s->xf_dx, dy = s->vp_org.y - s->win_org.y + (int)s->xf_dy;
+    RECT q = { (l < r ? l : r) + dx, (t < b ? t : b) + dy, (l < r ? r : l) + dx, (t < b ? b : t) + dy };
+    return q;
+}
+
+static int clip_result(gdiobj *dc)
+{
+    pixview v;
+    int ox, oy;
+    clipset c;
+    if (!dc_view(dc, &v, &ox, &oy, &c)) return NULLREGION;
+    return c.n == 1 ? SIMPLEREGION : COMPLEXREGION;
+}
+
+/* combine the user clip with a list; without a user clip the "current"
+ * clip is everything, so AND/COPY take the list, DIFF/XOR start from the surface */
+static int clip_combine(gdiobj *dc, const RECT *r, int n, int mode)
+{
+    dcstate *s = &dc->u.dc.st;
+    if (mode == RGN_COPY || (!s->has_clip && (mode == RGN_AND || mode == RGN_OR))) {
+        if (mode == RGN_OR && !s->has_clip) return clip_result(dc);   /* everything OR x = everything */
+        RECT *c = NULL;
+        if (n) { c = gdi_malloc((size_t)n * sizeof *c); if (!c) return 0; memcpy(c, r, (size_t)n * sizeof *c); }
+        clip_take(s, c, n);
+        return clip_result(dc);
+    }
+    RECT big = { -0x4000000, -0x4000000, 0x4000000, 0x4000000 };
+    const RECT *cur = s->has_clip ? s->clip : &big;
+    int ncur = s->has_clip ? s->nclip : 1;
+    int k;
+    RECT *x = rects_op(cur, ncur, r, n, mode, &k);
+    if (!x) return 0;
+    clip_take(s, x, k);
+    return clip_result(dc);
+}
+
+int dc_clip_combine(gdiobj *dc, const RECT *r, int n, int mode) { return clip_combine(dc, r, n, mode); }
+HRGN rgn_from_rects(RECT *r, int n) { return rgn_new(r, n); }
+
 GDI int IntersectClipRect(HDC hdc, int l, int t, int r, int b)
 {
     gdiobj *dc = gdi_get(hdc, OBJ_DC);
     if (!dc) return 0;
-    dcstate *s = &dc->u.dc.st;
-    RECT n = { l + s->vp_org.x - s->win_org.x, t + s->vp_org.y - s->win_org.y,
-               r + s->vp_org.x - s->win_org.x, b + s->vp_org.y - s->win_org.y };
-    if (s->has_clip) { RECT x; rect_and(&x, &s->clip, &n); s->clip = x; }
-    else { s->clip = n; s->has_clip = 1; }
-    return rect_empty(&s->clip) ? 1 : 2;
+    RECT q = logical_rect(&dc->u.dc.st, l, t, r, b);
+    return clip_combine(dc, &q, rect_empty(&q) ? 0 : 1, RGN_AND);
 }
 
-GDI int SelectClipRgn(HDC hdc, HRGN rgn)
+GDI int ExcludeClipRect(HDC hdc, int l, int t, int r, int b)
 {
     gdiobj *dc = gdi_get(hdc, OBJ_DC);
     if (!dc) return 0;
-    if (!rgn) { dc->u.dc.st.has_clip = 0; return 1; }
+    RECT q = logical_rect(&dc->u.dc.st, l, t, r, b);
+    if (rect_empty(&q)) return clip_result(dc);
+    return clip_combine(dc, &q, 1, RGN_DIFF);
+}
+
+GDI int ExtSelectClipRgn(HDC hdc, HRGN rgn, int mode)
+{
+    gdiobj *dc = gdi_get(hdc, OBJ_DC);
+    if (!dc) return 0;
+    if (!rgn) {
+        if (mode != RGN_COPY) return 0;
+        gdi_free(dc->u.dc.st.clip);
+        dc->u.dc.st.clip = NULL;
+        dc->u.dc.st.nclip = 0;
+        dc->u.dc.st.has_clip = 0;
+        return clip_result(dc);
+    }
     gdiobj *r = gdi_get(rgn, OBJ_REGION);
-    if (!r) return 0;
-    dc->u.dc.st.has_clip = 1;
-    dc->u.dc.st.clip = r->u.rgn.r;
-    return rect_empty(&r->u.rgn.r) ? 1 : 2;
+    if (!r || mode < RGN_AND || mode > RGN_COPY) return 0;
+    return clip_combine(dc, r->u.rgn.r, r->u.rgn.n, mode);
+}
+
+GDI int SelectClipRgn(HDC hdc, HRGN rgn) { return ExtSelectClipRgn(hdc, rgn, RGN_COPY); }
+
+GDI int OffsetClipRgn(HDC hdc, int dx, int dy)
+{
+    gdiobj *dc = gdi_get(hdc, OBJ_DC);
+    if (!dc) return 0;
+    dcstate *s = &dc->u.dc.st;
+    for (int i = 0; i < s->nclip; i++) {
+        s->clip[i].left += dx; s->clip[i].right += dx;
+        s->clip[i].top += dy; s->clip[i].bottom += dy;
+    }
+    return clip_result(dc);
+}
+
+/* 1: copied into rgn; 0: no user clip; -1: error */
+GDI int GetClipRgn(HDC hdc, HRGN rgn)
+{
+    gdiobj *dc = gdi_get(hdc, OBJ_DC), *r = gdi_get(rgn, OBJ_REGION);
+    if (!dc || !r) return -1;
+    dcstate *s = &dc->u.dc.st;
+    if (!s->has_clip) return 0;
+    RECT *c = NULL;
+    if (s->nclip) { c = gdi_malloc((size_t)s->nclip * sizeof *c); if (!c) return -1; memcpy(c, s->clip, (size_t)s->nclip * sizeof *c); }
+    rgn_take(r, c, s->nclip);
+    return 1;
+}
+
+/* SYSRGN (4): the visible region, screen coordinates are not tracked: client */
+GDI int GetRandomRgn(HDC hdc, HRGN rgn, int which)
+{
+    gdiobj *dc = gdi_get(hdc, OBJ_DC), *r = gdi_get(rgn, OBJ_REGION);
+    if (!dc || !r) return -1;
+    if (which == 1) return GetClipRgn(hdc, rgn);
+    pixview v;
+    int ox, oy;
+    clipset c;
+    if (!dc_view(dc, &v, &ox, &oy, &c)) { rgn_take(r, NULL, 0); return 1; }
+    RECT *p = gdi_malloc((size_t)(c.n ? c.n : 1) * sizeof *p);
+    if (!p) return -1;
+    for (int i = 0; i < c.n; i++) p[i] = (RECT){ c.r[i].left - ox, c.r[i].top - oy, c.r[i].right - ox, c.r[i].bottom - oy };
+    rgn_take(r, p, c.n);
+    return 1;
+}
+
+GDI BOOL PtVisible(HDC hdc, int x, int y)
+{
+    gdiobj *dc = gdi_get(hdc, OBJ_DC);
+    if (!dc) return FALSE;
+    pixview v;
+    int ox, oy;
+    clipset c;
+    if (!dc_view(dc, &v, &ox, &oy, &c)) return FALSE;
+    dcstate *s = &dc->u.dc.st;
+    return clip_has(&c, x + ox + s->vp_org.x - s->win_org.x, y + oy + s->vp_org.y - s->win_org.y);
+}
+
+GDI BOOL RectVisible(HDC hdc, const RECT *r)
+{
+    gdiobj *dc = gdi_get(hdc, OBJ_DC);
+    if (!dc || !r) return FALSE;
+    pixview v;
+    int ox, oy;
+    clipset c;
+    if (!dc_view(dc, &v, &ox, &oy, &c)) return FALSE;
+    RECT q = logical_rect(&dc->u.dc.st, r->left, r->top, r->right, r->bottom);
+    q.left += ox; q.right += ox; q.top += oy; q.bottom += oy;
+    RECT x;
+    for (int i = 0; i < c.n; i++) if (rect_and(&x, &c.r[i], &q)) return TRUE;
+    return FALSE;
 }
 
 GDI int GetClipBox(HDC hdc, RECT *r)
@@ -610,15 +1006,15 @@ GDI int GetClipBox(HDC hdc, RECT *r)
     if (!dc || !r) return 0;
     pixview v;
     int ox, oy;
-    RECT clip;
-    if (!dc_view(dc, &v, &ox, &oy, &clip)) { *r = (RECT){ 0, 0, 0, 0 }; return 1; }
+    clipset c;
+    if (!dc_view(dc, &v, &ox, &oy, &c)) { *r = (RECT){ 0, 0, 0, 0 }; return NULLREGION; }
     dcstate *s = &dc->u.dc.st;
     /* back to logical coordinates */
-    r->left = clip.left - ox - s->vp_org.x + s->win_org.x;
-    r->right = clip.right - ox - s->vp_org.x + s->win_org.x;
-    r->top = clip.top - oy - s->vp_org.y + s->win_org.y;
-    r->bottom = clip.bottom - oy - s->vp_org.y + s->win_org.y;
-    return rect_empty(r) ? 1 : 2;
+    r->left = c.box.left - ox - s->vp_org.x + s->win_org.x;
+    r->right = c.box.right - ox - s->vp_org.x + s->win_org.x;
+    r->top = c.box.top - oy - s->vp_org.y + s->win_org.y;
+    r->bottom = c.box.bottom - oy - s->vp_org.y + s->win_org.y;
+    return c.n == 1 ? SIMPLEREGION : COMPLEXREGION;
 }
 
 GDI int GetDeviceCaps(HDC hdc, int index)

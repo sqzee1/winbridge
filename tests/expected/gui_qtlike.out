@@ -1,0 +1,71 @@
+PASS  CombineRgn OR + GetRgnBox
+PASS  PtInRegion on a union
+PASS  CombineRgn AND
+PASS  CombineRgn DIFF
+PASS  CombineRgn XOR
+PASS  GetRegionData size (4 bands)
+PASS  RGN_COPY + EqualRgn
+PASS  OffsetRgn
+PASS  CreateEllipticRgn
+PASS  CreateRoundRectRgn
+PASS  ExcludeClipRect makes a hole
+PASS  SelectClipRgn with two rectangles
+PASS  GetPixel outside the clip is CLR_INVALID
+PASS  drawing follows a clip list
+PASS  GetClipBox
+PASS  GetClipRgn
+PASS  IntersectClipRect
+PASS  RestoreDC brings the clip back
+PASS  FillRgn
+PASS  SetPolyFillMode
+PASS  Polygon ALTERNATE leaves the centre empty
+PASS  Polygon WINDING fills the centre
+PASS  PolyPolygon
+PASS  RoundRect has round corners
+PASS  Ellipse
+PASS  BeginPath
+PASS  EndPath
+PASS  lines inside a path are not drawn
+PASS  FillPath
+PASS  PathToRegion
+PASS  SelectClipPath
+PASS  drawing is clipped to the path
+PASS  a clip path with more than 64 bands
+PASS  bottom-up DIB section
+PASS  SetGraphicsMode
+PASS  SetWorldTransform
+PASS  the world transform moves drawing
+PASS  StartDoc fails (no printers)
+PASS  RegisterClassExW
+PASS  two top-level windows
+PASS  HTCLIENT: a client button message after WM_SETCURSOR
+PASS  a non-client hit becomes WM_NCLBUTTONDOWN
+PASS  HTCLOSE click: WM_SYSCOMMAND SC_CLOSE then WM_CLOSE
+PASS  LoadCursor (system cursors)
+PASS  SetCursor / GetCursor
+PASS  CreateIconIndirect
+PASS  GetIconInfo
+PASS  DrawIconEx
+PASS  DestroyIcon
+PASS  the newest window is on top
+PASS  SWP_NOZORDER keeps the order
+PASS  HWND_TOP raises
+PASS  WindowFromPoint outside every window
+PASS  SetPropW / GetPropW
+PASS  RemovePropW
+PASS  SetWindowsHookExW(WH_GETMESSAGE)
+PASS  the hook sees posted messages
+PASS  UnhookWindowsHookEx
+PASS  no calls after unhooking
+PASS  MonitorFromWindow + GetMonitorInfoW
+PASS  MonitorFromPoint
+PASS  DwmIsCompositionEnabled
+PASS  DwmGetWindowAttribute
+PASS  uxtheme: classic look
+PASS  OpenClipboard
+PASS  EmptyClipboard
+PASS  SetClipboardData(CF_UNICODETEXT)
+PASS  CF_TEXT is synthesized
+PASS  GetClipboardData(CF_TEXT)
+PASS  RegisterClipboardFormatW
+gui_qtlike: all passed

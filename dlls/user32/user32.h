@@ -162,6 +162,18 @@ LRESULT call_window(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);       /* Unicode
 LRESULT call_proc(WNDPROC proc, int ansi, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 LRESULT send_w(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
+/* main.c */
+extern HWND nccalc_default;
+void    frame_check(HWND hwnd);
+
+/* input.c */
+void    nc_translate(MSG *m);                                         /* WM_NCHITTEST routing of a mouse message */
+int     def_nc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT *r); /* DefWindowProc: non-client, cursor, syscommand */
+
+/* system.c */
+void    props_destroy(HWND hwnd);
+void    hooks_getmessage(MSG *m, int removed);                       /* WH_GETMESSAGE */
+
 /* ---- exports used across files ---- */
 LRESULT DefWindowProcW(HWND, UINT, WPARAM, LPARAM);
 LRESULT SendMessageW(HWND, UINT, WPARAM, LPARAM);
@@ -182,6 +194,15 @@ BOOL    UpdateWindow(HWND);
 BOOL    IsWindowVisible(HWND);
 HWND    GetParent(HWND);
 BOOL    IsChild(HWND, HWND);
+HWND    GetAncestor(HWND, UINT);
+HWND    SetActiveWindow(HWND);
+HWND    GetDesktopWindow(void);
+BOOL    GetCursorPos(POINT *);
+int     GetSystemMetrics(int);
+int     GetClassNameW(HWND, LPWSTR, int);
+DWORD   GetWindowThreadProcessId(HWND, LPDWORD);
+UINT    RegisterWindowMessageW(LPCWSTR);
+BOOL    IntersectRect(RECT *, const RECT *, const RECT *);
 
 /* ---- gdi32 ---- */
 HGDIOBJ  SelectObject(HDC, HGDIOBJ);

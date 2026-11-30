@@ -165,6 +165,15 @@ GDI int GetTextFaceA(HDC hdc, int n, LPSTR out)
     return r > 0 ? r - 1 : 0;
 }
 
+static void text_grow(RECT *d, const RECT *r)
+{
+    if (rect_empty(d)) { *d = *r; return; }
+    if (r->left < d->left) d->left = r->left;
+    if (r->top < d->top) d->top = r->top;
+    if (r->right > d->right) d->right = r->right;
+    if (r->bottom > d->bottom) d->bottom = r->bottom;
+}
+
 GDI BOOL ExtTextOutW(HDC hdc, int x, int y, UINT opts, const RECT *rc, LPCWSTR s, UINT n, const int *dx)
 {
     (void)dx;                                         /* custom spacing: not yet */
@@ -187,55 +196,54 @@ GDI BOOL ExtTextOutW(HDC hdc, int x, int y, UINT opts, const RECT *rc, LPCWSTR s
 
     pixview v;
     int ox, oy;
-    RECT clip;
-    if (!dc_view(dc, &v, &ox, &oy, &clip)) return TRUE;
-    int ddx = ox + st->vp_org.x - st->win_org.x, ddy = oy + st->vp_org.y - st->win_org.y;
+    clipset cs;
+    if (!dc_view(dc, &v, &ox, &oy, &cs)) return TRUE;
+    int ddx = ox + st->vp_org.x - st->win_org.x + (int)st->xf_dx, ddy = oy + st->vp_org.y - st->win_org.y + (int)st->xf_dy;
     RECT drawn = { 0, 0, 0, 0 };
 
     if (rc && (opts & ETO_CLIPPED)) {
-        RECT r = { rc->left + ddx, rc->top + ddy, rc->right + ddx, rc->bottom + ddy }, x2;
-        rect_and(&x2, &clip, &r);
-        clip = x2;
+        RECT r = { rc->left + ddx, rc->top + ddy, rc->right + ddx, rc->bottom + ddy };
+        clip_and_rect(&cs, &r);
     }
     uint32_t bk = colorref_to_px(st->bk_color), fg = colorref_to_px(st->text_color);
     if (rc && (opts & ETO_OPAQUE)) {
-        RECT r = { rc->left + ddx, rc->top + ddy, rc->right + ddx, rc->bottom + ddy }, x2;
-        if (rect_and(&x2, &r, &clip)) {
+        RECT r = { rc->left + ddx, rc->top + ddy, rc->right + ddx, rc->bottom + ddy };
+        for (int k = 0; k < cs.n; k++) {
+            RECT x2;
+            if (!rect_and(&x2, &r, &cs.r[k])) continue;
             for (int yy = x2.top; yy < x2.bottom; yy++)
-                for (int xx = x2.left; xx < x2.right; xx++) v.bits[(size_t)yy * v.stride + xx] = bk;
-            drawn = x2;
+                for (int xx = x2.left; xx < x2.right; xx++) v.bits[(ptrdiff_t)yy * v.stride + xx] = bk;
+            text_grow(&drawn, &x2);
         }
     }
     if (n && w > 0 && h > 0) {
         RECT cell = { left + ddx, top + ddy, left + ddx + w, top + ddy + h }, vis;
-        if (rect_and(&vis, &cell, &clip)) {
+        if (rect_and(&vis, &cell, &cs.box)) {
             uint8_t *cov = gdi_malloc((size_t)w * h);
             int have = cov && NT_SUCCESS(NtGdiWbTextRender(&f->u.font.req, (PVOID)s, n, cov, (ULONG)w, (ULONG)h));
             uint32_t fr = (fg >> 16) & 0xFF, fgc = (fg >> 8) & 0xFF, fb = fg & 0xFF;
-            for (int yy = vis.top; yy < vis.bottom; yy++) {
-                uint32_t *row = v.bits + (size_t)yy * v.stride;
-                const uint8_t *crow = have ? cov + (size_t)(yy - cell.top) * w : NULL;
-                for (int xx = vis.left; xx < vis.right; xx++) {
-                    uint32_t d = st->bk_mode == OPAQUE ? bk : row[xx];
-                    uint32_t a = crow ? crow[xx - cell.left] : 0;
-                    if (a) {
-                        uint32_t dr, dg, db;
-                        dr = (uint32_t)((int)((d >> 16) & 0xFF) + (((int)fr - (int)((d >> 16) & 0xFF)) * (int)a) / 255);
-                        dg = (uint32_t)((int)((d >> 8) & 0xFF) + (((int)fgc - (int)((d >> 8) & 0xFF)) * (int)a) / 255);
-                        db = (uint32_t)((int)(d & 0xFF) + (((int)fb - (int)(d & 0xFF)) * (int)a) / 255);
-                        d = (dr << 16) | (dg << 8) | db;
+            for (int k = 0; k < cs.n; k++) {
+                RECT part;
+                if (!rect_and(&part, &vis, &cs.r[k])) continue;
+                for (int yy = part.top; yy < part.bottom; yy++) {
+                    uint32_t *row = v.bits + (ptrdiff_t)yy * v.stride;
+                    const uint8_t *crow = have ? cov + (size_t)(yy - cell.top) * w : NULL;
+                    for (int xx = part.left; xx < part.right; xx++) {
+                        uint32_t d = st->bk_mode == OPAQUE ? bk : row[xx];
+                        uint32_t a = crow ? crow[xx - cell.left] : 0;
+                        if (a) {
+                            uint32_t dr, dg, db;
+                            dr = (uint32_t)((int)((d >> 16) & 0xFF) + (((int)fr - (int)((d >> 16) & 0xFF)) * (int)a) / 255);
+                            dg = (uint32_t)((int)((d >> 8) & 0xFF) + (((int)fgc - (int)((d >> 8) & 0xFF)) * (int)a) / 255);
+                            db = (uint32_t)((int)(d & 0xFF) + (((int)fb - (int)(d & 0xFF)) * (int)a) / 255);
+                            d = (dr << 16) | (dg << 8) | db;
+                        }
+                        row[xx] = d;
                     }
-                    row[xx] = d;
                 }
+                text_grow(&drawn, &part);
             }
             gdi_free(cov);
-            if (rect_empty(&drawn)) drawn = vis;
-            else {
-                if (vis.left < drawn.left) drawn.left = vis.left;
-                if (vis.top < drawn.top) drawn.top = vis.top;
-                if (vis.right > drawn.right) drawn.right = vis.right;
-                if (vis.bottom > drawn.bottom) drawn.bottom = vis.bottom;
-            }
         }
     }
     dc_dirty(dc, &drawn);

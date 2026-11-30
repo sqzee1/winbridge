@@ -14,15 +14,30 @@
 
 #include "wb/ntdllapi.h"
 #include "wb/usertypes.h"
+#include "wb/rgnops.h"
 
 #define GDI __attribute__((used))       /* exported through gdi32.def */
+
+_Static_assert(sizeof(RECT) == sizeof(wb_rect), "RECT is a wb_rect");
+#define WR(p) ((wb_rect *)(p))
+#define CWR(p) ((const wb_rect *)(p))
+
+/* the effective clip of a drawing call: device coordinates, y-x banded */
+#define MAX_CLIP 64
+typedef struct {
+    RECT  box;                 /* bounding box; empty = nothing visible */
+    int   n;
+    RECT *r;                   /* local, or the DC's buffer when it does not fit */
+    RECT  local[MAX_CLIP];
+} clipset;
 
 /* object types: the OBJ_* values of GetObjectType */
 enum { OBJ_PEN = 1, OBJ_BRUSH = 2, OBJ_DC = 3, OBJ_FONT = 6, OBJ_BITMAP = 7, OBJ_REGION = 8, OBJ_MEMDC = 10 };
 
 typedef struct {
     uint32_t *bits;
-    int w, h, stride;          /* stride in pixels */
+    int w, h;
+    ptrdiff_t stride;          /* in pixels; negative for bottom-up bitmaps */
 } pixview;
 
 typedef struct gdiobj gdiobj;
@@ -34,8 +49,21 @@ typedef struct {
     POINT    cur;
     POINT    vp_org, win_org;
     int      has_clip;
-    RECT     clip;             /* user clip, device (client) coordinates */
+    int      nclip;
+    RECT    *clip;             /* user clip (heap, owned by this state), device (client) coordinates */
+    int      graphics_mode, poly_fill;
+    float    xf_m11, xf_m22, xf_dx, xf_dy;   /* world transform (GM_ADVANCED): scale + translation */
 } dcstate;
+
+/* a path being built (BeginPath..EndPath) or ready to use: polygons in client coordinates */
+typedef struct {
+    int    state;              /* 0 none, 1 open, 2 closed (ready) */
+    int    n, cap;
+    POINT *pts;
+    int    nfig;
+    int    fig[64];            /* end index (exclusive) of each figure */
+    uint64_t closed;           /* bit f: figure f is closed */
+} gdipath;
 
 struct gdiobj {
     int      type;
@@ -46,19 +74,23 @@ struct gdiobj {
         struct { UINT style; int width; COLORREF color; } pen;
         struct { UINT style; COLORREF color; } brush;
         struct { LOGFONTW lf; wb_font_req req; int have_metrics; wb_font_metrics m; } font;
-        struct { int w, h, bpp, stride_bytes; void *bits; int owns; int dib; } bitmap;
-        struct { RECT r; } rgn;
+        struct { int w, h, bpp, stride_bytes; void *bits; int owns; int dib; int bottomup; } bitmap;   /* bottomup: row 0 is last in memory */
+        struct { int n; RECT *r; } rgn;          /* y-x banded rectangles (heap); n = 0: empty */
         struct {
             int      memory;
             HWND     hwnd;
             wb_surface *surf;  /* window DC */
             int      org_x, org_y;
-            RECT     base_clip;/* client area in surface coordinates (window DCs) */
+            int      nbase;
+            RECT    *base;     /* visible region in surface coordinates (window DCs, heap) */
             RECT     paint;    /* BeginPaint clip, client coordinates; empty = none */
             int      has_paint;
             dcstate  st;
             dcstate  saved[16];
             int      nsaved;
+            gdipath  path;
+            RECT    *cbuf;     /* clip lists longer than MAX_CLIP (dc_view) */
+            int      ccap;
         } dc;
     } u;
 };
@@ -71,12 +103,23 @@ void    gdi_free(void *p);
 void    gdi_lock(void);
 void    gdi_unlock(void);
 gdiobj *gdi_stock(int index);
+int     dc_clip_combine(gdiobj *dc, const RECT *r, int n, int mode);   /* r: banded, client coordinates */
+HRGN    rgn_from_rects(RECT *r, int n);                                 /* takes r (banded, heap) */
 
 /* draw.c */
-int      dc_view(gdiobj *dc, pixview *v, int *ox, int *oy, RECT *clip);
+int      dc_view(gdiobj *dc, pixview *v, int *ox, int *oy, clipset *cs);
+void     clip_and_rect(clipset *cs, const RECT *r);
+int      clip_has(const clipset *cs, int x, int y);
+RECT    *rects_op(const RECT *a, int na, const RECT *b, int nb, int op, int *n);   /* heap result; NULL + n=-1 on failure */
+void     dc_fill_polygon(HDC hdc, const POINT *pts, const int *ends, int nfig, int winding, uint32_t px, int use_brush);
 void     dc_dirty(gdiobj *dc, const RECT *r);
 uint32_t colorref_to_px(COLORREF c);
 COLORREF px_to_colorref(uint32_t p);
+
+/* path.c: recording while BeginPath is open (1 = recorded, do not draw) */
+void path_moveto(HDC hdc, int x, int y);
+int  path_lineto(HDC hdc, int x, int y);
+int  path_polygon(HDC hdc, const POINT *pts, int n);
 
 /* text.c */
 int font_metrics(gdiobj *font, wb_font_metrics *m);
@@ -90,6 +133,14 @@ void *memmove(void *d, const void *s, size_t n);
 void   SetLastError(DWORD e);
 int    MultiByteToWideChar(UINT cp, DWORD flags, LPCSTR src, int len, LPWSTR dst, int cap);
 int    WideCharToMultiByte(UINT cp, DWORD flags, LPCWSTR src, int len, LPSTR dst, int cap, LPCSTR def, LPBOOL used);
+
+/* row y of a bitmap (top-down view), stride in pixels (negative when bottom-up) */
+static inline ptrdiff_t bmp_stride(const gdiobj *b) { return b->u.bitmap.bottomup ? -(ptrdiff_t)(b->u.bitmap.stride_bytes / 4) : b->u.bitmap.stride_bytes / 4; }
+static inline uint32_t *bmp_row(const gdiobj *b, int y)
+{
+    int r = b->u.bitmap.bottomup ? b->u.bitmap.h - 1 - y : y;
+    return (uint32_t *)((uint8_t *)b->u.bitmap.bits + (ptrdiff_t)r * b->u.bitmap.stride_bytes);
+}
 
 static inline int rect_empty(const RECT *r) { return r->left >= r->right || r->top >= r->bottom; }
 static inline int rect_and(RECT *d, const RECT *a, const RECT *b)

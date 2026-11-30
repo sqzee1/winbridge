@@ -1,12 +1,13 @@
 # GUI (fase 7)
 
-A fase 7 traz janelas Windows para o Wayland. Ela tem três partes:
+A fase 7 traz janelas Windows para o Wayland. Ela tem quatro partes:
 
 - **7a** ✅: fundação.
-- **7b**: controles, diálogos, menus, recursos e clipboard.
-- **7c**: `opengl32` sobre EGL, Qt, DPI e subsurfaces.
+- **7b** ✅: o que o Qt usa: popups, filhos com recorte e mouse, moldura/DWM, clipboard, cursores, ícones, monitores, props, hooks e janelas layered.
+- **7c**: `opengl32` sobre EGL, um app Qt real, DPI e subsurfaces.
+- **7d**: controles padrão, diálogos de template, menus completos e API de recursos.
 
-Este documento descreve a 7a.
+Este documento descreve a 7a e, no fim, o que a 7b acrescentou.
 
 ## Camadas
 
@@ -100,12 +101,74 @@ O driver Wayland roda uma thread de eventos que entrega input ao host:
 
 ## Limites da 7a
 
-- **Sem área não-cliente.** O compositor desenha a moldura, ou ninguém desenha; client = window e `AdjustWindowRect` não muda o retângulo.
-- **Janelas filhas.** Desenham na superfície do top-level sem recorte contra as irmãs e não recebem mouse próprio. Isso fica para a 7b/7c, com subsurfaces.
-- **Regiões são retângulos** (bounding box).
-- **Fixos:** DPI fixo em 96. Cursores e ícones são placeholders.
-- **`MessageBox`** escreve no stderr e devolve o primeiro botão; os diálogos reais chegam na 7b.
-- **`SetParent`** é stub.
+Os itens marcados com (7b) foram resolvidos na 7b; veja a seção seguinte.
+
+
+- (7b) **Sem área não-cliente.** O compositor desenha a moldura, ou ninguém desenha; client = window e `AdjustWindowRect` não muda o retângulo.
+- (7b) **Janelas filhas.** Desenham na superfície do top-level sem recorte contra as irmãs e não recebem mouse próprio. Isso fica para a 7b.
+- (7b) **Regiões são retângulos** (bounding box).
+- **Fixos:** DPI fixo em 96 (7c). Cursores e ícones eram placeholders (7b).
+- **`MessageBox`** escreve no stderr e devolve o primeiro botão; os diálogos reais chegam na 7d.
+- (7b) **`SetParent`** é stub.
+
+## 7b: o que o Qt usa
+
+O Qt desenha tudo sozinho: o que ele pede ao Windows é janela, recorte, mouse, moldura, cursor, clipboard e monitor. A 7b entrega isso.
+
+### Janelas
+
+- **Filhos com recorte.** O host calcula a região visível de cada janela (recortada pelos pais e pelas irmãs acima, em bandas y-x de `include/wb/rgnops.h`) e entrega a lista de retângulos ao DC. Filhos recebem mouse próprio: o host roteia o ponteiro para a janela mais funda sob ele.
+- **Popups.** Um `WS_POPUP` com dono e sem caption vira `xdg_popup` posicionado em relação à superfície do dono (Wayland não dá posição absoluta). O `popup_done` do compositor esconde a janela.
+- **Z-order e parentesco.** `GetWindow`, `GetTopWindow`, `SetParent` real, `EnumChildWindows`, `EnumWindows`, `FindWindowEx`. `SetWindowPos` respeita `SWP_NOZORDER`.
+- **Hit-test e área não-cliente.** O `user32` manda `WM_NCHITTEST` antes de cada mensagem de mouse. `HTTRANSPARENT` passa adiante; qualquer coisa fora de `HTCLIENT` vira `WM_NC*` em coordenadas de tela. O `DefWindowProc` trata:
+  - `HTCAPTION` e bordas: move/resize interativo do compositor (`xdg_toplevel.move`/`resize`)
+  - duplo clique no caption: maximiza/restaura
+  - `HTMINBUTTON`/`HTMAXBUTTON`/`HTCLOSE`: o `WM_SYSCOMMAND` correspondente
+  - `WM_SETCURSOR`: cursor da classe no cliente, setas de resize nas bordas
+- **Moldura própria.** App com `WS_CAPTION` que responde `WM_NCCALCSIZE` sem chamar o `DefWindowProc` (o caso do Qt com frameless e do Electron) ganha `NtUserWbSetFrame`: o compositor não desenha decoração e o app faz o hit-test.
+- **Layered.** `SetLayeredWindowAttributes` e `UpdateLayeredWindow` (alfa pré-multiplicado na superfície).
+- **Outros.** Props (`SetProp`/`GetProp`/`EnumPropsEx`), hooks `WH_GETMESSAGE`, `TrackMouseEvent`, `Get/SetWindowPlacement`, `FlashWindowEx`, menus como stubs (handles falsos) até a 7d.
+
+### Cursores e ícones
+
+- Objetos do `user32`. Um cursor é um nome de tema (`left_ptr`, `xterm`…, para os `IDC_*`) ou pixels ARGB pré-multiplicados.
+- `CreateIconIndirect`, `CreateIconFromResourceEx` (DIB de 1 a 32 bpp com máscara AND), `CreateCursor`, `GetIconInfo`, `CopyImage`, `DrawIconEx`, `LoadImage` de `.ico`/`.cur` em arquivo. Recursos de PE chegam na 7d.
+- `SetCursor` manda o cursor ao host só quando muda.
+
+### Clipboard e monitores
+
+- **Clipboard.** `wl_data_device`, só texto (UTF-8). O `user32` guarda os formatos do processo e sintetiza `CF_TEXT`/`CF_OEMTEXT`/`CF_UNICODETEXT` entre si. `RegisterClipboardFormat` e listeners funcionam.
+- **Monitores.** Um monitor (`0x10001`) com o tamanho e a taxa reais do `wl_output`: `MonitorFromWindow/Point/Rect`, `GetMonitorInfo`, `EnumDisplayMonitors`, `EnumDisplaySettings`, `EnumDisplayDevices`.
+
+### gdi32
+
+- **Regiões de verdade.** Listas de retângulos em bandas: `CombineRgn` (AND/OR/XOR/DIFF/COPY), elípticas e arredondadas, `GetRegionData`/`ExtCreateRegion`, `FillRgn`/`FrameRgn`/`InvertRgn`.
+- **Clip em lista.** Região visível da janela, área de pintura e clip do usuário se combinam numa lista por chamada de desenho (64 retângulos na pilha; listas maiores ficam num buffer do DC); tudo (preenchimento, linhas, blits, texto) percorre a lista. `GetPixel` fora do clip devolve `CLR_INVALID`, como no Windows.
+- **Polígonos.** Conversão por scanline com `ALTERNATE` e `WINDING` (`SetPolyFillMode`), `PolyPolygon`, `PolyPolyline`, `PolyBezier(To)` achatadas. `RoundRect` e `Ellipse` dividem a mesma rotina de cantos elípticos.
+- **Paths.** `BeginPath`…`EndPath` gravam linhas, polígonos, retângulos e elipses; `FillPath`, `StrokePath`, `StrokeAndFillPath`, `SelectClipPath`, `PathToRegion`, `GetPath`.
+- **World transform.** `SetGraphicsMode(GM_ADVANCED)`, `Set/Get/ModifyWorldTransform`. Por ora só a translação é aplicada; escala fica guardada.
+- **Impressão.** `StartDoc` e afins falham como num sistema sem spooler.
+- **DIB sections bottom-up** (`biHeight > 0`) desenham na ordem certa: a view de pixels usa stride negativo.
+- **Privadas.** `WbGdiBitmapBits` e `WbGdiBlendBits` servem ao `user32` (ícones e janelas layered).
+
+### `dwmapi` e `uxtheme`
+
+- `dwmapi`: composição sempre ligada; `DwmExtendFrameIntoClientArea`, `DwmSetWindowAttribute` e blur são aceitos e ignorados; `DWMWA_EXTENDED_FRAME_BOUNDS` devolve o retângulo da janela.
+- `uxtheme`: temas inativos, então o Qt e os controles caem no desenho clássico; `GetThemeSysFont` devolve Segoe UI 9 pt.
+
+### Apresentação sem flicker
+
+- `ShowWindow` repassa o comando ao host: maximizar, minimizar e restaurar viram `xdg_toplevel` set_maximized/set_minimized/unset. Minimizar marca `WS_MINIMIZE` (o Wayland não avisa); o próximo configure limpa.
+- Cada `EndPaint` presenta, mas o host segura o frame enquanto algum filho visível da mesma top-level ainda espera `WM_PAINT`: o último `EndPaint` da árvore é quem presenta. Assim o fundo do pai não pisca por cima dos filhos no resize. Um app que nunca pinta aparece depois de 100 ms.
+- O driver só manda `ack_configure` junto com o primeiro buffer do tamanho novo (ou quando o host avisa que aplicou, `configured`), não quando o configure chega. Frames antigos não carregam o tamanho velho para o estado novo.
+- No WSLg, puxar a borda esquerda ainda mostra uma faixa transparente e depois preta antes do frame novo. O resize é feito pelo Windows (RAIL), e apps nativos como o `weston-terminal` mostram o mesmo; em compositores Linux não acontece.
+
+### Limites da 7b
+
+- World transform só com translação; sem escala nem rotação.
+- Clipboard só texto; sem imagens nem drag and drop.
+- Um monitor; DPI fixo em 96 (7c).
+- Menus, diálogos de template, controles padrão e recursos: 7d.
 
 ## Testes
 
@@ -118,6 +181,11 @@ O driver Wayland roda uma thread de eventos que entrega input ao host:
   - texto (extent, métricas, `DrawText`)
   - janelas ANSI, `wsprintf`, `RegisterWindowMessage`
   - ordem da destruição
+- **Suíte da 7b.** `tests/gui_qtlike.c` tem 70 checks, também no `make test`. Cobre regiões, clip em lista (com conferência de pixels), `ALTERNATE`/`WINDING`, paths, `RoundRect`, world transform, hit-test não-cliente (`HTCLOSE` vira `WM_CLOSE`), cursores e ícones, z-order, props, hooks, monitores, `dwmapi`/`uxtheme`, clipboard, clip com mais de 64 bandas e DIB section bottom-up.
+- **Demo manual da 7b.** `tests/gui_demo7b.c`: moldura própria (arrastar a barra, duplo clique, bordas, botões), dois filhos sobrepostos com cursores próprios (mão, texto), popup no botão direito, Ctrl+C/Ctrl+V pelo clipboard e as formas do gdi32:
+  ```sh
+  ./build/winbridge build/tests/gui_demo7b.exe          # --auto: abre o popup, salva build/demo7b_*.bmp e sai
+  ```
 - **Demo manual.** `tests/gui_demo.c` abre uma janela real:
   ```sh
   ./build/winbridge build/tests/gui_demo.exe

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "user32.h"
+static void frame_apply(HWND hwnd);
 
 /* ---------------- crt, heap, errors ---------------- */
 
@@ -269,7 +270,9 @@ static HWND create_window(CREATESTRUCTW *cs, int ansi_call, const CREATESTRUCTA 
 
     if (!send_w(hwnd, WM_NCCREATE, 0, (LPARAM)cs)) { DestroyWindow(hwnd); set_error(ERROR_NOT_FOUND); return NULL; }
     RECT rc = { 0, 0, cs->cx, cs->cy };
+    nccalc_default = NULL;
     send_w(hwnd, WM_NCCALCSIZE, 0, (LPARAM)&rc);
+    frame_apply(hwnd);
     if (send_w(hwnd, WM_CREATE, 0, (LPARAM)cs) == -1) { DestroyWindow(hwnd); return NULL; }
     if (!win_valid(hwnd)) return NULL;               /* destroyed itself during WM_CREATE */
     send_w(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(cs->cx, cs->cy));
@@ -299,6 +302,34 @@ USER HWND CreateWindowExA(DWORD exstyle, LPCSTR cls, LPCSTR name, DWORD style, i
     return h;
 }
 
+/* Does the window draw its own frame? Windows that answer WM_NCCALCSIZE
+ * (wParam TRUE) themselves without DefWindowProc make the whole window
+ * their client area (Chromium, Electron, Qt frameless): the compositor
+ * must not decorate them. */
+HWND nccalc_default;
+
+void frame_check(HWND hwnd)
+{
+    uint64_t style = (uint64_t)GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if (style & WS_CHILD) return;
+    struct { RECT r[3]; WINDOWPOS *pos; } p;
+    GetWindowRect(hwnd, &p.r[0]);
+    p.r[1] = p.r[2] = p.r[0];
+    p.pos = NULL;
+    nccalc_default = NULL;
+    send_w(hwnd, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
+    frame_apply(hwnd);
+}
+
+/* after a WM_NCCALCSIZE: an app that answered it without DefWindowProc draws its own frame */
+static void frame_apply(HWND hwnd)
+{
+    uint64_t style = (uint64_t)GetWindowLongPtrW(hwnd, GWL_STYLE);
+    int custom = !(style & WS_CHILD) && (style & WS_CAPTION) == WS_CAPTION && nccalc_default != hwnd;
+    nccalc_default = NULL;
+    if (!(style & WS_CHILD)) NtUserWbSetFrame(hwnd, (ULONG)custom);
+}
+
 static void destroy_tree(HWND hwnd)
 {
     wininfo *wi = win_info(hwnd);
@@ -314,6 +345,7 @@ static void destroy_tree(HWND hwnd)
             destroy_tree(hwnd_of(c->hwnd));
     }
     send_w(hwnd, WM_NCDESTROY, 0, 0);
+    props_destroy(hwnd);
     NtUserDestroyWindow(hwnd);
     if (wi) memset(wi, 0, sizeof *wi);
 }
@@ -506,7 +538,9 @@ USER BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT
     if ((flags & (SWP_NOMOVE | SWP_NOSIZE)) != (SWP_NOMOVE | SWP_NOSIZE))
         send_w(hwnd, WM_WINDOWPOSCHANGING, 0, (LPARAM)&wp);
     ULONG changed = 0;
-    NTSTATUS st = NtUserSetWindowPos(hwnd, wp.hwndInsertAfter, wp.x, wp.y, wp.cx, wp.cy, wp.flags & (SWP_NOMOVE | SWP_NOSIZE), &changed);
+    NTSTATUS st = NtUserSetWindowPos(hwnd, wp.hwndInsertAfter, wp.x, wp.y, wp.cx, wp.cy,
+                                     wp.flags & (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER), &changed);
+    if (flags & SWP_FRAMECHANGED) frame_check(hwnd);
     if (!NT_SUCCESS(st)) { set_nt_error(st); return FALSE; }
     if (flags & SWP_SHOWWINDOW) ShowWindow(hwnd, (flags & SWP_NOACTIVATE) ? SW_SHOWNA : SW_SHOW);
     if (flags & SWP_HIDEWINDOW) ShowWindow(hwnd, SW_HIDE);
@@ -531,7 +565,7 @@ USER BOOL ShowWindow(HWND hwnd, int cmd)
     int was = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
     if (show != was) send_w(hwnd, WM_SHOWWINDOW, (WPARAM)show, 0);
     ULONG wv = 0;
-    NTSTATUS st = NtUserShowWindow(hwnd, show ? SW_SHOW : SW_HIDE, &wv);
+    NTSTATUS st = NtUserShowWindow(hwnd, cmd, &wv);   /* the host maps max/min/restore */
     if (!NT_SUCCESS(st)) { set_nt_error(st); return FALSE; }
     if (show && !was && !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) &&
         cmd != SW_SHOWNA && cmd != SW_SHOWNOACTIVATE && cmd != SW_SHOWMINNOACTIVE) {
@@ -597,15 +631,6 @@ USER HWND GetParent(HWND hwnd)
     return hwnd_of(p);
 }
 
-USER HWND SetParent(HWND hwnd, HWND parent)
-{
-    (void)parent;
-    HWND old = GetParent(hwnd);
-    set_error(ERROR_INVALID_PARAMETER);                  /* reparenting arrives with 7b */
-    (void)old;
-    return NULL;
-}
-
 USER HWND GetAncestor(HWND hwnd, UINT flags)
 {
     if (!win_valid(hwnd)) return NULL;
@@ -638,116 +663,3 @@ USER BOOL IsChild(HWND parent, HWND hwnd)
     }
     return FALSE;
 }
-
-/* sibling order = creation order (no z-order of our own before 7b) */
-static HWND scan(uint32_t parent, int from, int step)
-{
-    for (int i = from; i >= 1 && i < MAX_WINDOWS; i += step) {
-        wininfo *c = win_info(hwnd_of(WB_HWND_DESKTOP + (uint64_t)i * 4));
-        if (c && c->hwnd && c->parent == parent && win_valid(hwnd_of(c->hwnd))) return hwnd_of(c->hwnd);
-    }
-    return NULL;
-}
-
-USER HWND GetWindow(HWND hwnd, UINT cmd)
-{
-    wininfo *wi = win_info(hwnd);
-    if (!wi || !win_valid(hwnd)) { set_error(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
-    int idx = (int)(((uintptr_t)hwnd - WB_HWND_DESKTOP) / 4);
-    switch (cmd) {
-    case GW_CHILD:    return scan((uint32_t)(uintptr_t)hwnd, 1, 1);
-    case GW_HWNDFIRST: return scan(wi->parent, 1, 1);
-    case GW_HWNDLAST: return scan(wi->parent, MAX_WINDOWS - 1, -1);
-    case GW_HWNDNEXT: return scan(wi->parent, idx + 1, 1);
-    case GW_HWNDPREV: return scan(wi->parent, idx - 1, -1);
-    case GW_OWNER:    return wi->parent ? NULL : hwnd_of((uint64_t)GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT));
-    }
-    set_error(ERROR_INVALID_PARAMETER);
-    return NULL;
-}
-
-USER HWND GetTopWindow(HWND hwnd) { return hwnd ? GetWindow(hwnd, GW_CHILD) : scan(0, 1, 1); }
-
-typedef BOOL (*WNDENUMPROC)(HWND, LPARAM);
-
-USER BOOL EnumChildWindows(HWND parent, WNDENUMPROC proc, LPARAM lp)
-{
-    for (int i = 1; i < MAX_WINDOWS; i++) {
-        HWND h = hwnd_of(WB_HWND_DESKTOP + (uint64_t)i * 4);
-        wininfo *c = win_info(h);
-        if (!c || !c->hwnd || !c->parent || !IsChild(parent, h)) continue;
-        if (!proc(h, lp)) return FALSE;
-    }
-    return TRUE;
-}
-
-USER BOOL EnumWindows(WNDENUMPROC proc, LPARAM lp)
-{
-    for (int i = 1; i < MAX_WINDOWS; i++) {
-        HWND h = hwnd_of(WB_HWND_DESKTOP + (uint64_t)i * 4);
-        wininfo *c = win_info(h);
-        if (!c || !c->hwnd || c->parent || !win_valid(h)) continue;
-        if (!proc(h, lp)) return FALSE;
-    }
-    return TRUE;
-}
-
-USER BOOL EnumThreadWindows(DWORD tid, WNDENUMPROC proc, LPARAM lp)
-{
-    for (int i = 1; i < MAX_WINDOWS; i++) {
-        HWND h = hwnd_of(WB_HWND_DESKTOP + (uint64_t)i * 4);
-        wininfo *c = win_info(h);
-        if (!c || !c->hwnd || c->parent || GetWindowThreadProcessId(h, NULL) != tid) continue;
-        if (!proc(h, lp)) return FALSE;
-    }
-    return TRUE;
-}
-
-static int name_eq(LPCWSTR a, LPCWSTR b)
-{
-    for (;; a++, b++) {
-        WCHAR x = *a, y = *b;
-        if (x >= 'a' && x <= 'z') x -= 32;
-        if (y >= 'a' && y <= 'z') y -= 32;
-        if (x != y) return 0;
-        if (!x) return 1;
-    }
-}
-
-USER HWND FindWindowExW(HWND parent, HWND after, LPCWSTR cls, LPCWSTR title)
-{
-    uint32_t p = (parent && (uintptr_t)parent != WB_HWND_DESKTOP) ? (uint32_t)(uintptr_t)parent : 0;
-    int start = after ? (int)(((uintptr_t)after - WB_HWND_DESKTOP) / 4) + 1 : 1;
-    for (int i = start; i < MAX_WINDOWS; i++) {
-        HWND h = hwnd_of(WB_HWND_DESKTOP + (uint64_t)i * 4);
-        wininfo *c = win_info(h);
-        if (!c || !c->hwnd || c->parent != p || !win_valid(h)) continue;
-        if (cls) {
-            if (IS_INTRESOURCE(cls)) { if ((ATOM)GetClassLongPtrW(h, GCW_ATOM) != (ATOM)(uintptr_t)cls) continue; }
-            else { WCHAR n[257]; GetClassNameW(h, n, 257); if (!name_eq(n, cls)) continue; }
-        }
-        if (title) {
-            WCHAR t[512];
-            NtUserGetWindowText(h, t, 512, NULL);
-            int k = 0;
-            while (t[k] == title[k] && t[k]) k++;
-            if (t[k] != title[k]) continue;
-        }
-        return h;
-    }
-    set_error(ERROR_NOT_FOUND);
-    return NULL;
-}
-
-USER HWND FindWindowW(LPCWSTR cls, LPCWSTR title) { return FindWindowExW(NULL, NULL, cls, title); }
-
-USER HWND FindWindowExA(HWND parent, HWND after, LPCSTR cls, LPCSTR title)
-{
-    WCHAR *c = a_to_w(cls), *t = a_to_w(title);
-    HWND h = FindWindowExW(parent, after, c, t);
-    free_conv(c, cls);
-    free_conv(t, title);
-    return h;
-}
-
-USER HWND FindWindowA(LPCSTR cls, LPCSTR title) { return FindWindowExA(NULL, NULL, cls, title); }

@@ -2,17 +2,28 @@
  *
  * One connection per process, one event thread that dispatches the default
  * queue and turns pointer/keyboard/configure events into host callbacks.
- * Every top-level Windows window is an xdg_toplevel whose content is the
- * client area; frames come from the compositor (xdg-decoration, when it
- * offers server-side decorations) or are absent (tiling compositors).
+ *
+ * Surfaces: a top-level Windows window is an xdg_toplevel whose content is
+ * the client area; frames come from the compositor (xdg-decoration, when it
+ * offers server-side decorations) or are absent (custom-frame windows,
+ * tiling compositors). Owned popups (menus, tooltips, dropdowns) are
+ * xdg_popups placed relative to their owner's surface, since Wayland gives
+ * no absolute positions; their xdg_popup role lives only while shown.
+ * Owned windows with a caption are toplevels with xdg_toplevel.set_parent.
  *
  * Frames: the host keeps the window's pixels; present() copies them into a
  * free wl_shm buffer (pool of up to 4 per window, reused once the
  * compositor releases them), damages the dirty rectangle and commits.
+ * Layered windows get ARGB8888 buffers (per-pixel alpha, color key or
+ * constant alpha applied while copying).
  *
  * Keyboard: xkbcommon keymap from the compositor; evdev codes map to
  * Windows virtual keys and set-1 scancodes; repeat runs on a timerfd in the
  * event thread with the compositor's rate and delay.
+ *
+ * Clipboard: wl_data_device selection, text only (UTF-8). Reading an offer
+ * happens on the caller's thread through a pipe while the event thread
+ * keeps dispatching (so reading our own selection does not deadlock).
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -30,6 +41,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -46,20 +58,31 @@ typedef struct {
     uint32_t *pixels;
     size_t    size;
     int       w, h;
+    uint32_t  format;
     int       busy;           /* attached, not released yet */
 } shm_buffer;
 
 typedef struct surf {
     uint32_t win;
+    int      kind;            /* WB_SURF_* */
+    struct surf *parent;
+    struct surf *next;        /* all surfaces */
     struct wl_surface *surface;
     struct xdg_surface *xdg;
     struct xdg_toplevel *top;
+    struct xdg_popup *popup;
     struct zxdg_toplevel_decoration_v1 *deco;
+    int      decorations;
     shm_buffer bufs[MAX_BUFFERS];
     int configured;           /* first xdg_surface.configure seen */
     int mapped;               /* a buffer was attached */
     int visible;
-    int pending_w, pending_h, activated;
+    int w, h;                 /* last presented size */
+    int px, py;               /* popup: requested position relative to the parent */
+    int pending_w, pending_h, pending_flags;
+    int ack_pending, ack_w, ack_h, ack_host;   /* configure not acknowledged yet (see xdg_configure) */
+    uint32_t ack_serial;
+    int pop_x, pop_y, pop_w, pop_h, pop_new;
 } surf;
 
 static const wb_gui_host *host;
@@ -68,16 +91,22 @@ static struct wl_registry *registry;
 static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm_base;
+static uint32_t wm_base_version;
 static struct wl_seat *seat;
 static struct wl_pointer *pointer;
 static struct wl_keyboard *keyboard;
 static struct wl_output *output;
 static struct zxdg_decoration_manager_v1 *deco_mgr;
+static struct wl_data_device_manager *ddm;
+static struct wl_data_device *data_device;
 static struct wl_cursor_theme *cursor_theme;
 static struct wl_surface *cursor_surface;
-static int screen_w = 1920, screen_h = 1080;
+static wb_screen_info screen = { 1920, 1080, 60000, 1, 0, 0, "" };
+static uint32_t input_serial;      /* last input event: selection, popups */
+static uint32_t button_serial;     /* last button press: interactive move/resize */
+static surf *surfaces;
 
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* surfaces and buffers */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;   /* surfaces, buffers, cursor, selection */
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 
 /* ---------------- buffers ---------------- */
@@ -100,7 +129,7 @@ static void buffer_free(shm_buffer *b)
     memset(b, 0, sizeof *b);
 }
 
-static int buffer_alloc(shm_buffer *b, int w, int h)
+static int buffer_alloc(shm_buffer *b, int w, int h, uint32_t format)
 {
     size_t size = (size_t)w * h * 4;
     int fd = memfd_create("wb-shm", MFD_CLOEXEC);
@@ -109,29 +138,30 @@ static int buffer_alloc(shm_buffer *b, int w, int h)
     void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) { close(fd); return -1; }
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
-    b->buf = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_XRGB8888);
+    b->buf = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, format);
     wl_shm_pool_destroy(pool);
     close(fd);
     b->pixels = p;
     b->size = size;
     b->w = w;
     b->h = h;
+    b->format = format;
     b->busy = 0;
     wl_buffer_add_listener(b->buf, &buffer_listener, b);
     return 0;
 }
 
-/* a free buffer of the right size; lock held */
-static shm_buffer *get_buffer(surf *s, int w, int h)
+/* a free buffer of the right size and format; lock held */
+static shm_buffer *get_buffer(surf *s, int w, int h, uint32_t format)
 {
     for (int tries = 0; tries < 50; tries++) {
         for (int i = 0; i < MAX_BUFFERS; i++) {
             shm_buffer *b = &s->bufs[i];
-            if (b->buf && !b->busy && (b->w != w || b->h != h)) buffer_free(b);
+            if (b->buf && !b->busy && (b->w != w || b->h != h || b->format != format)) buffer_free(b);
             if (b->buf && !b->busy) return b;
         }
         for (int i = 0; i < MAX_BUFFERS; i++)
-            if (!s->bufs[i].buf) return buffer_alloc(&s->bufs[i], w, h) == 0 ? &s->bufs[i] : NULL;
+            if (!s->bufs[i].buf) return buffer_alloc(&s->bufs[i], w, h, format) == 0 ? &s->bufs[i] : NULL;
         struct timespec ts;                 /* all held by the compositor: wait a bit */
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_nsec += 4 * 1000 * 1000;
@@ -149,27 +179,46 @@ static const struct xdg_wm_base_listener wm_listener = { wm_ping };
 static void xdg_configure(void *data, struct xdg_surface *x, uint32_t serial)
 {
     surf *s = data;
-    xdg_surface_ack_configure(x, serial);
     pthread_mutex_lock(&lock);
     int first = !s->configured;
     s->configured = 1;
-    int w = s->pending_w, h = s->pending_h, act = s->activated;
+    int w = s->pending_w, h = s->pending_h, fl = s->pending_flags, kind = s->kind;
+    /* a new size is acknowledged by the present that has it: the host resizes on the
+     * app's thread later, and frames committed meanwhile would carry the old size into
+     * the new state (resizing from the left edge shows a gap) */
+    if (first || kind == WB_SURF_POPUP || ((!w || w == s->w) && (!h || h == s->h))) {
+        xdg_surface_ack_configure(x, serial);   /* under the lock: serials go out in order */
+        s->ack_pending = 0;
+    } else {
+        s->ack_pending = 1;
+        s->ack_serial = serial;
+        s->ack_w = w;
+        s->ack_h = h;
+        s->ack_host = 0;
+    }
+    int pop = s->pop_new, px = s->pop_x, py = s->pop_y, pw = s->pop_w, ph = s->pop_h;
+    s->pop_new = 0;
     pthread_cond_broadcast(&cond);
     pthread_mutex_unlock(&lock);
-    if (!first || w || h) host->configure(s->win, w, h, act);
+    if (kind == WB_SURF_POPUP) { if (pop) host->popup_configure(s->win, px, py, pw, ph); }
+    else if (!first || w || h) host->configure(s->win, w, h, fl);
 }
 
 static void top_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h, struct wl_array *states)
 {
     (void)t;
     surf *s = data;
-    int act = 0;
+    int fl = 0;
     uint32_t *st;
-    wl_array_for_each(st, states) if (*st == XDG_TOPLEVEL_STATE_ACTIVATED) act = 1;
+    wl_array_for_each(st, states) {
+        if (*st == XDG_TOPLEVEL_STATE_ACTIVATED) fl |= WB_CFG_ACTIVATED;
+        else if (*st == XDG_TOPLEVEL_STATE_MAXIMIZED) fl |= WB_CFG_MAXIMIZED;
+        else if (*st == XDG_TOPLEVEL_STATE_FULLSCREEN) fl |= WB_CFG_FULLSCREEN;
+    }
     pthread_mutex_lock(&lock);
     s->pending_w = w;
     s->pending_h = h;
-    s->activated = act;
+    s->pending_flags = fl;
     pthread_mutex_unlock(&lock);
 }
 
@@ -179,10 +228,37 @@ static void top_caps(void *d, struct xdg_toplevel *t, struct wl_array *c) { (voi
 static const struct xdg_toplevel_listener top_listener = { top_configure, top_close, top_bounds, top_caps };
 static const struct xdg_surface_listener xdg_listener = { xdg_configure };
 
+static void pop_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y, int32_t w, int32_t h)
+{
+    (void)p;
+    surf *s = data;
+    pthread_mutex_lock(&lock);
+    s->pop_x = x; s->pop_y = y; s->pop_w = w; s->pop_h = h; s->pop_new = 1;
+    pthread_mutex_unlock(&lock);
+}
+static void pop_done(void *data, struct xdg_popup *p) { (void)p; host->popup_done(((surf *)data)->win); }
+static void pop_repositioned(void *d, struct xdg_popup *p, uint32_t token) { (void)d; (void)p; (void)token; }
+static const struct xdg_popup_listener pop_listener = { pop_configure, pop_done, pop_repositioned };
+
 /* ---------------- pointer ---------------- */
 
 static surf *ptr_focus;
 static int ptr_x, ptr_y;
+static uint32_t ptr_enter_serial;
+
+typedef struct {
+    int kind;                 /* 0 hidden, 1 named, 2 image */
+    char name[32];
+    struct wl_buffer *buf;    /* image */
+    uint32_t *pixels;
+    size_t size;
+    int w, h, hx, hy;
+    uint64_t id;
+} cursor_state;
+static cursor_state cur = { 1, "left_ptr", NULL, NULL, 0, 0, 0, 0, 0, 0 };
+static struct wl_buffer *old_cursor_buf;
+static uint32_t *old_cursor_pixels;
+static size_t old_cursor_size;
 
 static uint32_t win_of(struct wl_surface *s)
 {
@@ -190,24 +266,71 @@ static uint32_t win_of(struct wl_surface *s)
     return p ? p->win : 0;
 }
 
+/* fallbacks for theme cursor names (xcursor themes differ) */
+static struct wl_cursor *theme_cursor(const char *name)
+{
+    static const char *const alias[][4] = {
+        { "left_ptr", "default", "arrow", NULL },
+        { "xterm", "text", "ibeam", NULL },
+        { "watch", "wait", NULL, NULL },
+        { "left_ptr_watch", "progress", "watch", NULL },
+        { "crosshair", "cross", "tcross", NULL },
+        { "sb_h_double_arrow", "ew-resize", "h_double_arrow", "col-resize" },
+        { "sb_v_double_arrow", "ns-resize", "v_double_arrow", "row-resize" },
+        { "bd_double_arrow", "nwse-resize", "size_fdiag", NULL },
+        { "fd_double_arrow", "nesw-resize", "size_bdiag", NULL },
+        { "fleur", "move", "all-scroll", "size_all" },
+        { "hand2", "pointer", "hand1", "pointing_hand" },
+        { "crossed_circle", "not-allowed", "forbidden", NULL },
+        { "question_arrow", "help", "whats_this", NULL },
+        { "sb_up_arrow", "up-arrow", "center_ptr", NULL },
+    };
+    if (!cursor_theme) return NULL;
+    struct wl_cursor *c = wl_cursor_theme_get_cursor(cursor_theme, name);
+    if (c) return c;
+    for (size_t i = 0; i < sizeof alias / sizeof alias[0]; i++) {
+        int hit = 0;
+        for (int j = 0; j < 4 && alias[i][j]; j++) if (!strcmp(alias[i][j], name)) hit = 1;
+        if (!hit) continue;
+        for (int j = 0; j < 4 && alias[i][j]; j++) if ((c = wl_cursor_theme_get_cursor(cursor_theme, alias[i][j]))) return c;
+    }
+    return wl_cursor_theme_get_cursor(cursor_theme, "left_ptr");
+}
+
+/* apply the current cursor to the pointer; lock held */
+static void apply_cursor(void)
+{
+    if (!pointer || !ptr_focus) return;
+    if (cur.kind == 0 || !cursor_surface) { wl_pointer_set_cursor(pointer, ptr_enter_serial, NULL, 0, 0); return; }
+    if (cur.kind == 2 && cur.buf) {
+        wl_pointer_set_cursor(pointer, ptr_enter_serial, cursor_surface, cur.hx, cur.hy);
+        wl_surface_attach(cursor_surface, cur.buf, 0, 0);
+        wl_surface_damage(cursor_surface, 0, 0, cur.w, cur.h);
+        wl_surface_commit(cursor_surface);
+        return;
+    }
+    struct wl_cursor *c = theme_cursor(cur.name);
+    if (!c || !c->image_count) return;
+    struct wl_cursor_image *img = c->images[0];
+    wl_pointer_set_cursor(pointer, ptr_enter_serial, cursor_surface, (int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
+    wl_surface_attach(cursor_surface, wl_cursor_image_get_buffer(img), 0, 0);
+    wl_surface_damage(cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
+    wl_surface_commit(cursor_surface);
+}
+
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
 {
-    (void)d;
+    (void)d; (void)p;
+    pthread_mutex_lock(&lock);
     ptr_focus = s ? wl_surface_get_user_data(s) : NULL;
+    ptr_enter_serial = serial;
+    input_serial = serial;
     ptr_x = wl_fixed_to_int(x);
     ptr_y = wl_fixed_to_int(y);
-    if (cursor_theme && cursor_surface) {
-        struct wl_cursor *c = wl_cursor_theme_get_cursor(cursor_theme, "left_ptr");
-        if (!c) c = wl_cursor_theme_get_cursor(cursor_theme, "default");
-        if (c && c->image_count) {
-            struct wl_cursor_image *img = c->images[0];
-            wl_pointer_set_cursor(p, serial, cursor_surface, (int32_t)img->hotspot_x, (int32_t)img->hotspot_y);
-            wl_surface_attach(cursor_surface, wl_cursor_image_get_buffer(img), 0, 0);
-            wl_surface_damage(cursor_surface, 0, 0, (int32_t)img->width, (int32_t)img->height);
-            wl_surface_commit(cursor_surface);
-        }
-    }
-    if (ptr_focus) host->pointer(ptr_focus->win, WB_PTR_ENTER, ptr_x, ptr_y, 0, 0, 0, 0);
+    apply_cursor();
+    surf *f = ptr_focus;
+    pthread_mutex_unlock(&lock);
+    if (f) host->pointer(f->win, WB_PTR_ENTER, ptr_x, ptr_y, 0, 0, 0, 0);
 }
 
 static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s)
@@ -215,7 +338,9 @@ static void p_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_su
     (void)d; (void)p; (void)serial;
     uint32_t w = win_of(s);
     if (w) host->pointer(w, WB_PTR_LEAVE, ptr_x, ptr_y, 0, 0, 0, 0);
+    pthread_mutex_lock(&lock);
     ptr_focus = NULL;
+    pthread_mutex_unlock(&lock);
 }
 
 static void p_motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x, wl_fixed_t y)
@@ -228,18 +353,24 @@ static void p_motion(void *d, struct wl_pointer *p, uint32_t time, wl_fixed_t x,
 
 static void p_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time, uint32_t button, uint32_t state)
 {
-    (void)d; (void)p; (void)serial;
-    int b = button == 0x110 ? WB_BTN_LEFT : button == 0x111 ? WB_BTN_RIGHT : button == 0x112 ? WB_BTN_MIDDLE : 0;
-    if (b && ptr_focus) host->pointer(ptr_focus->win, WB_PTR_BUTTON, ptr_x, ptr_y, b, state == WL_POINTER_BUTTON_STATE_PRESSED, 0, time);
+    (void)d; (void)p;
+    int b = button == 0x110 ? WB_BTN_LEFT : button == 0x111 ? WB_BTN_RIGHT : button == 0x112 ? WB_BTN_MIDDLE :
+            button == 0x113 ? WB_BTN_X1 : button == 0x114 ? WB_BTN_X2 : 0;
+    int pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    input_serial = serial;
+    if (pressed) button_serial = serial;
+    if (b && ptr_focus) host->pointer(ptr_focus->win, WB_PTR_BUTTON, ptr_x, ptr_y, b, pressed, 0, time);
 }
 
 static void p_axis(void *d, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value)
 {
     (void)d; (void)p;
-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !ptr_focus) return;
-    /* 10 units per notch on most compositors; WHEEL_DELTA = 120 per notch, positive = up */
-    int wheel = (int)(-wl_fixed_to_double(value) * 12.0);
-    if (wheel) host->pointer(ptr_focus->win, WB_PTR_WHEEL, ptr_x, ptr_y, 0, 0, wheel, time);
+    if (!ptr_focus) return;
+    /* 10 units per notch on most compositors; WHEEL_DELTA = 120 per notch, positive = up / right */
+    int wheel = (int)(wl_fixed_to_double(value) * 12.0);
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) wheel = -wheel;
+    if (wheel) host->pointer(ptr_focus->win, axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? WB_PTR_WHEEL : WB_PTR_HWHEEL,
+                             ptr_x, ptr_y, 0, 0, wheel, time);
 }
 
 static void p_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
@@ -335,7 +466,8 @@ static void k_keymap(void *d, struct wl_keyboard *k, uint32_t format, int32_t fd
 
 static void k_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys)
 {
-    (void)d; (void)k; (void)serial; (void)keys;
+    (void)d; (void)k; (void)keys;
+    input_serial = serial;
     kb_focus = s ? wl_surface_get_user_data(s) : NULL;
     if (kb_focus) host->focus(kb_focus->win, 1);
 }
@@ -351,7 +483,8 @@ static void k_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_s
 
 static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
 {
-    (void)d; (void)k; (void)serial;
+    (void)d; (void)k;
+    input_serial = serial;
     int pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
     emit_key(key, pressed, 0, time);
     if (pressed) arm_repeat(key, time);
@@ -373,6 +506,145 @@ static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay
 
 static const struct wl_keyboard_listener keyboard_listener = { k_keymap, k_enter, k_leave, k_key, k_mods, k_repeat };
 
+/* ---------------- clipboard (selection) ---------------- */
+
+static struct wl_data_offer *sel_offer;     /* current foreign selection */
+static int sel_offer_text;                  /* it offers text */
+static struct wl_data_offer *new_offer;     /* being introduced (mime types arriving) */
+static int new_offer_text;
+static struct wl_data_source *own_source;   /* our selection, while we hold it */
+static char *own_text;
+static size_t own_len;
+
+static void offer_mime(void *d, struct wl_data_offer *o, const char *mime)
+{
+    (void)d;
+    if (o == new_offer && (!strcmp(mime, "text/plain;charset=utf-8") || !strcmp(mime, "UTF8_STRING") ||
+                           !strcmp(mime, "text/plain")))
+        new_offer_text = 1;
+}
+static void offer_actions(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static void offer_action(void *d, struct wl_data_offer *o, uint32_t a) { (void)d; (void)o; (void)a; }
+static const struct wl_data_offer_listener offer_listener = { offer_mime, offer_actions, offer_action };
+
+static void dd_offer(void *d, struct wl_data_device *dd, struct wl_data_offer *o)
+{
+    (void)d; (void)dd;
+    new_offer = o;
+    new_offer_text = 0;
+    wl_data_offer_add_listener(o, &offer_listener, NULL);
+}
+static void dd_enter(void *d, struct wl_data_device *dd, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y,
+                     struct wl_data_offer *o)
+{
+    (void)d; (void)dd; (void)serial; (void)s; (void)x; (void)y;
+    if (o && o != sel_offer) wl_data_offer_destroy(o);   /* drag and drop: not yet */
+    if (o == new_offer) new_offer = NULL;
+}
+static void dd_leave(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
+static void dd_motion(void *d, struct wl_data_device *dd, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)d; (void)dd; (void)t; (void)x; (void)y; }
+static void dd_drop(void *d, struct wl_data_device *dd) { (void)d; (void)dd; }
+static void dd_selection(void *d, struct wl_data_device *dd, struct wl_data_offer *o)
+{
+    (void)d; (void)dd;
+    pthread_mutex_lock(&lock);
+    if (sel_offer) wl_data_offer_destroy(sel_offer);
+    sel_offer = o;
+    sel_offer_text = o && o == new_offer ? new_offer_text : 0;
+    if (o == new_offer) new_offer = NULL;
+    int ours = own_source != NULL;
+    pthread_mutex_unlock(&lock);
+    if (!ours && o) host->selection_lost();
+}
+static const struct wl_data_device_listener dd_listener = { dd_offer, dd_enter, dd_leave, dd_motion, dd_drop, dd_selection };
+
+static void src_target(void *d, struct wl_data_source *s, const char *mime) { (void)d; (void)s; (void)mime; }
+static void src_send(void *d, struct wl_data_source *s, const char *mime, int32_t fd)
+{
+    (void)d; (void)mime;
+    pthread_mutex_lock(&lock);
+    if (s == own_source && own_text) {
+        size_t off = 0;
+        while (off < own_len) {
+            ssize_t r = write(fd, own_text + off, own_len - off);
+            if (r <= 0) { if (r < 0 && errno == EINTR) continue; break; }
+            off += (size_t)r;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    close(fd);
+}
+static void src_cancelled(void *d, struct wl_data_source *s)
+{
+    (void)d;
+    pthread_mutex_lock(&lock);
+    if (s == own_source) { own_source = NULL; free(own_text); own_text = NULL; own_len = 0; }
+    pthread_mutex_unlock(&lock);
+    wl_data_source_destroy(s);
+}
+static void src_dnd_dropped(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void src_dnd_finished(void *d, struct wl_data_source *s) { (void)d; (void)s; }
+static void src_action(void *d, struct wl_data_source *s, uint32_t a) { (void)d; (void)s; (void)a; }
+static const struct wl_data_source_listener src_listener = {
+    src_target, src_send, src_cancelled, src_dnd_dropped, src_dnd_finished, src_action,
+};
+
+static void drv_set_selection(const char *utf8, size_t len)
+{
+    if (!ddm || !data_device) return;
+    char *copy = malloc(len + 1);
+    if (!copy) return;
+    memcpy(copy, utf8, len);
+    copy[len] = 0;
+    struct wl_data_source *src = wl_data_device_manager_create_data_source(ddm);
+    wl_data_source_add_listener(src, &src_listener, NULL);
+    wl_data_source_offer(src, "text/plain;charset=utf-8");
+    wl_data_source_offer(src, "UTF8_STRING");
+    wl_data_source_offer(src, "text/plain");
+    pthread_mutex_lock(&lock);
+    free(own_text);
+    own_text = copy;
+    own_len = len;
+    own_source = src;              /* the old one gets cancelled by the compositor */
+    pthread_mutex_unlock(&lock);
+    wl_data_device_set_selection(data_device, src, input_serial);
+    wl_display_flush(display);
+}
+
+static char *drv_get_selection(size_t *len)
+{
+    pthread_mutex_lock(&lock);
+    if (own_source && own_text) {              /* ours: no round trip */
+        char *r = malloc(own_len + 1);
+        if (r) { memcpy(r, own_text, own_len + 1); *len = own_len; }
+        pthread_mutex_unlock(&lock);
+        return r;
+    }
+    if (!sel_offer || !sel_offer_text) { pthread_mutex_unlock(&lock); return NULL; }
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) < 0) { pthread_mutex_unlock(&lock); return NULL; }
+    wl_data_offer_receive(sel_offer, "text/plain;charset=utf-8", fds[1]);
+    pthread_mutex_unlock(&lock);
+    close(fds[1]);
+    wl_display_flush(display);
+    size_t cap = 4096, n = 0;
+    char *buf = malloc(cap);
+    for (;;) {
+        struct pollfd p = { fds[0], POLLIN, 0 };
+        if (!buf || poll(&p, 1, 1000) <= 0) break;            /* a stuck source: give up after 1 s of silence */
+        if (n + 1024 > cap) { char *b = realloc(buf, cap * 2); if (!b) break; buf = b; cap *= 2; }
+        ssize_t r = read(fds[0], buf + n, cap - n - 1);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        n += (size_t)r;
+    }
+    close(fds[0]);
+    if (!buf) return NULL;
+    buf[n] = 0;
+    *len = n;
+    return buf;
+}
+
 /* ---------------- seat / output / registry ---------------- */
 
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps)
@@ -392,14 +664,19 @@ static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
 
 static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sub,
                          const char *make, const char *model, int32_t tr)
-{ (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sub; (void)make; (void)model; (void)tr; }
+{
+    (void)d; (void)o; (void)x; (void)y; (void)sub; (void)make; (void)tr;
+    screen.phys_w_mm = pw;
+    screen.phys_h_mm = ph;
+    snprintf(screen.name, sizeof screen.name, "%s", model ? model : "");
+}
 static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t r)
 {
-    (void)d; (void)o; (void)r;
-    if (flags & WL_OUTPUT_MODE_CURRENT) { screen_w = w; screen_h = h; }
+    (void)d; (void)o;
+    if (flags & WL_OUTPUT_MODE_CURRENT) { screen.width = w; screen.height = h; if (r > 0) screen.refresh_mhz = r; }
 }
 static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
-static void out_scale(void *d, struct wl_output *o, int32_t f) { (void)d; (void)o; (void)f; }
+static void out_scale(void *d, struct wl_output *o, int32_t f) { (void)d; (void)o; screen.scale = f > 0 ? f : 1; }
 static const struct wl_output_listener output_listener = { out_geometry, out_mode, out_done, out_scale };
 
 static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
@@ -410,7 +687,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
     else if (!strcmp(iface, wl_shm_interface.name))
         shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     else if (!strcmp(iface, xdg_wm_base_interface.name)) {
-        wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+        wm_base_version = ver < 3 ? ver : 3;          /* 3: xdg_popup.reposition */
+        wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, wm_base_version);
         xdg_wm_base_add_listener(wm_base, &wm_listener, NULL);
     } else if (!strcmp(iface, wl_seat_interface.name) && !seat) {
         seat = wl_registry_bind(r, name, &wl_seat_interface, ver < 5 ? ver : 5);
@@ -420,6 +698,8 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         wl_output_add_listener(output, &output_listener, NULL);
     } else if (!strcmp(iface, zxdg_decoration_manager_v1_interface.name))
         deco_mgr = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+    else if (!strcmp(iface, wl_data_device_manager_interface.name))
+        ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, ver < 3 ? ver : 3);
 }
 static void reg_remove(void *d, struct wl_registry *r, uint32_t name) { (void)d; (void)r; (void)name; }
 static const struct wl_registry_listener registry_listener = { reg_global, reg_remove };
@@ -469,6 +749,10 @@ static int drv_init(const wb_gui_host *h)
     wl_display_roundtrip(display);       /* globals */
     wl_display_roundtrip(display);       /* seat capabilities, output modes */
     if (!compositor || !shm || !wm_base) { wl_display_disconnect(display); display = NULL; return -1; }
+    if (ddm && seat) {
+        data_device = wl_data_device_manager_get_data_device(ddm, seat);
+        wl_data_device_add_listener(data_device, &dd_listener, NULL);
+    }
     cursor_theme = wl_cursor_theme_load(NULL, 24, shm);
     cursor_surface = wl_compositor_create_surface(compositor);
     repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
@@ -483,31 +767,108 @@ static int drv_init(const wb_gui_host *h)
 
 /* ---------------- windows ---------------- */
 
-static void *drv_create(uint32_t win, const char *title, int w, int h)
+static void set_deco(surf *s, int on)
+{
+    s->decorations = on;
+    if (!deco_mgr || !s->top) return;
+    if (!s->deco) s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, s->top);
+    zxdg_toplevel_decoration_v1_set_mode(s->deco, on ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                                                     : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+}
+
+static void *drv_create(uint32_t win, const char *title, int w, int h, const wb_surf_opts *o)
 {
     surf *s = calloc(1, sizeof *s);
     if (!s) return NULL;
     s->win = win;
+    s->kind = o ? o->kind : WB_SURF_TOPLEVEL;
+    s->parent = o ? o->parent : NULL;
+    if (s->kind != WB_SURF_TOPLEVEL && !s->parent) s->kind = WB_SURF_TOPLEVEL;
+    s->px = o ? o->x : 0;
+    s->py = o ? o->y : 0;
+    s->w = w > 0 ? w : 1;
+    s->h = h > 0 ? h : 1;
     s->pending_w = w;
     s->pending_h = h;
     s->surface = wl_compositor_create_surface(compositor);
     wl_surface_set_user_data(s->surface, s);
-    s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surface);
-    xdg_surface_add_listener(s->xdg, &xdg_listener, s);
-    s->top = xdg_surface_get_toplevel(s->xdg);
-    xdg_toplevel_add_listener(s->top, &top_listener, s);
-    xdg_toplevel_set_title(s->top, title ? title : "");
-    xdg_toplevel_set_app_id(s->top, "winbridge");
-    if (deco_mgr) {
-        s->deco = zxdg_decoration_manager_v1_get_toplevel_decoration(deco_mgr, s->top);
-        zxdg_toplevel_decoration_v1_set_mode(s->deco, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+    if (s->kind != WB_SURF_POPUP) {          /* popups get their role when shown */
+        s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surface);
+        xdg_surface_add_listener(s->xdg, &xdg_listener, s);
+        s->top = xdg_surface_get_toplevel(s->xdg);
+        xdg_toplevel_add_listener(s->top, &top_listener, s);
+        xdg_toplevel_set_title(s->top, title ? title : "");
+        xdg_toplevel_set_app_id(s->top, "winbridge");
+        if (s->kind == WB_SURF_TRANSIENT && s->parent->top) xdg_toplevel_set_parent(s->top, s->parent->top);
+        set_deco(s, o ? o->decorations : 1);
     }
+    pthread_mutex_lock(&lock);
+    s->next = surfaces;
+    surfaces = s;
+    pthread_mutex_unlock(&lock);
     return s;
+}
+
+static struct xdg_positioner *make_positioner(surf *s)
+{
+    struct xdg_positioner *p = xdg_wm_base_create_positioner(wm_base);
+    int pw = s->parent->w > 0 ? s->parent->w : 1, ph = s->parent->h > 0 ? s->parent->h : 1;
+    /* the anchor point must lie in the parent; the rest goes in the offset */
+    int ax = s->px < 0 ? 0 : s->px >= pw ? pw - 1 : s->px, ay = s->py < 0 ? 0 : s->py >= ph ? ph - 1 : s->py;
+    xdg_positioner_set_size(p, s->w > 0 ? s->w : 1, s->h > 0 ? s->h : 1);
+    xdg_positioner_set_anchor_rect(p, ax, ay, 1, 1);
+    xdg_positioner_set_anchor(p, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(p, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    xdg_positioner_set_offset(p, s->px - ax, s->py - ay);
+    xdg_positioner_set_constraint_adjustment(p, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
+                                                XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    return p;
+}
+
+static void popup_unmap(surf *s);
+
+/* unmap the popups that hang from s (they must go before their parent); lock not held */
+static void unmap_children(surf *s)
+{
+    for (;;) {
+        surf *c = NULL;
+        pthread_mutex_lock(&lock);
+        for (surf *x = surfaces; x; x = x->next) if (x->parent == s && x->popup) { c = x; break; }
+        pthread_mutex_unlock(&lock);
+        if (!c) return;
+        popup_unmap(c);
+    }
+}
+
+static void popup_unmap(surf *s)
+{
+    unmap_children(s);
+    if (s->popup) { xdg_popup_destroy(s->popup); s->popup = NULL; }
+    if (s->xdg) { xdg_surface_destroy(s->xdg); s->xdg = NULL; }
+    wl_surface_attach(s->surface, NULL, 0, 0);
+    wl_surface_commit(s->surface);
+    pthread_mutex_lock(&lock);
+    s->mapped = 0;
+    s->configured = 0;
+    s->ack_pending = 0;
+    s->visible = 0;
+    pthread_mutex_unlock(&lock);
 }
 
 static void drv_show(void *p, int visible)
 {
     surf *s = p;
+    if (s->kind == WB_SURF_POPUP) {
+        if (!visible) { popup_unmap(s); wl_display_flush(display); return; }
+        if (s->popup) return;
+        if (!s->parent->xdg) return;                 /* the parent is not mapped: nothing to hang from */
+        s->xdg = xdg_wm_base_get_xdg_surface(wm_base, s->surface);
+        xdg_surface_add_listener(s->xdg, &xdg_listener, s);
+        struct xdg_positioner *pos = make_positioner(s);
+        s->popup = xdg_surface_get_popup(s->xdg, s->parent->xdg, pos);
+        xdg_positioner_destroy(pos);
+        xdg_popup_add_listener(s->popup, &pop_listener, s);
+    }
     pthread_mutex_lock(&lock);
     s->visible = visible;
     pthread_mutex_unlock(&lock);
@@ -521,29 +882,83 @@ static void drv_show(void *p, int visible)
         while (!s->configured && pthread_cond_timedwait(&cond, &lock, &ts) == 0) {}
         pthread_mutex_unlock(&lock);
     } else {
+        unmap_children(s);
         wl_surface_attach(s->surface, NULL, 0, 0);   /* unmap */
         wl_surface_commit(s->surface);
         pthread_mutex_lock(&lock);
         s->mapped = 0;
         s->configured = 0;
+        s->ack_pending = 0;
         pthread_mutex_unlock(&lock);
         wl_display_flush(display);
     }
 }
 
-static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int h, int dx, int dy, int dw, int dh)
+static void drv_move_popup(void *p, int x, int y, int w, int h)
+{
+    surf *s = p;
+    if (s->kind != WB_SURF_POPUP) return;
+    s->px = x;
+    s->py = y;
+    if (w > 0) s->w = w;
+    if (h > 0) s->h = h;
+    if (!s->popup || wm_base_version < 3) return;     /* takes effect on the next show */
+    static uint32_t token;
+    struct xdg_positioner *pos = make_positioner(s);
+    xdg_popup_reposition(s->popup, pos, ++token);
+    xdg_positioner_destroy(pos);
+    wl_display_flush(display);
+}
+
+static inline uint32_t premul(uint32_t px, uint32_t a)
+{
+    uint32_t r = ((px >> 16) & 0xFF) * a / 255, g = ((px >> 8) & 0xFF) * a / 255, b = (px & 0xFF) * a / 255;
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int h, int dx, int dy, int dw, int dh,
+                        const wb_present_fx *fx)
 {
     surf *s = p;
     if (w <= 0 || h <= 0) return;
     pthread_mutex_lock(&lock);
     if (!s->visible || !s->configured) { pthread_mutex_unlock(&lock); return; }
-    shm_buffer *b = get_buffer(s, w, h);
+    uint32_t format = fx ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
+    shm_buffer *b = get_buffer(s, w, h, format);
     if (!b) { pthread_mutex_unlock(&lock); return; }
     /* the buffer may hold an older frame: copy everything, damage only the change */
-    for (int y = 0; y < h; y++) memcpy(b->pixels + (size_t)y * w, pixels + (size_t)y * stride, (size_t)w * 4);
+    if (!fx) {
+        for (int y = 0; y < h; y++) memcpy(b->pixels + (size_t)y * w, pixels + (size_t)y * stride, (size_t)w * 4);
+    } else {
+        uint32_t ca = fx->const_alpha < 0 ? 0 : fx->const_alpha > 255 ? 255 : (uint32_t)fx->const_alpha;
+        for (int y = 0; y < h; y++) {
+            const uint32_t *src = pixels + (size_t)y * stride;
+            uint32_t *dst = b->pixels + (size_t)y * w;
+            for (int x = 0; x < w; x++) {
+                uint32_t px = src[x];
+                if (fx->use_key && (px & 0xFFFFFF) == (fx->key & 0xFFFFFF)) { dst[x] = 0; continue; }
+                if (fx->per_pixel) {
+                    if (ca == 255) dst[x] = px;
+                    else {
+                        uint32_t a = (px >> 24) * ca / 255;
+                        uint32_t r = ((px >> 16) & 0xFF) * ca / 255, g = ((px >> 8) & 0xFF) * ca / 255, bl = (px & 0xFF) * ca / 255;
+                        dst[x] = (a << 24) | (r << 16) | (g << 8) | bl;
+                    }
+                } else {
+                    dst[x] = premul(px, ca);
+                }
+            }
+        }
+    }
     b->busy = 1;
-    if (!s->mapped) { dx = 0; dy = 0; dw = w; dh = h; }
+    if (s->ack_pending && (s->ack_host || ((!s->ack_w || s->ack_w == w) && (!s->ack_h || s->ack_h == h)))) {
+        xdg_surface_ack_configure(s->xdg, s->ack_serial);   /* this commit is the new state */
+        s->ack_pending = 0;
+    }
+    if (!s->mapped || s->w != w || s->h != h) { dx = 0; dy = 0; dw = w; dh = h; }
     s->mapped = 1;
+    s->w = w;
+    s->h = h;
     pthread_mutex_unlock(&lock);
     wl_surface_attach(s->surface, b->buf, 0, 0);
     wl_surface_damage_buffer(s->surface, dx, dy, dw, dh);
@@ -551,38 +966,113 @@ static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int 
     wl_display_flush(display);
 }
 
+/* the host applied the configure (maybe at another size): the next present acks it */
+static void drv_configured(void *p)
+{
+    surf *s = p;
+    pthread_mutex_lock(&lock);
+    if (s->ack_pending) s->ack_host = 1;
+    pthread_mutex_unlock(&lock);
+}
+
 static void drv_set_title(void *p, const char *title)
 {
     surf *s = p;
-    xdg_toplevel_set_title(s->top, title ? title : "");
+    if (s->top) xdg_toplevel_set_title(s->top, title ? title : "");
     wl_display_flush(display);
 }
 
 static void drv_destroy(void *p)
 {
     surf *s = p;
+    unmap_children(s);
     pthread_mutex_lock(&lock);
     if (ptr_focus == s) ptr_focus = NULL;
     if (kb_focus == s) { kb_focus = NULL; stop_repeat(); }
+    for (surf **x = &surfaces; *x; x = &(*x)->next) if (*x == s) { *x = s->next; break; }
+    for (surf *x = surfaces; x; x = x->next) if (x->parent == s) x->parent = NULL;   /* orphans stay unmapped */
     pthread_mutex_unlock(&lock);
     if (s->deco) zxdg_toplevel_decoration_v1_destroy(s->deco);
-    xdg_toplevel_destroy(s->top);
-    xdg_surface_destroy(s->xdg);
+    if (s->popup) xdg_popup_destroy(s->popup);
+    if (s->top) xdg_toplevel_destroy(s->top);
+    if (s->xdg) xdg_surface_destroy(s->xdg);
     wl_surface_destroy(s->surface);
     wl_display_flush(display);
     /* buffers may still be referenced by events in flight: leak them with
      * the surf (a window is destroyed once; the amount is bounded) */
 }
 
-static void drv_screen_size(int *w, int *h)
+static void drv_screen_info(wb_screen_info *out) { *out = screen; }
+
+static void drv_set_cursor(const wb_cursor *c)
 {
-    *w = screen_w;
-    *h = screen_h;
+    pthread_mutex_lock(&lock);
+    if (!c || c->kind == 0) cur.kind = 0;
+    else if (c->kind == 1) { cur.kind = 1; snprintf(cur.name, sizeof cur.name, "%s", c->name); }
+    else if (c->kind == 2 && c->pixels && c->width > 0 && c->height > 0 && c->width <= 256 && c->height <= 256 && shm) {
+        size_t size = (size_t)c->width * c->height * 4;
+        int fd = memfd_create("wb-cursor", MFD_CLOEXEC);
+        void *px = MAP_FAILED;
+        if (fd >= 0 && ftruncate(fd, (off_t)size) == 0) px = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (px != MAP_FAILED) {
+            memcpy(px, c->pixels, size);
+            struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
+            struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, c->width, c->height, c->width * 4, WL_SHM_FORMAT_ARGB8888);
+            wl_shm_pool_destroy(pool);
+            /* keep the previous image one more change: the compositor may still show it */
+            if (old_cursor_buf) wl_buffer_destroy(old_cursor_buf);
+            if (old_cursor_pixels) munmap(old_cursor_pixels, old_cursor_size);
+            old_cursor_buf = cur.buf;
+            old_cursor_pixels = cur.pixels;
+            old_cursor_size = cur.size;
+            cur.buf = buf;
+            cur.pixels = px;
+            cur.size = size;
+            cur.w = c->width; cur.h = c->height; cur.hx = c->hot_x; cur.hy = c->hot_y;
+            cur.kind = 2;
+        }
+        if (fd >= 0) close(fd);
+    }
+    cur.id = c ? c->id : 0;
+    apply_cursor();
+    pthread_mutex_unlock(&lock);
+    wl_display_flush(display);
+}
+
+static void drv_begin_move(void *p, int edges)
+{
+    surf *s = p;
+    if (!s->top || !seat) return;
+    if (edges) xdg_toplevel_resize(s->top, seat, button_serial, (uint32_t)edges);
+    else xdg_toplevel_move(s->top, seat, button_serial);
+    wl_display_flush(display);
+}
+
+static void drv_set_state(void *p, int state)
+{
+    surf *s = p;
+    if (!s->top) return;
+    switch (state) {
+    case WB_STATE_MAXIMIZED:  xdg_toplevel_unset_fullscreen(s->top); xdg_toplevel_set_maximized(s->top); break;
+    case WB_STATE_MINIMIZED:  xdg_toplevel_set_minimized(s->top); break;
+    case WB_STATE_FULLSCREEN: xdg_toplevel_set_fullscreen(s->top, NULL); break;
+    default:                  xdg_toplevel_unset_fullscreen(s->top); xdg_toplevel_unset_maximized(s->top); break;
+    }
+    wl_display_flush(display);
+}
+
+static void drv_set_decorations(void *p, int on)
+{
+    surf *s = p;
+    set_deco(s, on);
+    wl_display_flush(display);
 }
 
 static const wb_gui_driver driver = {
-    WB_GUI_VERSION, drv_init, drv_create, drv_destroy, drv_set_title, drv_show, drv_present, drv_screen_size,
-    wb_text_metrics, wb_text_extent, wb_text_render,
+    WB_GUI_VERSION, drv_init, drv_create, drv_destroy, drv_set_title, drv_show, drv_present, drv_screen_info,
+    drv_move_popup, drv_set_cursor, drv_begin_move, drv_set_state, drv_set_decorations,
+    drv_set_selection, drv_get_selection,
+    wb_text_metrics, wb_text_extent, wb_text_render, drv_configured,
 };
 
 __attribute__((visibility("default"))) const wb_gui_driver *wb_gui_driver_get(void)
