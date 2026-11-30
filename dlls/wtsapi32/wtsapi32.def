@@ -1,0 +1,7 @@
+; wtsapi32.dll exports (WinBridge phase 7c)
+LIBRARY wtsapi32.dll
+EXPORTS
+    WTSFreeMemory
+    WTSQuerySessionInformationW
+    WTSRegisterSessionNotification
+    WTSUnRegisterSessionNotification

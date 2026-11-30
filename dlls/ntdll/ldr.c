@@ -1,7 +1,9 @@
 /* ldr.c - the user-mode DLL loader (Ldr*), as in Windows' ntdll.
  *
  * The kernel side (host) only maps images (NtMapViewOfSection). Here:
- *   - search: API sets -> already loaded -> exe directory -> system32
+ *   - search: API sets -> already loaded -> the caller's DllPath list
+ *     (LoadLibraryEx with LOAD_WITH_ALTERED_SEARCH_PATH, SetDllDirectory)
+ *     -> exe directory -> system32
  *   - relocation when the view is not at ImageBase
  *   - import binding (recursive), export lookup with forwarders
  *   - PEB->Ldr lists with the real LDR_DATA_TABLE_ENTRY layout
@@ -501,6 +503,30 @@ static void call_tls_callbacks(LDR_DATA_TABLE_ENTRY *e, ULONG reason)
 /* ------------------------------------------------------------------ */
 /* load                                                                */
 
+/* DllPath of the LdrLoadDll call in progress: directories separated by
+ * ';', searched before the exe directory (loader lock held) */
+static const WCHAR *search_path;
+
+/* try base_name in each directory of search_path */
+static NTSTATUS map_from_search_path(const WCHAR *base_name, WCHAR *path, void **base)
+{
+    NTSTATUS st = STATUS_DLL_NOT_FOUND;
+    for (const WCHAR *p = search_path; p && *p && !NT_SUCCESS(st); ) {
+        const WCHAR *e = p;
+        while (*e && *e != ';') e++;
+        size_t k = (size_t)(e - p);
+        if (k && k < 250) {
+            memcpy(path, p, k * 2);
+            if (path[k - 1] != '\\') path[k++] = '\\';
+            path[k] = 0;
+            wcat(path, base_name, 300);
+            st = map_file(path, base);
+        }
+        p = *e ? e + 1 : e;
+    }
+    return st;
+}
+
 /* Find or load one module and its imports. Newly loaded modules are
  * queued in `pending` in dependency order (dependencies first). */
 static NTSTATUS load_internal(const WCHAR *name, size_t n, LDR_DATA_TABLE_ENTRY **out)
@@ -522,7 +548,9 @@ static NTSTATUS load_internal(const WCHAR *name, size_t n, LDR_DATA_TABLE_ENTRY 
         path[k] = 0;
         st = map_file(path, &base);
     } else {
-        if (!is_known_dll(base_name)) {               /* 1. directory of the exe */
+        if (search_path && !is_known_dll(base_name))  /* 0. the caller's DllPath */
+            st = map_from_search_path(base_name, path, &base);
+        if (!NT_SUCCESS(st) && !is_known_dll(base_name)) {  /* 1. directory of the exe */
             const UNICODE_STRING *img = (const UNICODE_STRING *)(nt_params() + PARAMS_IMAGE_PATH_NAME);
             size_t len = img->Length / 2, cut = 0;
             for (size_t i = 0; i < len; i++) if (img->Buffer[i] == '\\') cut = i + 1;
@@ -702,7 +730,7 @@ void wb_ldr_process_detach(void)
 
 NTSTATUS LdrLoadDll(const WCHAR *SearchPath, PULONG Flags, const UNICODE_STRING *Name, PVOID *Base)
 {
-    (void)SearchPath; (void)Flags;
+    (void)Flags;
     if (!Name || !Name->Buffer || !Base) return STATUS_INVALID_PARAMETER;
 
     RtlEnterCriticalSection(&wb_loader_lock);
@@ -711,7 +739,10 @@ NTSTATUS LdrLoadDll(const WCHAR *SearchPath, PULONG Flags, const UNICODE_STRING 
     normalize(Name->Buffer, Name->Length / 2, base_name, 260);
     LDR_DATA_TABLE_ENTRY *existing = find_by_name(base_name), *e = NULL;
 
+    const WCHAR *saved_path = search_path;          /* DllMains may load more, with their own path */
+    search_path = SearchPath;
     NTSTATUS st = load_internal(Name->Buffer, Name->Length / 2, &e);
+    search_path = saved_path;
     if (NT_SUCCESS(st)) {
         st = run_pending(start, NULL);
         if (NT_SUCCESS(st)) {
@@ -812,4 +843,11 @@ NTSTATUS LdrFindEntryForAddress(PVOID Address, LDR_DATA_TABLE_ENTRY **Entry)
     }
     RtlLeaveCriticalSection(&wb_loader_lock);
     return st;
+}
+
+PVOID RtlPcToFileHeader(PVOID pc, PVOID *base)
+{
+    LDR_DATA_TABLE_ENTRY *e;
+    *base = NT_SUCCESS(LdrFindEntryForAddress(pc, &e)) ? e->DllBase : NULL;
+    return *base;
 }

@@ -1,0 +1,7 @@
+; shcore.dll exports (WinBridge phase 7c)
+LIBRARY shcore.dll
+EXPORTS
+    GetDpiForMonitor
+    GetProcessDpiAwareness
+    GetScaleFactorForMonitor
+    SetProcessDpiAwareness

@@ -237,3 +237,10 @@ PVOID RtlReAllocateHeap(HANDLE Heap, ULONG Flags, PVOID Ptr, SIZE_T Size)
 /* internal helpers on the process heap */
 void *wb_alloc(SIZE_T n) { return RtlAllocateHeap(nt_process_heap(), HEAP_ZERO_MEMORY, n); }
 void  wb_free(void *p)   { RtlFreeHeap(nt_process_heap(), 0, p); }
+
+/* one heap per process for now: the process heap */
+ULONG RtlGetProcessHeaps(ULONG count, HANDLE *heaps)
+{
+    if (count >= 1) heaps[0] = nt_process_heap();
+    return 1;
+}

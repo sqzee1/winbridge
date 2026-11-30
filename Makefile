@@ -62,7 +62,12 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/proc_basic.exe $(BUILD)/tests/ipc_basic.exe $(BUILD)/tests/pipe_basic.exe \
              $(BUILD)/tests/gui_basic.exe $(BUILD)/tests/gui_qtlike.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
-             $(BUILD)/tests/gui_demo7b.exe
+             $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe
+# Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c): run only when an install is found
+STUDIO_DIR ?= $(patsubst %/Qt5Core.dll,%,$(firstword $(wildcard /mnt/c/Users/*/AppData/Local/Roblox/Versions/version-*/Qt5Core.dll)))
+ifneq ($(STUDIO_DIR),)
+TEST_EXES += $(BUILD)/tests/qt_core.exe
+endif
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
@@ -207,6 +212,28 @@ $(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 	@mkdir -p $(dir $@)
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libuxtheme.a -o $@ $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 
+# ---- small DLLs (phase 7c): one directory each, sources + <name>.def
+SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore d3d11 dxgi
+BASE_LIBS   := $(LIB)/libkernel32.a $(LIB)/libntdll.a
+$(foreach d,$(SIMPLE_DLLS),$(eval $(d)_LIBS := $(BASE_LIBS)))
+ole32_LIBS   := $(LIB)/libuser32.a $(LIB)/libadvapi32.a $(BASE_LIBS)
+shell32_LIBS := $(LIB)/libole32.a $(BASE_LIBS)
+
+define simple_dll
+$(1)_OBJS := $$(patsubst dlls/$(1)/%.c,$$(BUILD)/pe/$(1)/%.o,$$(wildcard dlls/$(1)/*.c))
+$$(BUILD)/pe/$(1)/%.o: dlls/$(1)/%.c $$(GEN)/.stamp
+	@mkdir -p $$(dir $$@)
+	$$(MINGW) $$(PE_CFLAGS) -MMD -MP -c -o $$@ $$<
+$$(WINLIB)/$(1).dll: $$($(1)_OBJS) dlls/$(1)/$(1).def $$($(1)_LIBS)
+	@mkdir -p $$(dir $$@)
+	$$(MINGW) $$(PE_DLL_LDFLAGS) -Wl,--out-implib,$$(LIB)/lib$(1).a -o $$@ $$($(1)_OBJS) dlls/$(1)/$(1).def $$($(1)_LIBS)
+$$(LIB)/lib$(1).a: $$(WINLIB)/$(1).dll
+-include $$($(1)_OBJS:.o=.d)
+endef
+$(foreach d,$(SIMPLE_DLLS),$(eval $(call simple_dll,$(d))))
+SIMPLE_DLL_FILES := $(SIMPLE_DLLS:%=$(WINLIB)/%.dll)
+all: $(SIMPLE_DLL_FILES)
+
 # ---- tests (linked against OUR import libraries: a missing export fails the build)
 $(BUILD)/tests/hello.exe: tests/hello.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
@@ -239,6 +266,11 @@ $(BUILD)/tests/seh_basic.exe: tests/seh_basic.c tests/seh_asm.S $(LIB)/libkernel
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ tests/seh_basic.c tests/seh_asm.S \
 		$(LIB)/libkernel32.a $(LIB)/libntdll.a
+
+$(BUILD)/tests/qt_core.exe: tests/qt_core.c tests/qt_core_asm.S $(LIB)/libkernel32.a $(LIB)/libuser32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ tests/qt_core.c tests/qt_core_asm.S \
+		$(LIB)/libuser32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
 
 $(BUILD)/tests/fs_basic.exe: tests/fs_basic.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
@@ -302,7 +334,7 @@ test: all
 		name=$$(basename $$t .exe); exp=tests/expected/$$name.out; \
 		for mode in normal relocated; do \
 			if [ $$mode = relocated ]; then env="WB_FORCE_RELOC=1"; else env=""; fi; \
-			env $$env WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix \
+			env $$env WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_PREFIX=$(abspath $(BUILD))/prefix WB_ENV_WBTEST_STUDIO="$(STUDIO_DIR)" \
 				./$(BUILD)/winbridge $$t > $(BUILD)/tests/$$name.$$mode.out; rc=$$?; \
 			res="exit=$$rc"; [ $$rc -eq 0 ] || fail=1; \
 			if [ -f $$exp ]; then \

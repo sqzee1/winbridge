@@ -120,3 +120,14 @@
 104 impl  NtUserWbSetFrame(HANDLE Window, ULONG Custom)
 105 impl  NtUserWbTrackMouseEvent(PVOID Tme)
 106 impl  NtUserWbSetWindowState(HANDLE Window, ULONG State)
+
+# ---- address waits (src/wbcore/sync.c): futex on a 32-bit word, the base of
+# RtlWaitOnAddress, SRW locks, condition variables and run-once in ntdll
+107 impl  NtWbFutexWait(PVOID Address, ULONG Expected, PLARGE_INTEGER Timeout)
+108 impl  NtWbFutexWake(PVOID Address, ULONG Count)
+
+# ---- font enumeration (src/wbcore/win_state.c): installed families, see wb_gui_driver.font_list
+109 impl  NtGdiWbFontList(PVOID Buffer, ULONG Length, PULONG ReturnLength)
+
+# ---- signal one object and wait on another (src/wbcore/sync.c): SignalObjectAndWait
+110 impl  NtSignalAndWaitForSingleObject(HANDLE SignalHandle, HANDLE WaitHandle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)

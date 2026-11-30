@@ -317,9 +317,66 @@ static wb_object *process_ref(HANDLE h, NTSTATUS *st)
     return wb_handle_ref(h, WB_OBJ_PROCESS, st);
 }
 
+/* KERNEL_USER_TIMES from a /proc/.../stat file (a process or one task):
+ * start time since boot, CPU times */
+NTSTATUS wb_stat_times(const char *path, int64_t out[4])
+{
+    char buf[1024];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return STATUS_INVALID_HANDLE;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return STATUS_INVALID_HANDLE;
+    buf[n] = 0;
+    const char *p = strrchr(buf, ')');                  /* the name may contain spaces */
+    if (!p) return STATUS_INVALID_HANDLE;
+    unsigned long long f[20] = { 0 };
+    /* fields after the name start at 3 (state); utime 14, stime 15, starttime 22 */
+    int k = 0;
+    for (p += 2; *p && k < 20; k++) {
+        while (*p == ' ') p++;
+        f[k] = strtoull(p, (char **)&p, 10);
+        if (k == 0) { while (*p && *p != ' ') p++; }   /* state letter */
+    }
+    long hz = sysconf(_SC_CLK_TCK);
+    unsigned long long btime = 0;
+    FILE *st = fopen("/proc/stat", "re");
+    if (st) {
+        char line[256];
+        while (fgets(line, sizeof line, st)) if (sscanf(line, "btime %llu", &btime) == 1) break;
+        fclose(st);
+    }
+    const int64_t epoch = 116444736000000000LL;         /* 1601 -> 1970 in 100 ns */
+    out[0] = epoch + (int64_t)btime * 10000000 + (int64_t)(f[19] * 10000000ULL / (unsigned long long)hz);
+    out[1] = 0;
+    out[2] = (int64_t)(f[12] * 10000000ULL / (unsigned long long)hz);   /* stime -> KernelTime */
+    out[3] = (int64_t)(f[11] * 10000000ULL / (unsigned long long)hz);   /* utime -> UserTime */
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS process_times(pid_t pid, int64_t out[4])
+{
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    return wb_stat_times(path, out);
+}
+
 NTSTATUS wb_NtQueryInformationProcess(HANDLE ProcessHandle, ULONG ProcessInformationClass, PVOID ProcessInformation,
                                       ULONG ProcessInformationLength, PULONG ReturnLength)
 {
+    if (ProcessInformationClass == 4 /* ProcessTimes */) {
+        if (ProcessInformationLength != 32) return STATUS_INFO_LENGTH_MISMATCH;
+        NTSTATUS st;
+        wb_object *p = process_ref(ProcessHandle, &st);
+        if (!p) return st;
+        int64_t t[4];
+        st = process_times(p->u.process.pid, t);
+        wb_obj_release(p);
+        if (!NT_SUCCESS(st)) return st;
+        memcpy(ProcessInformation, t, sizeof t);
+        if (ReturnLength) *ReturnLength = sizeof t;
+        return STATUS_SUCCESS;
+    }
     if (ProcessInformationClass != ProcessBasicInformation) return STATUS_NOT_IMPLEMENTED;
     if (ProcessInformationLength != sizeof(PROCESS_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     NTSTATUS st;

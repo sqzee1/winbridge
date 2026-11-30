@@ -150,3 +150,14 @@ NTSTATUS RtlExpandEnvironmentStrings_U(PVOID env, const UNICODE_STRING *src, PUN
     dst->Length = (USHORT)((o - 1) * 2);
     return STATUS_SUCCESS;
 }
+
+/* Windows 7+ form, with plain buffers and lengths in characters */
+NTSTATUS RtlQueryEnvironmentVariable(PVOID env, const WCHAR *name, SIZE_T name_len, WCHAR *value,
+                                     SIZE_T value_len, PSIZE_T ret_len)
+{
+    UNICODE_STRING n = { (USHORT)(name_len * 2), (USHORT)(name_len * 2), (WCHAR *)name };
+    UNICODE_STRING v = { 0, (USHORT)(value_len * 2 > 0xFFFE ? 0xFFFE : value_len * 2), value };
+    NTSTATUS st = RtlQueryEnvironmentVariable_U(env, &n, &v);
+    if (ret_len) *ret_len = v.Length / 2;
+    return st;
+}

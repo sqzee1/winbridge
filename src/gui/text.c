@@ -191,3 +191,46 @@ int wb_text_render(const wb_font_req *r, const uint32_t *text, int n, uint8_t *b
     pthread_mutex_unlock(&text_lock);
     return 0;
 }
+
+/* installed families for EnumFontFamiliesEx: records of one flags byte
+ * (bit 0 monospace) + UTF-8 family + NUL, sorted, each family once.
+ * Returns the bytes the whole list needs (fills buf only if it fits). */
+static int cmp_str(const void *a, const void *b) { return strcasecmp(*(char *const *)a + 1, *(char *const *)b + 1); }
+
+int wb_font_list(char *buf, int len)
+{
+    pthread_mutex_lock(&text_lock);
+    if (!ensure_ft()) { pthread_mutex_unlock(&text_lock); return -1; }
+    FcPattern *pat = FcPatternCreate();
+    FcObjectSet *os = FcObjectSetBuild(FC_FAMILY, FC_SPACING, (char *)0);
+    FcFontSet *set = FcFontList(NULL, pat, os);
+    FcObjectSetDestroy(os);
+    FcPatternDestroy(pat);
+    int n = 0, need = 0;
+    char **items = set ? calloc((size_t)set->nfont + 1, sizeof *items) : NULL;
+    for (int i = 0; items && i < set->nfont; i++) {
+        FcChar8 *fam;
+        int spacing = 0;
+        if (FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &fam) != FcResultMatch) continue;
+        FcPatternGetInteger(set->fonts[i], FC_SPACING, 0, &spacing);
+        size_t l = strlen((const char *)fam);
+        if (l == 0 || l > 62) continue;
+        char *it = malloc(l + 2);
+        if (!it) continue;
+        it[0] = (char)(spacing >= FC_MONO ? 1 : 0);
+        memcpy(it + 1, fam, l + 1);
+        items[n++] = it;
+    }
+    if (items) qsort(items, (size_t)n, sizeof *items, cmp_str);
+    for (int i = 0; i < n; i++) {
+        if (i && !strcasecmp(items[i] + 1, items[i - 1] + 1)) continue;
+        int l = (int)strlen(items[i] + 1) + 2;
+        if (need + l <= len) memcpy(buf + need, items[i], (size_t)l);
+        need += l;
+    }
+    for (int i = 0; i < n; i++) free(items[i]);
+    free(items);
+    if (set) FcFontSetDestroy(set);
+    pthread_mutex_unlock(&text_lock);
+    return need;
+}

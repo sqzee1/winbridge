@@ -287,3 +287,32 @@ PVOID RtlVirtualUnwind(uint32_t type, uint64_t base, uint64_t pc, PRUNTIME_FUNCT
     }
     return handler;
 }
+
+/* Return addresses of the calling stack, found by unwinding with .pdata.
+ * frames[0] is in the caller of this function when skip is 0. */
+void RtlCaptureContext(PCONTEXT ctx);
+
+USHORT RtlCaptureStackBackTrace(ULONG skip, ULONG count, PVOID *frames, PULONG hash)
+{
+    CONTEXT ctx;
+    ULONG n = 0, sum = 0;
+    RtlCaptureContext(&ctx);
+    for (ULONG depth = 0; n < count && depth < skip + count + 1; depth++) {
+        uint64_t base, frame;
+        PVOID data;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(ctx.Rip, &base, NULL);
+        if (f) {
+            RtlVirtualUnwind(0, base, ctx.Rip, f, &ctx, &data, &frame, NULL);
+        } else {                                   /* leaf function: return address on top */
+            ctx.Rip = *(uint64_t *)(uintptr_t)ctx.Rsp;
+            ctx.Rsp += 8;
+        }
+        if (!ctx.Rip) break;
+        if (depth >= skip) {
+            frames[n++] = (PVOID)(uintptr_t)ctx.Rip;
+            sum += (ULONG)ctx.Rip;
+        }
+    }
+    if (hash) *hash = sum;
+    return (USHORT)n;
+}

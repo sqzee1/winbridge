@@ -1,0 +1,34 @@
+; oleaut32.dll exports (WinBridge phase 7c). Ordinals match Windows: many
+; programs import oleaut32 by number only.
+LIBRARY oleaut32.dll
+EXPORTS
+    SysAllocString @2
+    SysReAllocString @3
+    SysAllocStringLen @4
+    SysReAllocStringLen @5
+    SysFreeString @6
+    SysStringLen @7
+    VariantInit @8
+    VariantClear @9
+    VariantCopy @10
+    SafeArrayCreate @15
+    SafeArrayDestroy @16
+    SafeArrayGetDim @17
+    SafeArrayGetElemsize @18
+    SafeArrayGetUBound @19
+    SafeArrayGetLBound @20
+    SafeArrayLock @21
+    SafeArrayUnlock @22
+    SafeArrayAccessData @23
+    SafeArrayUnaccessData @24
+    SafeArrayGetElement @25
+    SafeArrayPutElement @26
+    SafeArrayCopy @27
+    SafeArrayAllocDescriptor @36
+    SafeArrayAllocData @37
+    SafeArrayDestroyDescriptor @38
+    SafeArrayDestroyData @39
+    SafeArrayGetVartype @77
+    SysStringByteLen @149
+    SysAllocStringByteLen @150
+    SafeArrayCreateVector @411

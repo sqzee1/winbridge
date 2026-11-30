@@ -40,3 +40,5 @@ EXPORTS
     OpenThemeDataForDpi
     SetThemeAppProperties
     SetWindowTheme
+    DrawThemeTextEx
+    SetWindowThemeAttribute

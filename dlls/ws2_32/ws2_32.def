@@ -1,0 +1,10 @@
+; ws2_32.dll exports (WinBridge phase 7c). Ordinals match Windows: old
+; programs import gethostname and friends by number.
+LIBRARY ws2_32.dll
+EXPORTS
+    gethostname @57
+    WSAAsyncSelect @101
+    WSAGetLastError @111
+    WSASetLastError @112
+    WSAStartup @115
+    WSACleanup @116

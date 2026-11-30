@@ -28,8 +28,9 @@ call LdrInitializeThunk(PEB) ──────────────►  cria
 
 1. **API sets:** `api-ms-win-crt-*` vira `ucrtbase.dll`, e os demais `api-ms-win-*` viram `kernel32.dll`. Essa mapa é provisória.
 2. **Já carregada**, procurada pelo nome base sem diferenciar maiúsculas.
-3. **Diretório do exe**, exceto para `ntdll`, `kernel32` e `kernelbase` (as "KnownDLLs").
-4. **`C:\windows\system32\`**, que o host traduz para `build/lib/x86_64-windows/`.
+3. **DllPath do `LdrLoadDll`**, uma lista separada por `;`, pulada para as KnownDLLs. O kernel32 monta essa lista em `LoadLibraryExW`: primeiro o diretório da própria DLL (com `LOAD_WITH_ALTERED_SEARCH_PATH` ou `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`), depois o `SetDllDirectoryW` e as entradas do `AddDllDirectory`. Assim, o Qt5Core do Studio acha o `ucrtbase`/`vcruntime140` da pasta dele.
+4. **Diretório do exe**, exceto para `ntdll`, `kernel32` e `kernelbase` (as "KnownDLLs").
+5. **`C:\windows\system32\`**, que o host traduz para `build/lib/x86_64-windows/`.
 
 ## Namespace de arquivos (fase 3)
 

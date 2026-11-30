@@ -1,0 +1,23 @@
+PASS  LoadLibraryEx Qt5Core.dll (with ucrtbase, vcruntime140, msvcp140)
+PASS  ucrtbase.dll loaded
+PASS  msvcp140.dll loaded
+PASS  qVersion() is Qt 5
+PASS  QString::fromUtf8 round trip = "winbridge ç ✓"
+PASS  QString::toUpper = "WINBRIDGE Ç ✓"
+PASS  QString::number(3.25) = "3.25"
+PASS  QString::number(1/3, 'f', 4) = "0.3333"
+PASS  QString::number(-42, 16) = "ffffffffffffffd6"
+PASS  QString::arg(7, 4, 10, '.') = "value=...7;"
+PASS  QRegularExpression::match finds a match
+PASS  captured(1) = "42"
+PASS  captured(2) = "abc"
+PASS  match from offset 10, captured(0) = "7-x"
+PASS  vcruntime140 _CxxThrowException
+PASS  QCoreApplication constructed
+PASS  applicationDirPath ends in /tests
+qWarning: Qt has caught an exception thrown from an event handler. Throwing
+PASS  C++ exception from the event loop reaches the __except
+PASS  native event filter called by the Win32 dispatcher
+PASS  QEventLoop's destructor ran during the unwind (its warning)
+PASS  QCoreApplication destroyed
+qt_core: all passed

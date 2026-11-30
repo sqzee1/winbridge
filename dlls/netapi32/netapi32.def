@@ -1,0 +1,5 @@
+; netapi32.dll exports (WinBridge phase 7c)
+LIBRARY netapi32.dll
+EXPORTS
+    NetApiBufferFree
+    NetShareEnum

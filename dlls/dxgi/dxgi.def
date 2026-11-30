@@ -1,0 +1,6 @@
+; dxgi.dll exports (WinBridge phase 7c placeholder, DXVK later)
+LIBRARY dxgi.dll
+EXPORTS
+    CreateDXGIFactory
+    CreateDXGIFactory1
+    CreateDXGIFactory2

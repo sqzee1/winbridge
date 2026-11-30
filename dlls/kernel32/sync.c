@@ -381,3 +381,9 @@ K32 BOOL InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD spin, DWORD fl
     RtlInitializeCriticalSectionEx(cs, spin, flags);
     return TRUE;
 }
+
+K32 DWORD SignalObjectAndWait(HANDLE signal, HANDLE wait, DWORD ms, BOOL alertable)
+{
+    LARGE_INTEGER t;
+    return wait_result(NtSignalAndWaitForSingleObject(signal, wait, (BOOLEAN)!!alertable, k32_timeout(ms, &t)));
+}

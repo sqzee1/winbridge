@@ -547,3 +547,44 @@ int wb_event_wait(wb_object *ev, const struct timespec *deadline)
     pthread_mutex_unlock(&wb_disp_lock);
     return got;
 }
+
+/* ---------------- address waits ----------------
+ * A plain futex on a 32-bit word of the process. ntdll builds
+ * RtlWaitOnAddress (any size, hashed onto sequence words), SRW locks,
+ * condition variables and run-once on top of these two services. */
+
+NTSTATUS wb_NtWbFutexWait(PVOID Address, ULONG Expected, PLARGE_INTEGER Timeout)
+{
+    if (!Address || ((uintptr_t)Address & 3)) return STATUS_INVALID_PARAMETER;
+    struct timespec deadline;
+    int has_deadline = wb_timeout_deadline(Timeout, &deadline);
+    for (;;) {
+        long r = syscall(SYS_futex, Address, FUTEX_WAIT_BITSET_PRIVATE, Expected,
+                         has_deadline ? &deadline : NULL, NULL, FUTEX_BITSET_MATCH_ANY);
+        if (r == 0) return STATUS_SUCCESS;
+        if (errno == EAGAIN) return STATUS_SUCCESS;        /* value already changed */
+        if (errno == ETIMEDOUT) return STATUS_TIMEOUT;
+        if (errno == EFAULT) return STATUS_ACCESS_VIOLATION;
+        if (errno != EINTR) return STATUS_INVALID_PARAMETER;
+    }
+}
+
+NTSTATUS wb_NtWbFutexWake(PVOID Address, ULONG Count)
+{
+    if (!Address || ((uintptr_t)Address & 3)) return STATUS_INVALID_PARAMETER;
+    syscall(SYS_futex, Address, FUTEX_WAKE_PRIVATE, Count > INT_MAX ? INT_MAX : (int)Count, NULL, NULL, 0);
+    return STATUS_SUCCESS;
+}
+
+/* Signal an event, mutex or semaphore, then wait. Windows does both as one
+ * step; here a waiter may run between the two, which callers cannot rely
+ * on not happening anyway (the wait itself can be satisfied late). */
+NTSTATUS wb_NtSignalAndWaitForSingleObject(HANDLE SignalHandle, HANDLE WaitHandle, BOOLEAN Alertable,
+                                           PLARGE_INTEGER Timeout)
+{
+    NTSTATUS st = wb_NtSetEvent(SignalHandle, NULL);
+    if (st == STATUS_OBJECT_TYPE_MISMATCH) st = wb_NtReleaseMutant(SignalHandle, NULL);
+    if (st == STATUS_OBJECT_TYPE_MISMATCH) st = wb_NtReleaseSemaphore(SignalHandle, 1, NULL);
+    if (!NT_SUCCESS(st)) return st;
+    return wb_NtWaitForSingleObject(WaitHandle, Alertable, Timeout);
+}

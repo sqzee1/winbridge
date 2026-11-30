@@ -1,0 +1,24 @@
+# DLLs mínimas (fase 7c-1)
+
+DLLs PE pequenas que existem para o Qt do Roblox Studio (e apps parecidos) carregar e seguir pelo caminho sem a funcionalidade. Cada uma mora em `dlls/<nome>/` (fontes + `<nome>.def`) e é montada pela regra genérica `simple_dll` do Makefile (`SIMPLE_DLLS`). Base comum em `include/wb/minidll.h`: tipos COM, `heap_alloc`, imports de kernel32 e, no arquivo com `#define WB_MINIDLL_MAIN`, o mini-CRT (`memcpy`, `memset`, `wcslen`…) e o `DllMainCRTStartup` padrão.
+
+Inventário: `tools/missing_imports.py -d <exe/dlls>` (lê os `.def` de `dlls/` e os serviços gerados em `build/gen/ntdll_services.def`). Qt5Core/Gui/Widgets + `qwindows` + `NativeDialog.exe` do Studio: 0 imports faltando.
+
+| DLL | Comportamento |
+|---|---|
+| `imm32` | sem IME: nenhum contexto de entrada, apps ficam no `WM_CHAR` |
+| `ole32` | `CoInitialize(Ex)` conta por thread (S_OK, depois S_FALSE, `RPC_E_CHANGED_MODE` se troca o modelo); `CoCreateInstance` = `REGDB_E_CLASSNOTREG`; task allocator e `IMalloc`; `CoCreateGuid` (v4, `SystemFunction036`); clipboard OLE ligado ao clipboard do user32 só com `CF_UNICODETEXT`; drag and drop aceito, `DoDragDrop` = `DRAGDROP_S_CANCEL` |
+| `oleaut32` | BSTR, `VARIANT` (init/clear/copy), SAFEARRAY (criação, bounds, lock, elementos, cópia). **Ordinais iguais ao Windows** |
+| `winmm` | `timeSetEvent`/`timeKillEvent` sobre timers do thread pool do kernel32 (64 timers, periódico/one-shot, callback ou evento); `timeGetTime`; sem som |
+| `wtsapi32` | uma sessão de console, id 1 (`WTSQuerySessionInformationW`) |
+| `version` | lê o recurso `RT_VERSION` direto do arquivo PE; `VerQueryValueW` percorre a árvore de blocos |
+| `userenv` | perfil = `%USERPROFILE%` |
+| `mpr`, `netapi32` | sem rede: `ERROR_NOT_CONNECTED`, `ERROR_BAD_NETPATH` |
+| `ws2_32` | só `WSAStartup`/`WSACleanup`, `gethostname`, erro; sockets na fase de rede. **Ordinais iguais ao Windows** |
+| `shell32` | `CommandLineToArgvW` com as regras do CRT; known folders e CSIDL a partir do ambiente do prefixo (com criação); PIDL próprio que só guarda o caminho; `ShellExecute*` = sem associação (31); tray aceita ícones, não mostra |
+| `shcore` | um monitor de 96 dpi até a 7c-4 |
+| `d3d11`, `dxgi` | criação falha (`E_FAIL`) até o DXVK (fase 8): Qt cai para OpenGL/raster |
+
+Também na 7c-1, em DLLs existentes: kernel32 `misc.c` (FormatMessage, GetLogicalProcessorInformationEx, volumes, fusos, GetFileInformationByHandleEx…), `locks.c`, `threadpool.c`, `locale.c`; advapi32 `security.c` (SIDs, token de um usuário de integridade média, `SystemFunction036`); gdi32 `fonts.c` (enumeração de famílias pelo host via `NtGdiWbFontList`, glifos, pixel formats); user32 `extra.c` (layout US, caret, touch, notificações).
+
+Pendências conhecidas: tabelas SFNT reais (fontes são reportadas como não-TrueType), fontes privadas do app visíveis ao fontconfig, APCs para `ReadFileEx`, locks de faixa de bytes no host, `ShellExecute` via `xdg-open`.

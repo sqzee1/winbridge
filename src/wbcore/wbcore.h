@@ -217,4 +217,7 @@ int wb_signal_thread_init(void);                /* alternate stack, per thread *
 extern int wb_trace;   /* WB_TRACE=1: log every gate call */
 void wb_stats_dump(void);
 
+/* process.c: KERNEL_USER_TIMES from a /proc stat file */
+NTSTATUS wb_stat_times(const char *path, int64_t out[4]);
+
 #endif

@@ -1,0 +1,4 @@
+; userenv.dll exports (WinBridge phase 7c)
+LIBRARY userenv.dll
+EXPORTS
+    GetUserProfileDirectoryW

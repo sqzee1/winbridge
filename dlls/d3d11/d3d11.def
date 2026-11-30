@@ -1,0 +1,5 @@
+; d3d11.dll exports (WinBridge phase 7c placeholder, DXVK later)
+LIBRARY d3d11.dll
+EXPORTS
+    D3D11CreateDevice
+    D3D11CreateDeviceAndSwapChain

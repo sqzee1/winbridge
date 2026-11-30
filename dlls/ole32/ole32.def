@@ -1,0 +1,24 @@
+; ole32.dll exports (WinBridge phase 7c)
+LIBRARY ole32.dll
+EXPORTS
+    CoCreateGuid
+    CoCreateInstance
+    CoGetMalloc
+    CoInitialize
+    CoInitializeEx
+    CoLockObjectExternal
+    CoTaskMemAlloc
+    CoTaskMemFree
+    CoTaskMemRealloc
+    CoUninitialize
+    DoDragDrop
+    OleFlushClipboard
+    OleGetClipboard
+    OleInitialize
+    OleIsCurrentClipboard
+    OleSetClipboard
+    OleUninitialize
+    RegisterDragDrop
+    ReleaseStgMedium
+    RevokeDragDrop
+    StringFromGUID2

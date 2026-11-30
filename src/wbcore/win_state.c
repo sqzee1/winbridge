@@ -217,6 +217,16 @@ NTSTATUS wb_NtGdiWbTextRender(PVOID FontReq, PVOID Text, ULONG Count, PVOID Bitm
     return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
+NTSTATUS wb_NtGdiWbFontList(PVOID Buffer, ULONG Length, PULONG ReturnLength)
+{
+    const wb_gui_driver *g = gui_driver();
+    if (!g) return STATUS_NOT_SUPPORTED;
+    int need = g->font_list(Buffer, Buffer ? (int)Length : 0);
+    if (need < 0) return STATUS_UNSUCCESSFUL;
+    if (ReturnLength) *ReturnLength = (ULONG)need;
+    return (ULONG)need > Length || !Buffer ? STATUS_BUFFER_TOO_SMALL : STATUS_SUCCESS;
+}
+
 static void cb_free_all(void)
 {
     for (int i = 0; i < cb.n; i++) free(cb.items[i].data);

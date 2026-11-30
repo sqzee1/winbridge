@@ -1,0 +1,10 @@
+; winmm.dll exports (WinBridge phase 7c)
+LIBRARY winmm.dll
+EXPORTS
+    PlaySoundW
+    timeBeginPeriod
+    timeEndPeriod
+    timeGetDevCaps
+    timeGetTime
+    timeKillEvent
+    timeSetEvent

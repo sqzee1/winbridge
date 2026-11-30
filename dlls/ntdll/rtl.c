@@ -50,7 +50,34 @@ int strcmp(const char *a, const char *b)
 
 size_t wcslen(const WCHAR *s) { size_t n = 0; while (s[n]) n++; return n; }
 
-WCHAR wb_towlower(WCHAR c) { return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + 32) : c; }
+/* ---------------- case mapping (simple, one char to one char) ---------------- */
+#include "casemap.h"
+
+static WCHAR map_case(const case_run *r, int n, WCHAR c)
+{
+    int lo = 0, hi = n - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        if (c < r[mid].first) hi = mid - 1;
+        else if (c > r[mid].last) lo = mid + 1;
+        else return ((c - r[mid].first) % r[mid].step) ? c : (WCHAR)(c + r[mid].delta);
+    }
+    return c;
+}
+
+WCHAR RtlUpcaseUnicodeChar(WCHAR c)
+{
+    if (c < 128) return (c >= 'a' && c <= 'z') ? (WCHAR)(c - 32) : c;
+    return map_case(upper_runs, sizeof(upper_runs) / sizeof(upper_runs[0]), c);
+}
+
+WCHAR RtlDowncaseUnicodeChar(WCHAR c)
+{
+    if (c < 128) return (c >= 'A' && c <= 'Z') ? (WCHAR)(c + 32) : c;
+    return map_case(lower_runs, sizeof(lower_runs) / sizeof(lower_runs[0]), c);
+}
+
+WCHAR wb_towlower(WCHAR c) { return RtlDowncaseUnicodeChar(c); }
 
 int wb_wcsicmp(const WCHAR *a, const WCHAR *b)
 {
@@ -247,3 +274,4 @@ void wb_dbg(const char *fmt, ...)
     IO_STATUS_BLOCK iosb;
     NtWriteFile(err, NULL, NULL, NULL, &iosb, b.buf, (ULONG)b.n, NULL, NULL);
 }
+PVOID RtlGetCurrentPeb(void)          { return nt_peb(); }

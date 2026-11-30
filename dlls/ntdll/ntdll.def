@@ -21,8 +21,10 @@ EXPORTS
     NtContinue
     RtlAddFunctionTable
     RtlAddVectoredExceptionHandler
+    RtlCaptureStackBackTrace
     RtlCaptureContext
     RtlDeleteFunctionTable
+    RtlPcToFileHeader
     RtlDispatchException
     RtlLookupFunctionEntry
     RtlRaiseException
@@ -37,6 +39,8 @@ EXPORTS
     ; ---- threads / process ----
     RtlExitUserProcess
     RtlExitUserThread
+    RtlGetCurrentPeb
+    RtlGetProcessHeaps
 
     ; ---- heap ----
     RtlAllocateHeap
@@ -55,6 +59,34 @@ EXPORTS
     RtlLeaveCriticalSection
     RtlTryEnterCriticalSection
 
+    ; ---- address waits, SRW locks, condition variables, run once, SLists ----
+    RtlWaitOnAddress
+    RtlWakeAddressAll
+    RtlWakeAddressSingle
+    RtlInitializeSRWLock
+    RtlAcquireSRWLockExclusive
+    RtlAcquireSRWLockShared
+    RtlReleaseSRWLockExclusive
+    RtlReleaseSRWLockShared
+    RtlTryAcquireSRWLockExclusive
+    RtlTryAcquireSRWLockShared
+    RtlInitializeConditionVariable
+    RtlWakeConditionVariable
+    RtlWakeAllConditionVariable
+    RtlSleepConditionVariableSRW
+    RtlSleepConditionVariableCS
+    RtlRunOnceInitialize
+    RtlRunOnceBeginInitialize
+    RtlRunOnceComplete
+    RtlRunOnceExecuteOnce
+    RtlInitializeSListHead
+    RtlFirstEntrySList
+    RtlQueryDepthSList
+    RtlInterlockedPushEntrySList
+    RtlInterlockedPopEntrySList
+    RtlInterlockedFlushSList
+    RtlInterlockedPushListSListEx
+
     ; ---- paths / current directory / environment ----
     RtlAcquirePebLock
     RtlDetermineDosPathNameType_U
@@ -64,6 +96,7 @@ EXPORTS
     RtlFreeUnicodeString
     RtlGetCurrentDirectory_U
     RtlGetFullPathName_U
+    RtlQueryEnvironmentVariable
     RtlQueryEnvironmentVariable_U
     RtlReleasePebLock
     RtlSetCurrentDirectory_U
@@ -80,7 +113,9 @@ EXPORTS
     RtlGetLastWin32Error
     RtlInitAnsiString
     RtlInitUnicodeString
+    RtlDowncaseUnicodeChar
     RtlNtStatusToDosError
+    RtlUpcaseUnicodeChar
     RtlSetLastWin32Error
     RtlUTF8ToUnicodeN
     RtlUnicodeToUTF8N

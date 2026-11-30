@@ -37,3 +37,24 @@ EXPORTS
     RegSetKeyValueW
     RegSetValueExA
     RegSetValueExW
+; ---- security (security.c) ----
+AccessCheck
+AdjustTokenPrivileges
+AllocateAndInitializeSid
+BuildTrusteeWithSidW
+CopySid
+DuplicateToken
+FreeSid
+GetEffectiveRightsFromAclW
+GetLengthSid
+GetNamedSecurityInfoW
+GetSidSubAuthority
+GetSidSubAuthorityCount
+GetTokenInformation
+LookupAccountSidW
+LookupPrivilegeValueA
+LookupPrivilegeValueW
+MapGenericMask
+OpenProcessToken
+OpenThreadToken
+SystemFunction036

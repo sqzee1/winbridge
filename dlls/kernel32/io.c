@@ -178,8 +178,11 @@ char *k32_w_to_a(const WCHAR *s)
 }
 
 /* DLL entry */
+void k32_fls_thread_detach(void);   /* locks.c */
+
 K32 int __stdcall DllMainCRTStartup(void *module, DWORD reason, void *reserved)
 {
-    (void)module; (void)reason; (void)reserved;
+    (void)module; (void)reserved;
+    if (reason == 3 /* DLL_THREAD_DETACH */) k32_fls_thread_detach();
     return 1;
 }

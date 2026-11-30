@@ -97,9 +97,53 @@ NTDLL_API void     RtlInitUnicodeString(PUNICODE_STRING dst, const WCHAR *src);
 NTDLL_API void     RtlInitAnsiString(PANSI_STRING dst, const char *src);
 NTDLL_API NTSTATUS RtlUTF8ToUnicodeN(WCHAR *dst, ULONG dst_bytes, PULONG result_bytes, const char *src, ULONG src_bytes);
 NTDLL_API NTSTATUS RtlUnicodeToUTF8N(char *dst, ULONG dst_bytes, PULONG result_bytes, const WCHAR *src, ULONG src_bytes);
+NTDLL_API WCHAR    RtlUpcaseUnicodeChar(WCHAR c);
+NTDLL_API WCHAR    RtlDowncaseUnicodeChar(WCHAR c);
 NTDLL_API ULONG    RtlNtStatusToDosError(NTSTATUS status);
 NTDLL_API ULONG    RtlGetLastWin32Error(void);
 NTDLL_API void     RtlSetLastWin32Error(ULONG err);
+
+/* ---- address waits, SRW locks, condition variables, run once (locks.c) ---- */
+typedef struct { PVOID Ptr; } RTL_SRWLOCK, *PRTL_SRWLOCK;
+typedef struct { PVOID Ptr; } RTL_CONDITION_VARIABLE, *PRTL_CONDITION_VARIABLE;
+typedef union  { PVOID Ptr; } RTL_RUN_ONCE, *PRTL_RUN_ONCE;
+typedef ULONG (__stdcall *PRTL_RUN_ONCE_INIT_FN)(PRTL_RUN_ONCE, PVOID, PVOID *);
+#define RTL_CONDITION_VARIABLE_LOCKMODE_SHARED 0x1
+#define RTL_RUN_ONCE_CHECK_ONLY  0x1
+#define RTL_RUN_ONCE_ASYNC       0x2
+#define RTL_RUN_ONCE_INIT_FAILED 0x4
+
+typedef struct _SLIST_ENTRY { struct _SLIST_ENTRY *Next; } __attribute__((aligned(16))) SLIST_ENTRY, *PSLIST_ENTRY;
+typedef union __attribute__((aligned(16))) {
+    struct { uint64_t Alignment, Region; };
+} SLIST_HEADER, *PSLIST_HEADER;
+
+NTDLL_API NTSTATUS RtlWaitOnAddress(const volatile void *addr, const void *cmp, SIZE_T size, const LARGE_INTEGER *timeout);
+NTDLL_API void     RtlWakeAddressAll(const volatile void *addr);
+NTDLL_API void     RtlWakeAddressSingle(const volatile void *addr);
+NTDLL_API void     RtlInitializeSRWLock(PRTL_SRWLOCK l);
+NTDLL_API void     RtlAcquireSRWLockExclusive(PRTL_SRWLOCK l);
+NTDLL_API void     RtlAcquireSRWLockShared(PRTL_SRWLOCK l);
+NTDLL_API void     RtlReleaseSRWLockExclusive(PRTL_SRWLOCK l);
+NTDLL_API void     RtlReleaseSRWLockShared(PRTL_SRWLOCK l);
+NTDLL_API BOOLEAN  RtlTryAcquireSRWLockExclusive(PRTL_SRWLOCK l);
+NTDLL_API BOOLEAN  RtlTryAcquireSRWLockShared(PRTL_SRWLOCK l);
+NTDLL_API void     RtlInitializeConditionVariable(PRTL_CONDITION_VARIABLE cv);
+NTDLL_API void     RtlWakeConditionVariable(PRTL_CONDITION_VARIABLE cv);
+NTDLL_API void     RtlWakeAllConditionVariable(PRTL_CONDITION_VARIABLE cv);
+NTDLL_API NTSTATUS RtlSleepConditionVariableSRW(PRTL_CONDITION_VARIABLE cv, PRTL_SRWLOCK l, const LARGE_INTEGER *timeout, ULONG flags);
+NTDLL_API NTSTATUS RtlSleepConditionVariableCS(PRTL_CONDITION_VARIABLE cv, PRTL_CRITICAL_SECTION cs, const LARGE_INTEGER *timeout);
+NTDLL_API void     RtlRunOnceInitialize(PRTL_RUN_ONCE once);
+NTDLL_API NTSTATUS RtlRunOnceBeginInitialize(PRTL_RUN_ONCE once, ULONG flags, PVOID *context);
+NTDLL_API NTSTATUS RtlRunOnceComplete(PRTL_RUN_ONCE once, ULONG flags, PVOID context);
+NTDLL_API NTSTATUS RtlRunOnceExecuteOnce(PRTL_RUN_ONCE once, PRTL_RUN_ONCE_INIT_FN fn, PVOID param, PVOID *context);
+NTDLL_API void         RtlInitializeSListHead(PSLIST_HEADER h);
+NTDLL_API PSLIST_ENTRY RtlFirstEntrySList(const SLIST_HEADER *h);
+NTDLL_API USHORT       RtlQueryDepthSList(PSLIST_HEADER h);
+NTDLL_API PSLIST_ENTRY RtlInterlockedPushEntrySList(PSLIST_HEADER h, PSLIST_ENTRY e);
+NTDLL_API PSLIST_ENTRY RtlInterlockedPopEntrySList(PSLIST_HEADER h);
+NTDLL_API PSLIST_ENTRY RtlInterlockedFlushSList(PSLIST_HEADER h);
+NTDLL_API PSLIST_ENTRY RtlInterlockedPushListSListEx(PSLIST_HEADER h, PSLIST_ENTRY first, PSLIST_ENTRY last, ULONG count);
 
 /* ---- paths, current directory, environment ---- */
 NTDLL_API void     RtlAcquirePebLock(void);

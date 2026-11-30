@@ -178,6 +178,25 @@ NTSTATUS wb_NtCreateThreadEx(PHANDLE ThreadHandle, ACCESS_MASK DesiredAccess,
 NTSTATUS wb_NtQueryInformationThread(HANDLE ThreadHandle, ULONG ThreadInformationClass, PVOID ThreadInformation,
                                      ULONG ThreadInformationLength, PULONG ReturnLength)
 {
+    if (ThreadInformationClass == 1 /* ThreadTimes */) {
+        if (ThreadInformationLength != 32) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!ThreadInformation) return STATUS_ACCESS_VIOLATION;
+        NTSTATUS st;
+        wb_object *t = wb_handle_ref(ThreadHandle, WB_OBJ_THREAD, &st);
+        if (!t) return st;
+        char path[64];
+        pthread_mutex_lock(&wb_disp_lock);
+        wb_object *rp = t->u.thread.remote;
+        if (rp) snprintf(path, sizeof path, "/proc/%d/stat", (int)rp->u.process.pid);
+        else snprintf(path, sizeof path, "/proc/self/task/%u/stat", t->u.thread.tid);
+        pthread_mutex_unlock(&wb_disp_lock);
+        wb_obj_release(t);
+        int64_t times[4] = { 0 };
+        if (!NT_SUCCESS(wb_stat_times(path, times))) memset(times, 0, sizeof times);   /* thread gone: no times left */
+        memcpy(ThreadInformation, times, sizeof times);
+        if (ReturnLength) *ReturnLength = sizeof times;
+        return STATUS_SUCCESS;
+    }
     if (ThreadInformationClass != ThreadBasicInformation) return STATUS_NOT_IMPLEMENTED;
     if (ThreadInformationLength != sizeof(THREAD_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     if (!ThreadInformation) return STATUS_ACCESS_VIOLATION;

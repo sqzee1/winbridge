@@ -1,0 +1,16 @@
+; imm32.dll exports (WinBridge phase 7c): no IME, no input contexts
+LIBRARY imm32.dll
+EXPORTS
+    ImmAssociateContext
+    ImmAssociateContextEx
+    ImmGetCompositionStringW
+    ImmGetContext
+    ImmGetDefaultIMEWnd
+    ImmGetOpenStatus
+    ImmGetVirtualKey
+    ImmIsIME
+    ImmNotifyIME
+    ImmReleaseContext
+    ImmSetCandidateWindow
+    ImmSetCompositionWindow
+    ImmSetOpenStatus

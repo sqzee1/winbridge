@@ -149,3 +149,23 @@ EXPORTS
     WbGdiReleaseDC
     WbGdiBitmapBits
     WbGdiBlendBits
+; ---- fonts, bitmaps, pixel formats (fonts.c) ----
+AddFontMemResourceEx
+AddFontResourceExW
+ChoosePixelFormat
+DescribePixelFormat
+EnumFontFamiliesExW
+EnumFontFamiliesW
+GetBitmapBits
+GetCharABCWidthsFloatW
+GetCharABCWidthsI
+GetCharABCWidthsW
+GetFontData
+GetGlyphOutlineW
+GetOutlineTextMetricsW
+GetPixelFormat
+RemoveFontMemResourceEx
+RemoveFontResourceExW
+SetLayout
+SetPixelFormat
+SwapBuffers

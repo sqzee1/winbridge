@@ -10,7 +10,7 @@
 #include "wb/nttypes.h"
 
 typedef uint32_t DWORD, *LPDWORD;
-typedef int32_t  BOOL, *LPBOOL;
+typedef int32_t  BOOL, *LPBOOL, *PBOOL;
 typedef uint8_t  BYTE;
 typedef uint16_t WORD;
 typedef uint32_t UINT;
@@ -25,6 +25,14 @@ typedef intptr_t (*FARPROC)(void);
 typedef DWORD (*LPTHREAD_START_ROUTINE)(LPVOID);
 typedef RTL_CRITICAL_SECTION CRITICAL_SECTION, *LPCRITICAL_SECTION;
 typedef uint64_t ULONGLONG;
+typedef WORD    *LPWORD;
+typedef DWORD    LCID, LCTYPE;
+typedef WORD     LANGID;
+typedef int64_t  LPARAM;
+typedef DWORD   *PDWORD;
+typedef uint64_t DWORD_PTR;
+typedef HANDLE   HLOCAL, *LPHANDLE;
+typedef LONG     HRESULT;
 
 typedef struct {
     DWORD  nLength;
@@ -44,6 +52,8 @@ typedef struct {
 #define WAIT_FAILED          0xFFFFFFFFu
 #define STILL_ACTIVE         0x00000103u
 #define TLS_OUT_OF_INDEXES   0xFFFFFFFFu
+#define INVALID_FILE_ATTRIBUTES  0xFFFFFFFFu
+#define MAX_PATH             260
 
 #define STD_INPUT_HANDLE  ((DWORD)-10)
 #define STD_OUTPUT_HANDLE ((DWORD)-11)
@@ -58,14 +68,19 @@ typedef struct {
 
 #define ERROR_SUCCESS             0
 #define ERROR_INVALID_FUNCTION    1
+#define ERROR_ACCESS_DENIED       5
 #define ERROR_INVALID_HANDLE      6
 #define ERROR_NOT_ENOUGH_MEMORY   8
+#define ERROR_NOT_SUPPORTED       50
 #define ERROR_INVALID_PARAMETER   87
+#define ERROR_CALL_NOT_IMPLEMENTED 120
 #define ERROR_ALREADY_EXISTS      183
 #define ERROR_INSUFFICIENT_BUFFER 122
 #define ERROR_MOD_NOT_FOUND       126
 #define ERROR_PROC_NOT_FOUND      127
+#define ERROR_INVALID_FLAGS       1004
 #define ERROR_NO_UNICODE_TRANSLATION 1113
+#define ERROR_TIMEOUT             1460
 
 #define CP_ACP   0
 #define CP_OEMCP 1

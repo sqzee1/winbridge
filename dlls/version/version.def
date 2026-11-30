@@ -1,0 +1,8 @@
+; version.dll exports (WinBridge phase 7c)
+LIBRARY version.dll
+EXPORTS
+    GetFileVersionInfoExW
+    GetFileVersionInfoSizeExW
+    GetFileVersionInfoSizeW
+    GetFileVersionInfoW
+    VerQueryValueW

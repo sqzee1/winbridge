@@ -80,3 +80,7 @@ UXT HANDLE  BeginBufferedPaint(HDC dc, const RECT *r, int fmt, void *p, HDC *out
 UXT HRESULT EndBufferedPaint(HANDLE h, BOOL upd) { (void)h; (void)upd; return E_HANDLE; }
 UXT HRESULT BufferedPaintSetAlpha(HANDLE h, const RECT *r, BYTE a) { (void)h; (void)r; (void)a; return E_HANDLE; }
 UXT HRESULT BufferedPaintClear(HANDLE h, const RECT *r) { (void)h; (void)r; return E_HANDLE; }
+
+/* no theme handle is ever handed out, so there is nothing to draw with */
+UXT HRESULT DrawThemeTextEx(HTHEME t, HDC dc, int part, int state, LPCWSTR s, int n, DWORD f, RECT *r, const void *o) { (void)t; (void)dc; (void)part; (void)state; (void)s; (void)n; (void)f; (void)r; (void)o; return E_HANDLE; }
+UXT HRESULT SetWindowThemeAttribute(HWND hwnd, int type, PVOID attr, DWORD size) { (void)hwnd; (void)type; (void)attr; (void)size; return S_OK; }

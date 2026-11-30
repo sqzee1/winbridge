@@ -1,0 +1,5 @@
+; mpr.dll exports (WinBridge phase 7c)
+LIBRARY mpr.dll
+EXPORTS
+    WNetGetConnectionW
+    WNetGetUniversalNameW

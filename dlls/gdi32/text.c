@@ -126,8 +126,10 @@ GDI BOOL GetTextMetricsW(HDC hdc, TEXTMETRICW *tm)
     tm->tmItalic = (BYTE)m.italic;
     tm->tmUnderlined = f->u.font.lf.lfUnderline;
     tm->tmStruckOut = f->u.font.lf.lfStrikeOut;
-    /* TMPF_FIXED_PITCH set means *variable* pitch (historic naming); vector + truetype */
-    tm->tmPitchAndFamily = (BYTE)((m.pitch_fixed ? 0 : 1) | 2 | 4 | (f->u.font.lf.lfPitchAndFamily & 0xF0));
+    /* TMPF_FIXED_PITCH set means *variable* pitch (historic naming); vector, but not
+     * TMPF_TRUETYPE: no SFNT tables are exposed (GetFontData), so callers must
+     * use character codes, not glyph indices */
+    tm->tmPitchAndFamily = (BYTE)((m.pitch_fixed ? 0 : 1) | 2 | (f->u.font.lf.lfPitchAndFamily & 0xF0));
     tm->tmCharSet = f->u.font.lf.lfCharSet;
     return TRUE;
 }

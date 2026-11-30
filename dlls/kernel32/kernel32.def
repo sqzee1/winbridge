@@ -60,6 +60,122 @@ EXPORTS
     TlsGetValue
     TlsSetValue
 
+    ; ---- SRW locks, condition variables, run once, address waits, SLists, FLS (locks.c) ----
+    AcquireSRWLockExclusive = ntdll.RtlAcquireSRWLockExclusive
+    AcquireSRWLockShared = ntdll.RtlAcquireSRWLockShared
+    InitOnceInitialize = ntdll.RtlRunOnceInitialize
+    InitializeConditionVariable = ntdll.RtlInitializeConditionVariable
+    InitializeSListHead = ntdll.RtlInitializeSListHead
+    InitializeSRWLock = ntdll.RtlInitializeSRWLock
+    InterlockedFlushSList = ntdll.RtlInterlockedFlushSList
+    InterlockedPopEntrySList = ntdll.RtlInterlockedPopEntrySList
+    InterlockedPushEntrySList = ntdll.RtlInterlockedPushEntrySList
+    InterlockedPushListSListEx = ntdll.RtlInterlockedPushListSListEx
+    QueryDepthSList = ntdll.RtlQueryDepthSList
+    ReleaseSRWLockExclusive = ntdll.RtlReleaseSRWLockExclusive
+    ReleaseSRWLockShared = ntdll.RtlReleaseSRWLockShared
+    RtlCaptureStackBackTrace = ntdll.RtlCaptureStackBackTrace
+    RtlPcToFileHeader = ntdll.RtlPcToFileHeader
+    TryAcquireSRWLockExclusive = ntdll.RtlTryAcquireSRWLockExclusive
+    TryAcquireSRWLockShared = ntdll.RtlTryAcquireSRWLockShared
+    WakeAllConditionVariable = ntdll.RtlWakeAllConditionVariable
+    WakeByAddressAll = ntdll.RtlWakeAddressAll
+    WakeByAddressSingle = ntdll.RtlWakeAddressSingle
+    WakeConditionVariable = ntdll.RtlWakeConditionVariable
+    DecodePointer
+    DecodeSystemPointer
+    EncodePointer
+    EncodeSystemPointer
+    FlsAlloc
+    FlsFree
+    FlsGetValue
+    FlsSetValue
+    InitOnceBeginInitialize
+    InitOnceComplete
+    InitOnceExecuteOnce
+    IsThreadAFiber
+    SleepConditionVariableCS
+    SleepConditionVariableSRW
+    WaitOnAddress
+
+    ; ---- thread pool (threadpool.c) ----
+    CallbackMayRunLong
+    CloseThreadpoolTimer
+    CloseThreadpoolWait
+    CloseThreadpoolWork
+    CreateThreadpoolTimer
+    CreateThreadpoolWait
+    CreateThreadpoolWork
+    DisassociateCurrentThreadFromCallback
+    FreeLibraryWhenCallbackReturns
+    IsThreadpoolTimerSet
+    LeaveCriticalSectionWhenCallbackReturns
+    QueueUserWorkItem
+    RegisterWaitForSingleObject
+    ReleaseMutexWhenCallbackReturns
+    ReleaseSemaphoreWhenCallbackReturns
+    SetEventWhenCallbackReturns
+    SetThreadpoolTimer
+    SetThreadpoolWait
+    SubmitThreadpoolWork
+    TrySubmitThreadpoolCallback
+    UnregisterWait
+    UnregisterWaitEx
+    WaitForThreadpoolTimerCallbacks
+    WaitForThreadpoolWaitCallbacks
+    WaitForThreadpoolWorkCallbacks
+
+    ; ---- NLS (locale.c) ----
+    CompareStringA
+    CompareStringEx
+    CompareStringOrdinal
+    CompareStringW
+    EnumSystemLocalesEx
+    EnumSystemLocalesW
+    GetCPInfo
+    GetCPInfoExW
+    GetCurrencyFormatEx
+    GetCurrencyFormatW
+    GetDateFormatEx
+    GetDateFormatW
+    GetGeoInfoW
+    GetLocaleInfoA
+    GetLocaleInfoEx
+    GetLocaleInfoW
+    GetNumberFormatEx
+    GetNumberFormatW
+    GetProcessPreferredUILanguages
+    GetStringTypeExW
+    GetStringTypeW
+    GetSystemDefaultLCID
+    GetSystemDefaultLangID
+    GetSystemDefaultLocaleName
+    GetSystemDefaultUILanguage
+    GetSystemPreferredUILanguages
+    GetThreadLocale
+    GetThreadPreferredUILanguages
+    GetThreadUILanguage
+    GetTimeFormatEx
+    GetTimeFormatW
+    GetUserDefaultLCID
+    GetUserDefaultLangID
+    GetUserDefaultLocaleName
+    GetUserDefaultUILanguage
+    GetUserGeoID
+    GetUserPreferredUILanguages
+    IsValidCodePage
+    IsValidLocale
+    IsValidLocaleName
+    LCIDToLocaleName
+    LCMapStringEx
+    LCMapStringW
+    LocaleNameToLCID
+    SetLocaleInfoW
+    SetProcessPreferredUILanguages
+    SetThreadLocale
+    SetThreadPreferredUILanguages
+    SetThreadUILanguage
+
     ; ---- sync ----
     CallNamedPipeA
     CallNamedPipeW
@@ -308,3 +424,68 @@ EXPORTS
     QueryPerformanceCounter
     QueryPerformanceFrequency
     SystemTimeToFileTime
+; ---- misc (misc.c) ----
+    AddDllDirectory
+    GetDllDirectoryW
+    RemoveDllDirectory
+    SetDefaultDllDirectories
+    SetDllDirectoryA
+    SetDllDirectoryW
+    GetCurrentProcessorNumberEx
+    GetNumaHighestNodeNumber
+    GetProcessAffinityMask
+    GetThreadGroupAffinity
+    GetThreadTimes
+    SetProcessAffinityMask
+    SetThreadGroupAffinity
+    SignalObjectAndWait
+AreFileApisANSI
+Beep
+CancelIoEx
+CheckRemoteDebuggerPresent
+CopyFile2
+CreateFile2
+CreateHardLinkW
+CreateSymbolicLinkW
+DeviceIoControl
+FindCloseChangeNotification
+FindFirstChangeNotificationW
+FindNextChangeNotification
+FlushProcessWriteBuffers
+FormatMessageA
+FormatMessageW
+FreeLibraryAndExitThread
+GetCurrentProcessorNumber
+GetDiskFreeSpaceW
+GetErrorMode
+GetFileInformationByHandleEx
+GetLogicalProcessorInformationEx
+GetModuleHandleExA
+GetModuleHandleExW
+GetProcessTimes
+GetThreadPriority
+GetVolumeNameForVolumeMountPointW
+GetVolumePathNameW
+GetVolumePathNamesForVolumeNameW
+HeapCompact
+HeapQueryInformation
+HeapValidate
+HeapWalk
+IsProcessorFeaturePresent
+LockFileEx
+OpenProcess
+OutputDebugStringA
+OutputDebugStringW
+PeekConsoleInputA
+ReadConsoleInputW
+ReadFileEx
+SetErrorMode
+SetFileInformationByHandle
+SetLocalTime
+SetThreadPriority
+SystemTimeToTzSpecificLocalTime
+TerminateThread
+TzSpecificLocalTimeToSystemTime
+UnlockFileEx
+WTSGetActiveConsoleSessionId
+WriteFileEx
