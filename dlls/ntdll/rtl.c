@@ -187,6 +187,18 @@ ULONG RtlNtStatusToDosError(NTSTATUS st)
         { 0xC0000139, 127 },  /* ENTRYPOINT_NOT_FOUND -> ERROR_PROC_NOT_FOUND */
         { 0xC0000142, 1114 }, /* DLL_INIT_FAILED */
         { 0xC000014B, 109 },  /* PIPE_BROKEN -> ERROR_BROKEN_PIPE */
+        { 0xC000001F, 5 },    /* INVALID_VIEW_SIZE -> ERROR_ACCESS_DENIED */
+        { 0xC0000040, 8 },    /* SECTION_TOO_BIG -> ERROR_NOT_ENOUGH_MEMORY */
+        { 0xC000011E, 1006 }, /* MAPPED_FILE_SIZE_ZERO -> ERROR_FILE_INVALID */
+        { 0xC0000220, 1132 }, /* MAPPED_ALIGNMENT -> ERROR_MAPPED_ALIGNMENT */
+        { 0xC00000F2, 87 },   /* INVALID_PARAMETER_4 */
+        { 0xC000009A, 1450 }, /* INSUFFICIENT_RESOURCES -> ERROR_NO_SYSTEM_RESOURCES */
+        { 0xC00000AB, 231 },  /* INSTANCE_NOT_AVAILABLE -> ERROR_PIPE_BUSY */
+        { 0xC00000AC, 231 },  /* PIPE_NOT_AVAILABLE -> ERROR_PIPE_BUSY */
+        { 0xC00000AF, 1 },    /* ILLEGAL_FUNCTION -> ERROR_INVALID_FUNCTION */
+        { 0xC00000B2, 535 },  /* PIPE_CONNECTED -> ERROR_PIPE_CONNECTED */
+        { 0xC00000B3, 536 },  /* PIPE_LISTENING -> ERROR_PIPE_LISTENING */
+        { 0xC00000B5, 121 },  /* IO_TIMEOUT -> ERROR_SEM_TIMEOUT */
     };
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (map[i].status == (uint32_t)st) return map[i].err;

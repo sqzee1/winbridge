@@ -1,0 +1,51 @@
+ipc_basic: named objects and file mappings
+PASS  CreateEvent with a new name
+PASS  same name again: ERROR_ALREADY_EXISTS
+PASS  the existing object keeps its state
+PASS  two handles, one object
+PASS  reset through the other handle
+PASS  name taken by another type: ERROR_INVALID_HANDLE
+PASS  OpenEvent of a missing name: ERROR_FILE_NOT_FOUND
+PASS  names are case sensitive
+PASS  OpenEvent without a name: ERROR_INVALID_PARAMETER
+PASS  Global\ and Local\ name the same object
+PASS  OpenEventA
+PASS  local + named wait times out
+PASS  local + named: the named one
+PASS  local + named: lowest index wins
+PASS  local + named WaitAll
+PASS  named semaphore release
+PASS  named semaphore count
+PASS  named semaphore limit: ERROR_TOO_MANY_POSTS
+PASS  named mutex, initially owned
+PASS  owner acquires it again (recursion)
+PASS  released twice
+PASS  third release: ERROR_NOT_OWNER
+PASS  CreateFileMapping (pagefile, named)
+PASS  MapViewOfFile at a 64K boundary
+PASS  VirtualQuery: MEM_MAPPED view
+PASS  a second view sees the same pages
+PASS  UnmapViewOfFile
+PASS  OpenFileMapping
+PASS  OpenFileMapping of a missing name
+PASS  start the child
+PASS  the child set a named event
+PASS  the child wrote into the shared mapping
+PASS  the child released the named semaphore by 2
+PASS  child exit code 0
+PASS  mutex left by a dead process: WAIT_ABANDONED
+PASS  the abandoned mutex is now ours
+PASS  CreateFileMapping (unnamed)
+PASS  view at offset 64K
+PASS  offset not 64K aligned: ERROR_MAPPED_ALIGNMENT
+PASS  pagefile mapping of size 0: ERROR_INVALID_PARAMETER
+PASS  UnmapViewOfFile of no view: ERROR_INVALID_ADDRESS
+PASS  CreateFileMapping of a file
+PASS  the mapping grows the file
+PASS  the view shows the file
+PASS  FlushViewOfFile
+PASS  writes through the view reach the file
+PASS  read-only mapping of the file
+PASS  write view of a read-only mapping: ERROR_ACCESS_DENIED
+PASS  FILE_MAP_COPY: private copy, file untouched
+ipc_basic: all passed

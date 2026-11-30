@@ -6,6 +6,8 @@
  *   child cwd            print the current directory
  *   child pid            print the process id
  *   child sleep          sleep 30 s (to be terminated)
+ *   child ipc            the other side of ipc_basic (named objects)
+ *   child pipe / reg     the other side of pipe_basic (named pipe, shared registry)
  * stdout/stdin are binary so pipe tests see exact bytes.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -54,6 +56,44 @@ int main(int argc, char **argv)
         printf("popen read [%s] status %d\n", line, r);
     } else if (!strcmp(m, "sleep")) {
         Sleep(30000);
+    } else if (!strcmp(m, "ipc")) {                /* ipc_basic: named objects of the parent */
+        HANDLE go = OpenEventW(SYNCHRONIZE, FALSE, L"WbIpcGo");
+        HANDLE done = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"WbIpcDone");
+        HANDLE map = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, L"WbIpcMap");
+        HANDLE mtx = OpenMutexW(SYNCHRONIZE, FALSE, L"WbIpcMutex");
+        HANDLE sem = OpenSemaphoreW(SEMAPHORE_MODIFY_STATE, FALSE, L"Local\\WbIpcSem");
+        if (!go || !done || !map || !mtx || !sem) return 3;
+        char *p = MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, 0);
+        if (!p) return 4;
+        if (WaitForSingleObject(go, 10000) != WAIT_OBJECT_0) return 5;
+        strcpy(p + 256, "child saw: ");
+        strcat(p + 256, p);
+        if (WaitForSingleObject(mtx, 10000) != WAIT_OBJECT_0) return 6;   /* never released */
+        if (!ReleaseSemaphore(sem, 2, NULL)) return 7;
+        SetEvent(done);
+    } else if (!strcmp(m, "pipe")) {               /* pipe_basic: client of \\.\pipe\WbTestMsg */
+        const wchar_t *name = L"\\\\.\\pipe\\WbTestMsg";
+        HANDLE h = INVALID_HANDLE_VALUE;
+        for (int i = 0; i < 100 && h == INVALID_HANDLE_VALUE; i++) {
+            if (!WaitNamedPipeW(name, 5000)) return 3;
+            h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        }
+        if (h == INVALID_HANDLE_VALUE) return 4;
+        DWORD mode = PIPE_READMODE_MESSAGE, w, got = 0;
+        char buf[16];
+        if (!SetNamedPipeHandleState(h, &mode, NULL, NULL)) return 5;
+        if (!TransactNamedPipe(h, "ping from child", 15, buf, sizeof buf, &got, NULL)) return 6;
+        (void)w;
+        if (got != 4 || memcmp(buf, "pong", 4)) return 7;
+        CloseHandle(h);
+    } else if (!strcmp(m, "reg")) {                /* pipe_basic: the registry is shared */
+        HKEY k;
+        DWORD v = 0, size = sizeof v;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\WinBridgeTest\\Shared", 0, KEY_ALL_ACCESS, &k)) return 3;
+        if (RegQueryValueExW(k, L"FromParent", NULL, NULL, (BYTE *)&v, &size) || v != 7) return 4;
+        v = 42;
+        if (RegSetValueExW(k, L"FromChild", 0, REG_DWORD, (const BYTE *)&v, sizeof v)) return 5;
+        RegCloseKey(k);
     } else {
         return 2;
     }

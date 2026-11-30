@@ -421,3 +421,71 @@ NTSTATUS wb_vm_unmap_image(void *base)
     pthread_mutex_unlock(&vm_lock);
     return STATUS_SUCCESS;
 }
+
+/* ---- views of data sections (section.c) ---- */
+
+NTSTATUS wb_vm_map_view(int fd, uint64_t offset, size_t len, ULONG win_prot, void **base)
+{
+    int posix;
+    if (wb_win_prot_to_posix(win_prot, &posix) < 0) return STATUS_INVALID_PAGE_PROTECTION;
+    /* PAGE_WRITECOPY views get private pages, everything else is shared */
+    int cow = (win_prot & 0xFF) == PAGE_WRITECOPY || (win_prot & 0xFF) == PAGE_EXECUTE_WRITECOPY;
+    size_t size = ALIGN_UP(len, PAGE);
+    uintptr_t want = (uintptr_t)*base;
+    if (want & (GRANULARITY - 1)) return STATUS_MAPPED_ALIGNMENT;
+
+    NTSTATUS st = STATUS_SUCCESS;
+    pthread_mutex_lock(&vm_lock);
+    uintptr_t got = reserve(want, size);          /* 64K-aligned hole, then the file on top */
+    if (!got) { st = want ? STATUS_CONFLICTING_ADDRESSES : STATUS_NO_MEMORY; goto out; }
+    if (mmap((void *)got, size, posix, (cow ? MAP_PRIVATE : MAP_SHARED) | MAP_FIXED, fd, (off_t)offset) == MAP_FAILED) {
+        st = wb_errno_to_status(errno);
+        munmap((void *)got, size);
+        goto out;
+    }
+    region *r = region_add(got, size, win_prot, MEM_MAPPED);
+    if (!r) { munmap((void *)got, size); st = STATUS_NO_MEMORY; goto out; }
+    mark(r, got, size, PG_COMMITTED, win_prot);
+    *base = (void *)got;
+out:
+    pthread_mutex_unlock(&vm_lock);
+    return st;
+}
+
+NTSTATUS wb_vm_unmap_view(void *base)
+{
+    pthread_mutex_lock(&vm_lock);
+    /* like Windows, any address inside the view identifies it */
+    long idx = find_region((uintptr_t)base);
+    if (idx < 0 || (regions[idx].type != MEM_MAPPED && regions[idx].type != MEM_IMAGE)) {
+        pthread_mutex_unlock(&vm_lock);
+        return STATUS_NOT_MAPPED_VIEW;
+    }
+    munmap((void *)regions[idx].base, regions[idx].size);
+    region_remove(idx);
+    pthread_mutex_unlock(&vm_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_NtFlushVirtualMemory(HANDLE ProcessHandle, PPVOID BaseAddress, PSIZE_T RegionSize, PIO_STATUS_BLOCK IoStatusBlock)
+{
+    if (ProcessHandle != NtCurrentProcess()) return STATUS_NOT_IMPLEMENTED;
+    if (!BaseAddress || !RegionSize) return STATUS_ACCESS_VIOLATION;
+    uintptr_t addr = ALIGN_DOWN((uintptr_t)*BaseAddress, PAGE);
+
+    pthread_mutex_lock(&vm_lock);
+    long idx = find_region(addr);
+    if (idx < 0 || regions[idx].type != MEM_MAPPED) { pthread_mutex_unlock(&vm_lock); return STATUS_NOT_MAPPED_VIEW; }
+    uintptr_t end = regions[idx].base + regions[idx].size;
+    if (*RegionSize) {
+        uintptr_t e = ALIGN_UP((uintptr_t)*BaseAddress + *RegionSize, PAGE);
+        if (e < end) end = e;
+    }
+    int r = msync((void *)addr, end - addr, MS_SYNC);
+    pthread_mutex_unlock(&vm_lock);
+    if (r != 0) return wb_errno_to_status(errno);
+    *BaseAddress = (PVOID)addr;
+    *RegionSize = end - addr;
+    if (IoStatusBlock) { IoStatusBlock->u.Status = STATUS_SUCCESS; IoStatusBlock->Information = 0; }
+    return STATUS_SUCCESS;
+}

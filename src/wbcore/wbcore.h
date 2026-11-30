@@ -45,6 +45,7 @@ typedef struct {
 struct wb_object {
     wb_obj_type type;
     atomic_int  refs;
+    int32_t     sid;          /* > 0: named object kept by the wbserver (server.h) */
     union {
         struct {
             int   fd;
@@ -58,11 +59,21 @@ struct wb_object {
             char **names;
             size_t nnames, pos;
             WCHAR *mask;
+            /* named pipes (pipe.c) */
+            int    npipe;              /* 1 server end, 2 client end, 3 \??\pipe\ itself */
+            int    msg_type, msg_read, connected;
+            char  *rem;                /* rest of a message longer than the last read */
+            size_t rem_len, rem_off;
         } file;
         struct { int manual; int signaled; } event;
         struct { wb_object *owner; uint32_t recursion; } mutant;
         struct { int32_t count, max; } sem;
-        struct { wb_object *file; } section;   /* SEC_IMAGE only, for now */
+        struct {                               /* section.c */
+            wb_object *file;                   /* SEC_IMAGE: the image file */
+            int      fd;                       /* data section: memfd or file, -1 for images */
+            int64_t  size;
+            ULONG    prot;                     /* maximum page protection of views */
+        } section;
         struct { struct rkey *key; } key;      /* registry.c */
         struct {                               /* process.c */
             int      pid;
@@ -89,6 +100,7 @@ wb_object *wb_handle_ref(HANDLE h, wb_obj_type want, NTSTATUS *st); /* want=0: a
 
 extern pthread_mutex_t wb_disp_lock;
 void wb_disp_wake_all(void);          /* call with wb_disp_lock held */
+extern _Atomic uint32_t wb_disp_gen;  /* bumped by wb_disp_wake_all: futex word for mixed local/shared waits */
 int  wb_timeout_deadline(const LARGE_INTEGER *t, struct timespec *abs_mono); /* 0 = infinite */
 int  wb_disp_wait_until(const struct timespec *abs_mono_or_null); /* returns ETIMEDOUT or 0 */
 
@@ -116,6 +128,12 @@ NTSTATUS wb_errno_to_status(int err);
 
 void     wb_file_destroy(wb_object *o);     /* close fd, delete-on-close, free enumeration */
 
+/* named pipes (pipe.c) */
+int      wb_pipe_is_path(const OBJECT_ATTRIBUTES *oa);
+NTSTATUS wb_pipe_open(PHANDLE out, const OBJECT_ATTRIBUTES *oa, PIO_STATUS_BLOCK iosb);
+NTSTATUS wb_pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *done);
+NTSTATUS wb_pipe_set_info(wb_object *o, const void *info, ULONG len, ULONG cls);
+
 /* ---------------- processes (process.c) ---------------- */
 
 /* Startup data handed to a child process by its creator. */
@@ -136,6 +154,18 @@ NTSTATUS wb_resume_remote(wb_object *thread);
 
 void wb_registry_save(void);                /* write dirty hives (process exit, NtFlushKey) */
 void wb_key_release(wb_object *o);
+/* the registry engine itself; runs in the wbserver (registry_client.c forwards the Nt*Key services) */
+NTSTATUS wbr_NtCreateKey(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, PUNICODE_STRING, ULONG, PULONG);
+NTSTATUS wbr_NtOpenKeyEx(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG);
+NTSTATUS wbr_NtOpenKey(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES);
+NTSTATUS wbr_NtDeleteKey(HANDLE);
+NTSTATUS wbr_NtSetValueKey(HANDLE, PUNICODE_STRING, ULONG, ULONG, PVOID, ULONG);
+NTSTATUS wbr_NtDeleteValueKey(HANDLE, PUNICODE_STRING);
+NTSTATUS wbr_NtQueryValueKey(HANDLE, PUNICODE_STRING, ULONG, PVOID, ULONG, PULONG);
+NTSTATUS wbr_NtEnumerateValueKey(HANDLE, ULONG, ULONG, PVOID, ULONG, PULONG);
+NTSTATUS wbr_NtQueryKey(HANDLE, ULONG, PVOID, ULONG, PULONG);
+NTSTATUS wbr_NtEnumerateKey(HANDLE, ULONG, ULONG, PVOID, ULONG, PULONG);
+NTSTATUS wbr_NtFlushKey(HANDLE);
 
 /* ---------------- prefix (prefix.c) ---------------- */
 
@@ -162,6 +192,10 @@ int      wb_utf8_to_utf16(const char *in, WCHAR *out, size_t outsz);
 void     wb_vm_register_image(void *base, size_t size);
 /* Remove an image region registered above; unmaps it. */
 NTSTATUS wb_vm_unmap_image(void *base);
+/* Map a view of a data section (fd) at a 64K-aligned address (*base: hint or 0). */
+NTSTATUS wb_vm_map_view(int fd, uint64_t offset, size_t len, ULONG win_prot, void **base);
+/* Unmap a view or an image mapped at base. */
+NTSTATUS wb_vm_unmap_view(void *base);
 /* mprotect + bookkeeping for a range inside an image or allocation. */
 NTSTATUS wb_vm_protect_range(void *addr, size_t len, ULONG win_prot, ULONG *old);
 int      wb_win_prot_to_posix(ULONG win_prot, int *posix);

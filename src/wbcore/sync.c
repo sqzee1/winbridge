@@ -6,13 +6,23 @@
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
+#define _GNU_SOURCE
 #include "wbcore.h"
+#include "server.h"
+
+#include <limits.h>
+#include <linux/futex.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
 
 pthread_mutex_t wb_disp_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t disp_cond;
+_Atomic uint32_t wb_disp_gen;
+static atomic_int futex_waiters;   /* threads in a mixed wait (futex on wb_disp_gen) */
 static pthread_once_t disp_once = PTHREAD_ONCE_INIT;
 
 #define WIN_EPOCH_DIFF_100NS 116444736000000000LL  /* 1601-01-01 -> 1970-01-01 */
@@ -31,6 +41,9 @@ void wb_disp_wake_all(void)
 {
     pthread_once(&disp_once, disp_init);
     pthread_cond_broadcast(&disp_cond);
+    atomic_fetch_add(&wb_disp_gen, 1);
+    if (atomic_load(&futex_waiters))
+        syscall(SYS_futex, &wb_disp_gen, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
 }
 
 static void ts_add_100ns(struct timespec *ts, int64_t units)
@@ -105,7 +118,7 @@ static int waitable(wb_object *o)
            o->type == WB_OBJ_SEMAPHORE || o->type == WB_OBJ_THREAD || o->type == WB_OBJ_PROCESS;
 }
 
-static NTSTATUS wait_objects(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
+static NTSTATUS wait_local(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
 {
     struct timespec deadline;
     int has_deadline = wb_timeout_deadline(timeout, &deadline);
@@ -137,6 +150,123 @@ static NTSTATUS wait_objects(wb_object **objs, ULONG n, int wait_all, const LARG
     }
     pthread_mutex_unlock(&wb_disp_lock);
     return st;
+}
+
+/* ---- waits that include named (wbserver) objects ----
+ *
+ * Each round, with the dispatcher lock held: check the local objects, then
+ * let the server try the shared ones atomically (WBS_TRY_WAIT). Nothing
+ * signaled: sleep with futex_waitv on wb_disp_gen and on the generation
+ * word of every shared object, values read before the checks, so a change
+ * after the check makes the sleep return at once.
+ * WaitAll over local + shared objects is atomic for each side but not
+ * across the two (local ones are satisfied right after the server's). */
+
+struct wb_futex_waitv { uint64_t val, uaddr; uint32_t flags, reserved; };
+#define WB_FUTEX2_SIZE_U32 0x02
+#define WB_FUTEX2_PRIVATE  128
+#ifndef SYS_futex_waitv
+#define SYS_futex_waitv 449
+#endif
+
+static int futex_sleep(struct wb_futex_waitv *w, unsigned n, const struct timespec *deadline)
+{
+    static int no_waitv;
+    if (!no_waitv) {
+        long r = syscall(SYS_futex_waitv, w, n, 0, deadline, CLOCK_MONOTONIC);
+        if (r >= 0 || errno != ENOSYS) return r < 0 && errno == ETIMEDOUT ? ETIMEDOUT : 0;
+        no_waitv = 1;                     /* kernel < 5.16: poll every 5 ms */
+    }
+    struct timespec now, step = { 0, 5 * 1000 * 1000 };
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (deadline && (now.tv_sec > deadline->tv_sec ||
+                     (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec)))
+        return ETIMEDOUT;
+    syscall(SYS_futex, (void *)(uintptr_t)w[0].uaddr, FUTEX_WAIT_PRIVATE, (uint32_t)w[0].val, &step, NULL, 0);
+    return 0;
+}
+
+static uint32_t cur_tid(void)
+{
+    return wb_cur_thread ? wb_cur_thread->u.thread.tid : 0;
+}
+
+static NTSTATUS server_try(wb_object **objs, const ULONG *idx, ULONG k, int wait_all, ULONG *hit, int *abandoned)
+{
+    wbs_req rq;
+    wbs_rsp rs;
+    memset(&rq, 0, sizeof rq);
+    rq.op = WBS_TRY_WAIT;
+    rq.flags = wait_all ? WBS_F_WAIT_ALL : 0;
+    rq.tid = cur_tid();
+    rq.n = k;
+    for (ULONG j = 0; j < k; j++) rq.ids[j] = objs[idx[j]]->sid;
+    NTSTATUS st = wbs_call(&rq, -1, &rs, NULL);
+    if (!NT_SUCCESS(st)) return st;
+    if (rs.index < 0) return STATUS_TIMEOUT;
+    *hit = idx[rs.index];
+    *abandoned = rs.abandoned != 0;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
+{
+    struct timespec deadline;
+    int has_deadline = wb_timeout_deadline(timeout, &deadline);
+    struct wb_futex_waitv w[MAX_WAIT_OBJECTS + 1];
+    ULONG shared[MAX_WAIT_OBJECTS], ns = 0;
+    for (ULONG i = 0; i < n; i++) if (objs[i]->sid > 0) shared[ns++] = i;
+
+    atomic_fetch_add(&futex_waiters, 1);
+    NTSTATUS st;
+    for (;;) {
+        pthread_mutex_lock(&wb_disp_lock);
+        w[0] = (struct wb_futex_waitv){ atomic_load(&wb_disp_gen), (uintptr_t)&wb_disp_gen,
+                                        WB_FUTEX2_SIZE_U32 | WB_FUTEX2_PRIVATE, 0 };
+        for (ULONG j = 0; j < ns; j++) {
+            volatile uint32_t *g = wbs_gen(objs[shared[j]]->sid);
+            w[j + 1] = (struct wb_futex_waitv){ __atomic_load_n(g, __ATOMIC_SEQ_CST), (uintptr_t)g, WB_FUTEX2_SIZE_U32, 0 };
+        }
+
+        ULONG hit = 0;
+        int ab = 0;
+        if (wait_all) {
+            ULONG i;
+            for (i = 0; i < n && (objs[i]->sid > 0 || is_signaled(objs[i])); i++) {}
+            st = i < n ? STATUS_TIMEOUT : server_try(objs, shared, ns, 1, &hit, &ab);
+            if (st == STATUS_SUCCESS) {
+                for (i = 0; i < n; i++) if (objs[i]->sid <= 0) satisfy(objs[i]);
+                st = ab ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0;
+            }
+        } else {
+            /* lowest index wins, like Windows: shared objects below the
+             * first signaled local one go to the server first */
+            ULONG first_local;
+            for (first_local = 0; first_local < n &&
+                 (objs[first_local]->sid > 0 || !is_signaled(objs[first_local])); first_local++) {}
+            ULONG k = 0;
+            while (k < ns && shared[k] < first_local) k++;
+            st = k ? server_try(objs, shared, k, 0, &hit, &ab) : STATUS_TIMEOUT;
+            if (st == STATUS_SUCCESS) {
+                st = (ab ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0) + (NTSTATUS)hit;
+            } else if (st == STATUS_TIMEOUT && first_local < n) {
+                satisfy(objs[first_local]);
+                st = STATUS_WAIT_0 + (NTSTATUS)first_local;
+            }
+        }
+        pthread_mutex_unlock(&wb_disp_lock);
+        if (st != STATUS_TIMEOUT) break;
+        if (futex_sleep(w, ns + 1, has_deadline ? &deadline : NULL) == ETIMEDOUT) { st = STATUS_TIMEOUT; break; }
+    }
+    atomic_fetch_sub(&futex_waiters, 1);
+    return st;
+}
+
+static NTSTATUS wait_objects(wb_object **objs, ULONG n, int wait_all, const LARGE_INTEGER *timeout)
+{
+    for (ULONG i = 0; i < n; i++)
+        if (objs[i]->sid > 0) return wait_mixed(objs, n, wait_all, timeout);
+    return wait_local(objs, n, wait_all, timeout);
 }
 
 NTSTATUS wb_NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
@@ -186,6 +316,56 @@ static int named(const OBJECT_ATTRIBUTES *oa)
     return oa && oa->ObjectName && oa->ObjectName->Length;
 }
 
+/* ---- named objects: kept by the wbserver ---- */
+
+/* create (open=0) or open a named object; returns the server status,
+ * STATUS_OBJECT_NAME_EXISTS included */
+static NTSTATUS named_object(int open, uint32_t wtype, wb_obj_type otype, const OBJECT_ATTRIBUTES *oa,
+                             int64_t a, int64_t b, PHANDLE out)
+{
+    wbs_req rq;
+    wbs_rsp rs;
+    memset(&rq, 0, sizeof rq);
+    rq.op = open ? WBS_OPEN : WBS_CREATE;
+    rq.type = wtype;
+    rq.tid = cur_tid();
+    rq.a = a;
+    rq.b = b;
+    if (oa->Attributes & OBJ_OPENIF) rq.flags |= WBS_F_OPEN_IF;
+    NTSTATUS st = wbs_name_from_oa(oa, rq.name, &rq.name_len);
+    if (!NT_SUCCESS(st)) return st;
+    st = wbs_call(&rq, -1, &rs, NULL);
+    if (!NT_SUCCESS(st)) return st;
+
+    wb_object *o = wb_obj_new(otype);
+    if (!o) { wbs_close(rs.id); return STATUS_NO_MEMORY; }
+    o->sid = rs.id;
+    NTSTATUS hs = create_and_publish(o, out);      /* failure: the release closes the id */
+    return NT_SUCCESS(hs) ? st : hs;
+}
+
+/* simple request on a shared object (ids[0] = sid) */
+static NTSTATUS shared_op(wb_object *o, uint32_t op, int64_t a, LONG *value)
+{
+    wbs_req rq;
+    wbs_rsp rs;
+    memset(&rq, 0, sizeof rq);
+    rq.op = op;
+    rq.tid = cur_tid();
+    rq.a = a;
+    rq.ids[0] = o->sid;
+    NTSTATUS st = wbs_call(&rq, -1, &rs, NULL);
+    if (NT_SUCCESS(st) && value) *value = (LONG)rs.value;
+    return st;
+}
+
+static NTSTATUS open_named(uint32_t wtype, wb_obj_type otype, PHANDLE h, POBJECT_ATTRIBUTES oa)
+{
+    if (!h) return STATUS_ACCESS_VIOLATION;
+    if (!named(oa)) return STATUS_OBJECT_NAME_INVALID;
+    return named_object(1, wtype, otype, oa, 0, 0, h);
+}
+
 /* ---- events ---- */
 
 NTSTATUS wb_NtCreateEvent(PHANDLE EventHandle, ACCESS_MASK DesiredAccess,
@@ -193,8 +373,10 @@ NTSTATUS wb_NtCreateEvent(PHANDLE EventHandle, ACCESS_MASK DesiredAccess,
 {
     (void)DesiredAccess;
     if (!EventHandle) return STATUS_ACCESS_VIOLATION;
-    if (named(ObjectAttributes)) return STATUS_NOT_IMPLEMENTED; /* named objects: wbserver, phase 6 */
     if (EventType != NotificationEvent && EventType != SynchronizationEvent) return STATUS_INVALID_PARAMETER;
+    if (named(ObjectAttributes))
+        return named_object(0, WBS_EVENT, WB_OBJ_EVENT, ObjectAttributes,
+                            EventType == NotificationEvent, InitialState != 0, EventHandle);
 
     wb_object *o = wb_obj_new(WB_OBJ_EVENT);
     if (!o) return STATUS_NO_MEMORY;
@@ -203,22 +385,35 @@ NTSTATUS wb_NtCreateEvent(PHANDLE EventHandle, ACCESS_MASK DesiredAccess,
     return create_and_publish(o, EventHandle);
 }
 
-static NTSTATUS event_set_state(HANDLE h, int state, PLONG prev)
+NTSTATUS wb_NtOpenEvent(PHANDLE EventHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
+{
+    (void)DesiredAccess;
+    return open_named(WBS_EVENT, WB_OBJ_EVENT, EventHandle, ObjectAttributes);
+}
+
+static NTSTATUS event_set_state(HANDLE h, uint32_t op, PLONG prev)
 {
     NTSTATUS st;
     wb_object *o = wb_handle_ref(h, WB_OBJ_EVENT, &st);
     if (!o) return st;
+    if (o->sid > 0) {
+        st = shared_op(o, op, 0, prev);
+        wb_obj_release(o);
+        return st;
+    }
     pthread_mutex_lock(&wb_disp_lock);
     if (prev) *prev = o->u.event.signaled;
-    o->u.event.signaled = state;
-    if (state) wb_disp_wake_all();
+    /* PulseEvent: waiters wake and re-check; best effort, as Windows documents it */
+    o->u.event.signaled = op == WBS_EVENT_SET;
+    if (op != WBS_EVENT_RESET) wb_disp_wake_all();
     pthread_mutex_unlock(&wb_disp_lock);
     wb_obj_release(o);
     return STATUS_SUCCESS;
 }
 
-NTSTATUS wb_NtSetEvent(HANDLE EventHandle, PLONG PreviousState)   { return event_set_state(EventHandle, 1, PreviousState); }
-NTSTATUS wb_NtResetEvent(HANDLE EventHandle, PLONG PreviousState) { return event_set_state(EventHandle, 0, PreviousState); }
+NTSTATUS wb_NtSetEvent(HANDLE EventHandle, PLONG PreviousState)   { return event_set_state(EventHandle, WBS_EVENT_SET, PreviousState); }
+NTSTATUS wb_NtResetEvent(HANDLE EventHandle, PLONG PreviousState) { return event_set_state(EventHandle, WBS_EVENT_RESET, PreviousState); }
+NTSTATUS wb_NtPulseEvent(HANDLE EventHandle, PLONG PreviousState) { return event_set_state(EventHandle, WBS_EVENT_PULSE, PreviousState); }
 
 /* ---- mutants ---- */
 
@@ -227,7 +422,8 @@ NTSTATUS wb_NtCreateMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess,
 {
     (void)DesiredAccess;
     if (!MutantHandle) return STATUS_ACCESS_VIOLATION;
-    if (named(ObjectAttributes)) return STATUS_NOT_IMPLEMENTED;
+    if (named(ObjectAttributes))
+        return named_object(0, WBS_MUTANT, WB_OBJ_MUTANT, ObjectAttributes, InitialOwner != 0, 0, MutantHandle);
     wb_object *o = wb_obj_new(WB_OBJ_MUTANT);
     if (!o) return STATUS_NO_MEMORY;
     if (InitialOwner) {
@@ -237,11 +433,22 @@ NTSTATUS wb_NtCreateMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess,
     return create_and_publish(o, MutantHandle);
 }
 
+NTSTATUS wb_NtOpenMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
+{
+    (void)DesiredAccess;
+    return open_named(WBS_MUTANT, WB_OBJ_MUTANT, MutantHandle, ObjectAttributes);
+}
+
 NTSTATUS wb_NtReleaseMutant(HANDLE MutantHandle, PLONG PreviousCount)
 {
     NTSTATUS st;
     wb_object *o = wb_handle_ref(MutantHandle, WB_OBJ_MUTANT, &st);
     if (!o) return st;
+    if (o->sid > 0) {
+        st = shared_op(o, WBS_MUTANT_RELEASE, 0, PreviousCount);
+        wb_obj_release(o);
+        return st;
+    }
     pthread_mutex_lock(&wb_disp_lock);
     if (o->u.mutant.owner != wb_cur_thread) {
         st = STATUS_MUTANT_NOT_OWNED;
@@ -266,13 +473,21 @@ NTSTATUS wb_NtCreateSemaphore(PHANDLE SemaphoreHandle, ACCESS_MASK DesiredAccess
 {
     (void)DesiredAccess;
     if (!SemaphoreHandle) return STATUS_ACCESS_VIOLATION;
-    if (named(ObjectAttributes)) return STATUS_NOT_IMPLEMENTED;
     if (MaximumCount <= 0 || InitialCount < 0 || InitialCount > MaximumCount) return STATUS_INVALID_PARAMETER;
+    if (named(ObjectAttributes))
+        return named_object(0, WBS_SEMAPHORE, WB_OBJ_SEMAPHORE, ObjectAttributes, InitialCount, MaximumCount,
+                            SemaphoreHandle);
     wb_object *o = wb_obj_new(WB_OBJ_SEMAPHORE);
     if (!o) return STATUS_NO_MEMORY;
     o->u.sem.count = InitialCount;
     o->u.sem.max = MaximumCount;
     return create_and_publish(o, SemaphoreHandle);
+}
+
+NTSTATUS wb_NtOpenSemaphore(PHANDLE SemaphoreHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
+{
+    (void)DesiredAccess;
+    return open_named(WBS_SEMAPHORE, WB_OBJ_SEMAPHORE, SemaphoreHandle, ObjectAttributes);
 }
 
 NTSTATUS wb_NtReleaseSemaphore(HANDLE SemaphoreHandle, LONG ReleaseCount, PLONG PreviousCount)
@@ -281,6 +496,11 @@ NTSTATUS wb_NtReleaseSemaphore(HANDLE SemaphoreHandle, LONG ReleaseCount, PLONG 
     NTSTATUS st;
     wb_object *o = wb_handle_ref(SemaphoreHandle, WB_OBJ_SEMAPHORE, &st);
     if (!o) return st;
+    if (o->sid > 0) {
+        st = shared_op(o, WBS_SEM_RELEASE, ReleaseCount, PreviousCount);
+        wb_obj_release(o);
+        return st;
+    }
     pthread_mutex_lock(&wb_disp_lock);
     if ((int64_t)o->u.sem.count + ReleaseCount > o->u.sem.max) {
         st = STATUS_SEMAPHORE_LIMIT_EXCEEDED;
@@ -296,8 +516,9 @@ NTSTATUS wb_NtReleaseSemaphore(HANDLE SemaphoreHandle, LONG ReleaseCount, PLONG 
 }
 
 /* Called with the dispatcher lock held when a thread exits.
- * TODO(phase 4): mark owned mutants abandoned (STATUS_ABANDONED_WAIT_0);
- * needs a per-thread owned-mutant list. */
+ * TODO: mark owned mutants abandoned (STATUS_ABANDONED_WAIT_0); needs a
+ * per-thread owned-mutant list. Named mutants are abandoned by the
+ * wbserver when the whole process goes away. */
 void wb_thread_on_exit_locked(wb_object *t)
 {
     (void)t;

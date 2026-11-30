@@ -55,5 +55,5 @@ Ainda não suportados: `for /f`, o `^` além do próximo caractere, `start`, `as
 
 ## Ainda falta
 
-- Herança de handles arbitrários (só os std passam), `OpenProcess` por PID, job objects e named pipes (`\\.\pipe\…`), que dependem do wbserver (fase 6).
+- Herança de handles arbitrários (só os std passam), `OpenProcess` por PID e job objects. Objetos com nome, registro e named pipes já são compartilhados pelo wbserver ([ipc.md](ipc.md)).
 - `NtTerminateProcess(NULL)` ("todas as threads menos esta") e matar outra thread do mesmo processo.

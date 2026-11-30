@@ -61,19 +61,48 @@ EXPORTS
     TlsSetValue
 
     ; ---- sync ----
+    CallNamedPipeA
+    CallNamedPipeW
     CloseHandle
+    ConnectNamedPipe
+    CreateNamedPipeA
+    CreateNamedPipeW
+    DisconnectNamedPipe
     CreateEventA
     CreateEventExW
+    CreateEventExA
     CreateEventW
+    CreateFileMappingA
+    CreateFileMappingW
+    CreateMutexExW
     CreateMutexA
     CreateMutexW
     CreateSemaphoreA
+    CreateSemaphoreExW
     CreateSemaphoreW
+    FlushViewOfFile
+    MapViewOfFile
+    MapViewOfFileEx
+    OpenEventA
+    OpenEventW
+    OpenFileMappingA
+    OpenFileMappingW
+    OpenMutexA
+    OpenMutexW
+    OpenSemaphoreA
+    OpenSemaphoreW
+    PeekNamedPipe
+    PulseEvent
     ReleaseMutex
     ReleaseSemaphore
     ResetEvent
     SetEvent
+    SetNamedPipeHandleState
+    TransactNamedPipe
+    UnmapViewOfFile
     WaitForMultipleObjects
+    WaitNamedPipeA
+    WaitNamedPipeW
     WaitForMultipleObjectsEx
     WaitForSingleObject
     WaitForSingleObjectEx

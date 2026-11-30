@@ -5,8 +5,14 @@
  *
  * Names keep their case and compare case-insensitively. Subkeys are kept
  * sorted (enumeration order, as Windows), values in creation order. Hives
- * load on first use and are written back on NtFlushKey and at process exit
+ * load on first use and are written back on NtFlushKey, when a client
+ * process disconnects and when the server exits
  * (temp file + rename). Volatile keys are never written.
+ *
+ * This engine runs only inside the wbserver: the wbr_Nt*Key functions
+ * below work on handles of the server process, and registry_client.c
+ * forwards every process's Nt*Key services to them, so all processes of
+ * the prefix see one registry.
  *
  * File format (text, one key per [section]):
  *   WINBRIDGE REGISTRY 1
@@ -17,7 +23,7 @@
  *   "Blob"=hex(3):01,02,ff
  *
  * Not yet: security descriptors, symbolic links, change notifications,
- * multiple processes writing at once (wbserver, phase 6).
+ * transactions.
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -602,7 +608,7 @@ static NTSTATUS walk(const OBJECT_ATTRIBUTES *oa, rkey **found, rkey **parent, c
 /* ------------------------------------------------------------------ */
 /* services                                                            */
 
-NTSTATUS wb_NtCreateKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
+NTSTATUS wbr_NtCreateKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                         ULONG TitleIndex, PUNICODE_STRING Class, ULONG CreateOptions, PULONG Disposition)
 {
     (void)DesiredAccess; (void)TitleIndex;
@@ -631,7 +637,7 @@ NTSTATUS wb_NtCreateKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_AT
     return st;
 }
 
-NTSTATUS wb_NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions)
+NTSTATUS wbr_NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes, ULONG OpenOptions)
 {
     (void)DesiredAccess; (void)OpenOptions;
     if (!KeyHandle) return STATUS_ACCESS_VIOLATION;
@@ -644,12 +650,12 @@ NTSTATUS wb_NtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_AT
     return st;
 }
 
-NTSTATUS wb_NtOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
+NTSTATUS wbr_NtOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
 {
-    return wb_NtOpenKeyEx(KeyHandle, DesiredAccess, ObjectAttributes, 0);
+    return wbr_NtOpenKeyEx(KeyHandle, DesiredAccess, ObjectAttributes, 0);
 }
 
-NTSTATUS wb_NtDeleteKey(HANDLE KeyHandle)
+NTSTATUS wbr_NtDeleteKey(HANDLE KeyHandle)
 {
     pthread_mutex_lock(&reg_lock);
     rkey *k = NULL;
@@ -671,7 +677,7 @@ NTSTATUS wb_NtDeleteKey(HANDLE KeyHandle)
     return st;
 }
 
-NTSTATUS wb_NtSetValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG TitleIndex, ULONG Type,
+NTSTATUS wbr_NtSetValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG TitleIndex, ULONG Type,
                           PVOID Data, ULONG DataSize)
 {
     (void)TitleIndex;
@@ -686,7 +692,7 @@ NTSTATUS wb_NtSetValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG Tit
     return st;
 }
 
-NTSTATUS wb_NtDeleteValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName)
+NTSTATUS wbr_NtDeleteValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName)
 {
     size_t n = ValueName ? ValueName->Length / 2 : 0;
     pthread_mutex_lock(&reg_lock);
@@ -744,7 +750,7 @@ static NTSTATUS value_info(const rvalue *v, ULONG cls, PVOID out, ULONG len, PUL
     }
 }
 
-NTSTATUS wb_NtQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG KeyValueInformationClass,
+NTSTATUS wbr_NtQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG KeyValueInformationClass,
                             PVOID KeyValueInformation, ULONG Length, PULONG ResultLength)
 {
     size_t n = ValueName ? ValueName->Length / 2 : 0;
@@ -760,7 +766,7 @@ NTSTATUS wb_NtQueryValueKey(HANDLE KeyHandle, PUNICODE_STRING ValueName, ULONG K
     return st;
 }
 
-NTSTATUS wb_NtEnumerateValueKey(HANDLE KeyHandle, ULONG Index, ULONG KeyValueInformationClass,
+NTSTATUS wbr_NtEnumerateValueKey(HANDLE KeyHandle, ULONG Index, ULONG KeyValueInformationClass,
                                 PVOID KeyValueInformation, ULONG Length, PULONG ResultLength)
 {
     pthread_mutex_lock(&reg_lock);
@@ -833,7 +839,7 @@ static NTSTATUS key_info(const rkey *k, ULONG cls, PVOID out, ULONG len, PULONG 
     }
 }
 
-NTSTATUS wb_NtQueryKey(HANDLE KeyHandle, ULONG KeyInformationClass, PVOID KeyInformation, ULONG Length, PULONG ResultLength)
+NTSTATUS wbr_NtQueryKey(HANDLE KeyHandle, ULONG KeyInformationClass, PVOID KeyInformation, ULONG Length, PULONG ResultLength)
 {
     pthread_mutex_lock(&reg_lock);
     rkey *k = NULL;
@@ -843,7 +849,7 @@ NTSTATUS wb_NtQueryKey(HANDLE KeyHandle, ULONG KeyInformationClass, PVOID KeyInf
     return st;
 }
 
-NTSTATUS wb_NtEnumerateKey(HANDLE KeyHandle, ULONG Index, ULONG KeyInformationClass, PVOID KeyInformation,
+NTSTATUS wbr_NtEnumerateKey(HANDLE KeyHandle, ULONG Index, ULONG KeyInformationClass, PVOID KeyInformation,
                            ULONG Length, PULONG ResultLength)
 {
     pthread_mutex_lock(&reg_lock);
@@ -856,7 +862,7 @@ NTSTATUS wb_NtEnumerateKey(HANDLE KeyHandle, ULONG Index, ULONG KeyInformationCl
     return st;
 }
 
-NTSTATUS wb_NtFlushKey(HANDLE KeyHandle)
+NTSTATUS wbr_NtFlushKey(HANDLE KeyHandle)
 {
     rkey *k = NULL;
     pthread_mutex_lock(&reg_lock);

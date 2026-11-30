@@ -13,7 +13,7 @@ O registro vive no host (`src/wbcore/registry.c`), no papel do configuration man
 - Os nomes guardam a grafia, mas a comparação ignora maiúsculas e minúsculas.
 - Subchaves são enumeradas em ordem; valores, na ordem de criação.
 - As chaves voláteis (`REG_OPTION_VOLATILE`) nunca vão para o disco.
-- Os hives são carregados no primeiro acesso e gravados no `RegFlushKey` e na saída do processo, com arquivo temporário e `rename`.
+- O registro mora no **wbserver** ([ipc.md](ipc.md)): todos os processos do prefixo veem as mesmas chaves na hora, sem precisar de flush, e só o servidor grava os arquivos. Os hives são carregados no primeiro acesso e gravados no `RegFlushKey`, quando um processo cliente termina e quando o servidor encerra, com arquivo temporário e `rename`.
 
 ## Formato do arquivo
 
@@ -46,6 +46,5 @@ Tipos: `sz`, `expand`, `dword`, `qword` e `hex(tipo)` para o resto (binário, mu
 
 ## Ainda falta
 
-- Vários processos escrevendo ao mesmo tempo: o último que salva vence, até o wbserver (fase 6) centralizar o registro.
 - Descritores de segurança, links simbólicos, `RegNotifyChangeKeyValue`, a visão `Wow6432Node` (32 bits) e a mescla `HKCU\Software\Classes` + `HKLM` em `HKEY_CLASSES_ROOT`.
 - O resto do `advapi32` (tokens, segurança, criptografia, serviços) entra conforme os apps-alvo pedirem.

@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "wbcore.h"
+#include "server.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,10 @@ void wb_obj_ref(wb_object *o)
 void wb_obj_release(wb_object *o)
 {
     if (!o || atomic_fetch_sub(&o->refs, 1) != 1) return;
+    if (o->sid > 0) {                       /* object kept by the wbserver */
+        if (o->type == WB_OBJ_KEY) wbs_reg_close(o->sid);
+        else wbs_close(o->sid);
+    }
     switch (o->type) {
     case WB_OBJ_FILE:
         wb_file_destroy(o);
@@ -44,7 +49,8 @@ void wb_obj_release(wb_object *o)
         if (o->u.process.resume_fd >= 0) close(o->u.process.resume_fd);   /* never resumed: dies with EOF */
         break;
     case WB_OBJ_SECTION:
-        wb_obj_release(o->u.section.file);
+        if (o->u.section.file) wb_obj_release(o->u.section.file);
+        if (o->u.section.fd >= 0) close(o->u.section.fd);
         break;
     case WB_OBJ_KEY:
         wb_key_release(o);

@@ -2,7 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 5 concluída (sistema de arquivos, registro, processos, cmd.exe)
+## Estado: fase 6 concluída (wbserver: objetos com nome, file mappings, registro compartilhado, named pipes)
+
+**wbserver:** eventos, mutexes, semáforos e file mappings com nome são compartilhados entre os processos do mesmo prefixo, como no Windows. O registro também mora nele: todos os processos veem as mesmas chaves na hora, e só o servidor grava os hives. Os **named pipes** (`\\.\pipe\nome`, de bytes e de mensagens) ligam os processos por socketpair, com `ConnectNamedPipe`, `WaitNamedPipe`, `PeekNamedPipe` e `TransactNamedPipe`. O servidor é o próprio `winbridge --server`: sobe sozinho no primeiro uso e encerra quando ninguém mais o usa. Um mutex deixado por um processo morto volta como `WAIT_ABANDONED`. `CreateFileMapping`/`MapViewOfFile` funcionam com memória anônima ou arquivo, com e sem nome. Detalhes em [docs/ipc.md](docs/ipc.md).
+
+### Fase 5: sistema de arquivos, registro, processos, cmd.exe
 
 **Processos:** `CreateProcess` cria um processo Linux de verdade, com outro `winbridge` rodando o exe filho. Há pipes, código de saída de 32 bits, `CREATE_SUSPENDED`, `TerminateProcess`, `system`/`_popen`, e um **`cmd.exe` próprio** que roda scripts `.bat` (variáveis, `if`, `for`, `call`, `goto`, pipes, redirecionamento). Detalhes em [docs/processes.md](docs/processes.md).
 
@@ -35,8 +39,9 @@ Programas C e C++ comuns, compilados com o toolchain mingw-w64 normal, rodam: `p
 
 ```sh
 sudo apt install build-essential gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 python3
-make test              # 10 testes (normal e relocado) + scripts .bat no cmd.exe, saída comparada byte a byte com tests/expected/
+make test              # 12 testes (normal e relocado) + scripts .bat no cmd.exe, saída comparada byte a byte com tests/expected/
 sh tools/stress-cmd.sh 8                          # o script .bat repetido
+sh tools/stress.sh 15 build/tests/ipc_basic.exe   # dois processos + wbserver, repetido
 build/winbridge build/lib/x86_64-windows/cmd.exe  # prompt interativo do cmd.exe
 sh tools/pe-imports.sh programa.exe               # o que um exe precisa das DLLs do WinBridge
 sh tools/stress.sh 30 build/tests/ldr_basic.exe   # repete para caçar race
@@ -51,7 +56,7 @@ spec/ntsvc.spec            fonte única dos serviços NT (ids estáveis)
 tools/gen_ntsvc.py         gera stubs ntdll, .def, tabela do host, wbntapi.h
 include/wb/                tipos NT/Win32, estruturas PE e do loader, compartilhados
 src/loader/image.c         mapeamento de imagem PE (lado "kernel")
-src/wbcore/                gate, dispatcher, objetos, sync, threads, memória, arquivos, sections, caminhos, TEB/PEB
+src/wbcore/                gate, dispatcher, objetos, sync, threads, memória, arquivos, sections, caminhos, TEB/PEB, wbserver
 dlls/ntdll/                ntdll.dll (PE): loader, heap, critical sections, rtl
 dlls/kernel32/             kernel32.dll (PE)
 dlls/msvcrt/               msvcrt.dll (PE): CRT do Windows clássico

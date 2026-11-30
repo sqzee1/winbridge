@@ -91,6 +91,7 @@ void wb_file_destroy(wb_object *o)
     }
     free_listing(o);
     free(o->u.file.mask);
+    free(o->u.file.rem);
     free(o->u.file.path);
 }
 
@@ -178,6 +179,7 @@ static NTSTATUS create_file(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES 
 {
     if (!out || !iosb) return STATUS_ACCESS_VIOLATION;
     if (disposition > FILE_OVERWRITE_IF) return STATUS_INVALID_PARAMETER;
+    if (wb_pipe_is_path(oa)) return wb_pipe_open(out, oa, iosb);    /* \??\pipe\name */
     char path[PATH_MAX];
     NTSTATUS st = wb_nt_path_to_unix(oa, path, sizeof path);
     if (!NT_SUCCESS(st)) return st;
@@ -292,6 +294,15 @@ static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PIO_STATUS_BLOCK iosb
     wb_object *o = wb_handle_ref(h, WB_OBJ_FILE, &st);
     if (!o) return st;
     if (o->u.file.is_dir) { wb_obj_release(o); return STATUS_INVALID_DEVICE_REQUEST; }
+    if (o->u.file.npipe) {                            /* named pipe: pipe.c */
+        size_t got = 0;
+        st = wb_pipe_io(o, buf, len, is_write, &got);
+        wb_obj_release(o);
+        iosb->u.Status = st;
+        iosb->Information = got;
+        if (event && NT_SUCCESS(st)) wb_NtSetEvent(event, NULL);
+        return st;
+    }
 
     int fd = o->u.file.fd;
     int pos = off && off->QuadPart >= 0;
@@ -492,6 +503,9 @@ NTSTATUS wb_NtSetInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlo
     st = STATUS_SUCCESS;
 
     switch (FileInformationClass) {
+    case 23:                                          /* FilePipeInformation */
+        st = wb_pipe_set_info(o, FileInformation, Length, FileInformationClass);
+        break;
     case FilePositionInformation:
         if (Length < 8) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
         if (*(int64_t *)FileInformation < 0) { st = STATUS_INVALID_PARAMETER; break; }

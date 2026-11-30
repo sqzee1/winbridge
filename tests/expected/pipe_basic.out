@@ -1,0 +1,34 @@
+pipe_basic: named pipes and the shared registry
+PASS  RegCreateKeyEx
+PASS  start the registry child
+PASS  the child read the parent's value (no flush needed)
+PASS  the parent sees the child's value
+PASS  CreateNamedPipe (message)
+PASS  past the instance limit: ERROR_PIPE_BUSY
+PASS  CreateNamedPipe (byte)
+PASS  FILE_FLAG_FIRST_PIPE_INSTANCE on a used name: ERROR_ACCESS_DENIED
+PASS  GetFileType: FILE_TYPE_PIPE
+PASS  open a missing pipe: ERROR_FILE_NOT_FOUND
+PASS  WaitNamedPipe on a missing pipe: ERROR_FILE_NOT_FOUND
+PASS  read before a client: ERROR_PIPE_LISTENING
+PASS  WaitNamedPipe: an instance is free
+PASS  CreateFile on the pipe (names are case insensitive)
+PASS  ConnectNamedPipe after the client: ERROR_PIPE_CONNECTED
+PASS  second client: ERROR_PIPE_BUSY
+PASS  SetNamedPipeHandleState(message)
+PASS  short read of a message: ERROR_MORE_DATA
+PASS  the rest of the message
+PASS  PeekNamedPipe
+PASS  message boundaries kept
+PASS  client to server
+PASS  client closed: ERROR_BROKEN_PIPE
+PASS  DisconnectNamedPipe
+PASS  open the byte pipe
+PASS  byte pipe: a stream
+PASS  message read mode on a byte pipe: ERROR_INVALID_PARAMETER
+PASS  start the pipe child
+PASS  ConnectNamedPipe waits for the child
+PASS  message from the child
+PASS  the child got the reply
+PASS  the name goes away with its last instance
+pipe_basic: all passed

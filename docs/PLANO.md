@@ -124,7 +124,7 @@ O que já ajuda nesse caminho sem violar nada: tudo que é genérico (D3D11 via 
 │  (VAD) · threads/TEB · sync (futex) · I/O (epoll/io_uring) ·    │
 │  sinais→exceções · filesystem C:\ · registro                    │
 ├─────────────────────────────────────────────────────────────────┤
-│  wbserver (processo separado, fase posterior)                   │  objetos entre processos:
+│  wbserver (processo separado, sob demanda, fase 6)              │  objetos entre processos:
 │  eventos/mutex com nome, janelas, clipboard, registro global    │  memfd + futex
 ├─────────────────────────────────────────────────────────────────┤
 │  Linux: syscalls, mmap, futex, epoll, memfd, Wayland, Vulkan,   │
@@ -217,7 +217,7 @@ Cada fase termina com **critérios de saída mensuráveis** e uma versão public
 | 3 | 0.3 | **Loader PE no ntdll** ✅: `LdrLoadDll`, exports, forwarders, TLS estático e callbacks, `kernel32` PE (`kernelbase` adiado: só separar quando algum app exigir) | Exe com DLL própria (`LoadLibrary`/`GetProcAddress`) roda ✅ (`tests/ldr_basic.c`: 42 checks com saída de referência, normal e relocado, 20/20 execuções) |
 | 4 | 0.4 | **Exceções + CRT** ✅: sinais→SEH, unwinder `.pdata`, `RtlUnwindEx`, `__C_specific_handler`, `PAGE_GUARD`, `msvcrt` próprio (`ucrtbase` próprio adiado: o Studio traz o dele) | Nível 3 ✅: `printf` com saída idêntica ao msvcrt, C++ `throw`/`catch` do g++, SEH no formato MSVC (tabelas escritas em ASM). O `__CxxFrameHandler` do MSVC só será validado com o Roblox Studio (não há toolchain MSVC no Linux) |
 | 5 | 0.5 | **Sistema** ✅, em 3 partes: **5a** ✅ prefixo, drives, arquivos e diretórios, ambiente, hora (`KUSER_SHARED_DATA`), console, CRT de arquivos · **5b** ✅ registro (`system.reg`/`user.reg`), `advapi32` (`Reg*`, `GetUserName`), versão do Windows (`reg_basic`: 40 checks) · **5c** ✅ `CreateProcess` (filho = outro processo Linux), pipes, `DuplicateHandle`, `system`/`_popen`, `cmd.exe` próprio (`proc_basic`: 23 checks + `tests/scripts/basic.bat`) | Níveis 4-6 ✅; o `cmd.exe` próprio roda scripts `.bat` com saída idêntica à de referência |
-| 6 | 0.6 | **wbserver**: objetos com nome entre processos | Dois processos sincronizam por `CreateEvent("nome")` |
+| 6 | 0.6 | **wbserver** ✅, em 2 partes: **6a** ✅ servidor sob demanda por prefixo, eventos/mutex/semáforos com nome entre processos (mutex abandonado), seções de memória com e sem nome (`CreateFileMapping`/`MapViewOfFile`, pagefile e arquivo), espera mista local + compartilhada com `futex_waitv` (`ipc_basic`: 49 checks) · **6b** ✅ registro no servidor (todos os processos veem as mesmas chaves, só o servidor grava os hives), named pipes de bytes e de mensagens sobre socketpair (`pipe_basic`: 32 checks); o I/O overlapped dos pipes fica para quando houver APCs | Dois processos sincronizam por `CreateEvent("nome")` ✅ |
 | 7 | 0.7 | **GUI**: `user32`/`gdi32` sobre Wayland, mensagens, input, `uxtheme`/`dwmapi` mínimos, `opengl32` sobre EGL | Nível 7: app Qt 5 de exemplo (com o CRT MSVC dele) abre janela, recebe clique e teclado |
 | 8 | 0.8 | **Pilha do Studio**: Vulkan thunk + DXVK (D3D11/DXGI), ws2_32/iphlpapi/dnsapi, crypt32/bcrypt, COM/WinRT mínimo, áudio (winmm → PipeWire) | Demo D3D11 renderiza; cliente HTTPS de teste conecta |
 | 9 | 0.9 | 🎯 **Roblox Studio** | Studio abre, edita e salva um place local; play-test roda. Login via navegador externo |

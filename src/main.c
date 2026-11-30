@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include "loader/image.h"
 #include "wbcore/wbcore.h"
+#include "wbcore/server.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -52,6 +53,10 @@ static void *map_file(const char *path, int relocate_now)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--server")) {   /* wbserver (started by the first client) */
+        if (wb_prefix_init() < 0) return 1;
+        return wb_server_main();
+    }
     if (argc < 2) {
         fprintf(stderr, "usage: %s program.exe [args]\n", argv[0]);
         return 2;
