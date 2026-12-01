@@ -1,0 +1,16 @@
+; dbghelp.dll exports (WinBridge phase 9a)
+LIBRARY dbghelp.dll
+EXPORTS
+    SymInitialize
+    SymInitializeW
+    SymCleanup
+    SymSetOptions
+    SymGetOptions
+    SymRefreshModuleList
+    SymFunctionTableAccess64
+    SymGetModuleBase64
+    SymGetModuleInfo64
+    SymFromAddr
+    SymGetSymFromAddr64
+    SymGetLineFromAddr64
+    StackWalk64

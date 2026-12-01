@@ -1,0 +1,4 @@
+; powrprof.dll exports (WinBridge phase 9a)
+LIBRARY powrprof.dll
+EXPORTS
+    CallNtPowerInformation

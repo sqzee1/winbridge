@@ -581,3 +581,9 @@ RegOpenKeyExW = advapi32.RegOpenKeyExW
 RegQueryValueExA = advapi32.RegQueryValueExA
 RegQueryValueExW = advapi32.RegQueryValueExW
 SystemFunction036 = advapi32.SystemFunction036
+    ReadProcessMemory
+    WriteProcessMemory
+    VirtualQueryEx
+    Wow64GetThreadContext
+    SetProcessShutdownParameters
+    GetProcessShutdownParameters

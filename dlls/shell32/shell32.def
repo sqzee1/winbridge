@@ -19,3 +19,4 @@ EXPORTS
     ShellExecuteW
     Shell_NotifyIconGetRect
     Shell_NotifyIconW
+    SHGetFolderPathAndSubDirW

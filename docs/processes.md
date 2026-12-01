@@ -30,6 +30,17 @@ WaitForSingleObject / GetExitCodeProcess
 
 Cada thread Windows é uma pthread com TEB próprio em GS (`src/wbcore/thread.c`). O `NtCreateThreadEx` espera a thread nova publicar o id e o TEB (o `CreateThread` devolve o id), e a thread nova espera o criador voltar antes de entrar no `RtlUserThreadStart`. No Windows o criador quase sempre volta primeiro, porque a thread nova ainda passa pelo loader e pelos `DLL_THREAD_ATTACH`; há código que depende disso (o DXVK lê membros que o construtor inicializa depois de criar a thread, [direct3d.md](direct3d.md)). `CREATE_SUSPENDED` segura a thread no mesmo ponto até o `ResumeThread`.
 
+### Controle de threads, APCs, timers e fibers (fase 9a)
+
+- **Suspender e ler contexto** (`src/wbcore/thread_ctl.c`): `SuspendThread` manda um sinal para a pthread alvo quando a contagem sai de 0. Em código PE ela estaciona no handler com o `CONTEXT` salvo; dentro de um serviço, estaciona quando o serviço volta. `GetThreadContext` lê esse contexto; `ResumeThread` acorda a thread por um futex na contagem. `SetThreadContext` em outra thread ainda não existe.
+- **APCs**: cada thread tem uma fila no wbcore (`QueueUserAPC`, `NtQueueApcThread`). Uma espera alertável (`SleepEx`, `WaitFor*Ex`, `MsgWaitForMultipleObjectsEx` com `MWMO_ALERTABLE`) confere a fila **antes** dos objetos, como o Windows (conferido no Windows nativo: evento sinalizado + APC pendente = a APC roda e a espera volta `WAIT_IO_COMPLETION`). O ntdll esvazia a fila no `NtTestAlert`.
+- **Waitable timers** (`src/wbcore/timer.c`): `NtCreateTimer`/`NtSetTimer`/`NtCancelTimer`, prazo absoluto ou relativo, período, notificação ou sincronização, rotina de conclusão entregue como APC à thread que armou o timer.
+- **Fibers** (kernel32 `thread_ext.c`): troca em C com salvamento de `rbx`, `rbp`, `rdi`, `rsi`, `r12–r15` e `xmm6–15`; os campos de pilha do TEB (`0x08`, `0x10`, `0x1478`) e o `FiberData` (`gs:0x20`) trocam junto, para o unwinder e o `__chkstk` enxergarem a pilha da fiber.
+- **Informação do sistema** (`src/wbcore/sysinfo.c`): `SystemProcessInformation` (só o processo atual, com as threads), tempos por CPU de `/proc/stat`, `SystemLogicalProcessorInformation` montado do sysfs (núcleos com SMT, caches, pacotes, um nó NUMA) e memória física de `/proc/meminfo` (classe privada `0x57420001`). Em cima disso: toolhelp (`CreateToolhelp32Snapshot` lista o processo atual e as threads dele), `GlobalMemoryStatusEx`, `GetLogicalProcessorInformation`, `K32GetProcessMemoryInfo`.
+- **Memória de outro processo**: `NtReadVirtualMemory`/`NtWriteVirtualMemory` usam `process_vm_readv`/`writev` (no próprio processo também, para um endereço ruim dar `STATUS_ACCESS_VIOLATION` e não falha de página). `VirtualQueryEx` só responde para o processo atual.
+
+Teste: `thread_ext` (122 linhas, saída gravada no Windows nativo).
+
 ## Pipes e handles
 
 - `CreatePipe` vira `pipe2`. Ler um pipe cujo escritor fechou dá `ERROR_BROKEN_PIPE`, como no Windows. O `msvcrt` trata isso como fim de arquivo.

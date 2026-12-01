@@ -384,6 +384,11 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     char title[512];
     to_utf8(w->text, title, sizeof title);
     int cw = client_w(w), chh = client_h(w);
+    static int debug = -1;
+    if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
+    if (debug && show != was)
+        fprintf(stderr, "winbridge: %s window %#x \"%s\" %dx%d%s style %#x\n", show ? "show" : "hide", h, title,
+                cw, chh, top ? " top-level" : "", w->style);
     void *d = w->drv;
     int state = Cmd == 3 ? WB_STATE_MAXIMIZED : (Cmd == 2 || Cmd == 6 || Cmd == 7 || Cmd == 11) ? WB_STATE_MINIMIZED :
                 (Cmd == 9 || Cmd == 1) && (w->style & (WS_MAXIMIZE | WS_MINIMIZE)) ? WB_STATE_NORMAL : -1;

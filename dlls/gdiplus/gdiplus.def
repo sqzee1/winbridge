@@ -1,0 +1,15 @@
+; gdiplus.dll exports (WinBridge phase 9a)
+LIBRARY gdiplus.dll
+EXPORTS
+    GdiplusStartup
+    GdiplusShutdown
+    GdipCreateFromHDC
+    GdipDeleteGraphics
+    GdipSetSmoothingMode
+    GdipGetSmoothingMode
+    GdipCreatePen1
+    GdipDeletePen
+    GdipDrawLine
+    GdipDrawLineI
+    GdipDrawRectangle
+    GdipDrawRectangleI

@@ -8,3 +8,8 @@ EXPORTS
     SetupDiGetClassDevsW
     SetupDiGetDeviceInterfaceDetailW
     SetupDiOpenDevRegKey
+    CM_Locate_DevNodeA
+    CM_Locate_DevNodeW
+    CM_Get_Parent
+    CM_Get_Device_IDA
+    CM_Get_Device_IDW

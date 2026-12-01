@@ -57,6 +57,9 @@ LookupPrivilegeValueW
 MapGenericMask
 OpenProcessToken
 OpenThreadToken
+ImpersonateNamedPipeClient
+ImpersonateSelf
+RevertToSelf
 SystemFunction036
     AllocateLocallyUniqueId
     RegNotifyChangeKeyValue

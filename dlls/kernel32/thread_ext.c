@@ -714,3 +714,55 @@ K32 BOOL SetSearchPathMode(DWORD flags)
     (void)flags;
     return TRUE;
 }
+
+/* ---------------- other processes' memory ---------------- */
+
+K32 BOOL ReadProcessMemory(HANDLE process, LPCVOID base, LPVOID buf, SIZE_T size, SIZE_T *done)
+{
+    SIZE_T n = 0;
+    NTSTATUS st = NtReadVirtualMemory(process, (PVOID)base, buf, size, &n);
+    if (done) *done = n;
+    return NT_SUCCESS(st) ? TRUE : k32_fail(st);
+}
+
+K32 BOOL WriteProcessMemory(HANDLE process, LPVOID base, LPCVOID buf, SIZE_T size, SIZE_T *done)
+{
+    SIZE_T n = 0;
+    NTSTATUS st = NtWriteVirtualMemory(process, base, (PVOID)buf, size, &n);
+    if (done) *done = n;
+    return NT_SUCCESS(st) ? TRUE : k32_fail(st);
+}
+
+K32 SIZE_T VirtualQueryEx(HANDLE process, LPCVOID addr, PMEMORY_BASIC_INFORMATION info, SIZE_T len)
+{
+    SIZE_T ret = 0;
+    NTSTATUS st = NtQueryVirtualMemory(process, (PVOID)addr, MemoryBasicInformation, info, len, &ret);
+    if (!NT_SUCCESS(st)) { k32_fail(st); return 0; }
+    return ret;
+}
+
+/* no WOW64: every thread is a 64-bit one */
+K32 BOOL Wow64GetThreadContext(HANDLE thread, void *ctx)
+{
+    (void)thread; (void)ctx;
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+}
+
+static DWORD shutdown_level = 0x280, shutdown_flags;
+
+K32 BOOL SetProcessShutdownParameters(DWORD level, DWORD flags)
+{
+    if (level > 0x4FF) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    shutdown_level = level;
+    shutdown_flags = flags;
+    return TRUE;
+}
+
+K32 BOOL GetProcessShutdownParameters(DWORD *level, DWORD *flags)
+{
+    if (!level || !flags) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    *level = shutdown_level;
+    *flags = shutdown_flags;
+    return TRUE;
+}

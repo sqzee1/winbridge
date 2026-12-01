@@ -335,3 +335,27 @@ EXPORT BOOL ShellExecuteExW(SHELLEXECUTEINFOW *info)
 /* the notification area: icons are accepted, there is no tray to show them */
 EXPORT BOOL Shell_NotifyIconW(DWORD msg, void *data) { (void)msg; (void)data; return TRUE; }
 EXPORT HRESULT Shell_NotifyIconGetRect(const void *id, RECT *rect) { (void)id; (void)rect; return E_FAIL; }
+
+/* the folder plus a relative subdirectory; CSIDL_FLAG_CREATE creates each level */
+EXPORT HRESULT SHGetFolderPathAndSubDirW(HWND hwnd, int csidl, HANDLE token, DWORD flags, LPCWSTR sub, LPWSTR path)
+{
+    HRESULT hr = SHGetFolderPathW(hwnd, csidl, token, flags, path);
+    if (hr || !sub || !sub[0]) return hr;
+    size_t n = wcslen(path), m = wcslen(sub);
+    if (sub[0] == '\\' || (m > 1 && sub[1] == ':')) { path[0] = 0; return E_INVALIDARG; }
+    if (n + 1 + m >= MAX_PATH) { path[0] = 0; return HRESULT_FROM_WIN32(206); }   /* ERROR_FILENAME_EXCED_RANGE */
+    if (n && path[n - 1] != '\\') path[n++] = '\\';
+    for (size_t i = 0; i <= m; i++) {
+        WCHAR c = sub[i] == '/' ? '\\' : sub[i];
+        if ((c == '\\' || c == 0) && (csidl & CSIDL_FLAG_CREATE)) {
+            path[n] = 0;
+            if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES && !CreateDirectoryW(path, NULL)) {
+                DWORD e = GetLastError();
+                path[0] = 0;
+                return HRESULT_FROM_WIN32(e);
+            }
+        }
+        path[n++] = c;
+    }
+    return S_OK;
+}

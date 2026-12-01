@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -455,4 +456,42 @@ NTSTATUS wb_NtDuplicateObject(HANDLE SourceProcessHandle, HANDLE SourceHandle, H
         SourceHandle != NtCurrentThread())
         wb_NtClose(SourceHandle);
     return st;
+}
+
+/* ------------------------------------------------------------------ */
+/* NtReadVirtualMemory / NtWriteVirtualMemory                          */
+/* ------------------------------------------------------------------ */
+
+/* process_vm_readv/writev also for the current process: a bad address
+ * gives EFAULT instead of a fault. A partial copy reports what moved. */
+static NTSTATUS vm_copy(HANDLE h, PVOID remote, PVOID local, SIZE_T len, PSIZE_T done, int write)
+{
+    NTSTATUS st;
+    if (done) *done = 0;
+    if (!len) return STATUS_SUCCESS;
+    wb_object *p = process_ref(h, &st);
+    if (!p) return st;
+    pid_t pid = p->u.process.self ? getpid() : p->u.process.pid;
+    int gone = !p->u.process.self && p->u.process.exited;
+    wb_obj_release(p);
+    if (gone) return STATUS_PROCESS_IS_TERMINATING;
+    struct iovec l = { local, len }, r = { remote, len };
+    ssize_t n = write ? process_vm_writev(pid, &l, 1, &r, 1, 0) : process_vm_readv(pid, &l, 1, &r, 1, 0);
+    if (n < 0) {
+        if (errno == EPERM) return STATUS_ACCESS_DENIED;
+        if (errno == ESRCH) return STATUS_PROCESS_IS_TERMINATING;
+        return STATUS_ACCESS_VIOLATION;              /* EFAULT: nothing at that address */
+    }
+    if (done) *done = (SIZE_T)n;
+    return (SIZE_T)n == len ? STATUS_SUCCESS : STATUS_PARTIAL_COPY;
+}
+
+NTSTATUS wb_NtReadVirtualMemory(HANDLE ProcessHandle, PVOID BaseAddress, PVOID Buffer, SIZE_T Size, PSIZE_T Read)
+{
+    return vm_copy(ProcessHandle, BaseAddress, Buffer, Size, Read, 0);
+}
+
+NTSTATUS wb_NtWriteVirtualMemory(HANDLE ProcessHandle, PVOID BaseAddress, PVOID Buffer, SIZE_T Size, PSIZE_T Written)
+{
+    return vm_copy(ProcessHandle, BaseAddress, Buffer, Size, Written, 1);
 }

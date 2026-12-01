@@ -369,3 +369,22 @@ UnregisterTouchWindow
     GetDisplayConfigBufferSizes
     QueryDisplayConfig
     EnumDisplayDevicesA
+    RegisterRawInputDevices
+    GetRegisteredRawInputDevices
+    GetRawInputDeviceList
+    GetRawInputDeviceInfoA
+    GetRawInputDeviceInfoW
+    GetRawInputData
+    GetRawInputBuffer
+    GetCurrentInputMessageSource
+    SetWinEventHook
+    UnhookWinEvent
+    NotifyWinEvent
+    GetShellWindow
+    PrintWindow
+    GetProcessWindowStation
+    GetThreadDesktop
+    OpenInputDesktop
+    CloseDesktop
+    GetUserObjectInformationW
+    GetUserObjectInformationA

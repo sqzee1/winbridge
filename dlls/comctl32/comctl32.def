@@ -1,0 +1,9 @@
+; comctl32.dll exports (WinBridge phase 9a)
+LIBRARY comctl32.dll
+EXPORTS
+    InitCommonControls      @17
+    SetWindowSubclass       @410
+    GetWindowSubclass       @411
+    RemoveWindowSubclass    @412
+    DefSubclassProc         @413
+    InitCommonControlsEx

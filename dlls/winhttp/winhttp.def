@@ -1,0 +1,17 @@
+; winhttp.dll exports (WinBridge phase 9a)
+LIBRARY winhttp.dll
+EXPORTS
+    WinHttpOpen
+    WinHttpConnect
+    WinHttpOpenRequest
+    WinHttpCloseHandle
+    WinHttpSetOption
+    WinHttpSetTimeouts
+    WinHttpAddRequestHeaders
+    WinHttpSendRequest
+    WinHttpWriteData
+    WinHttpReceiveResponse
+    WinHttpQueryHeaders
+    WinHttpQueryDataAvailable
+    WinHttpReadData
+    WinHttpCrackUrl

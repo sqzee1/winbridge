@@ -256,6 +256,7 @@ SIMPLE_DLLS += mswsock iphlpapi dnsapi wininet
 SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32
 SIMPLE_DLLS += combase rpcrt4
 SIMPLE_DLLS += mmdevapi msacm32 msdmo mfplat evr
+SIMPLE_DLLS += powrprof shlwapi dbghelp gdiplus comctl32 winhttp
 # Direct3D: DXVK when its source is there (phase 8b), else the placeholders that fail
 DXVK_SRC   ?= third_party/dxvk
 ifeq ($(wildcard $(DXVK_SRC)/meson.build),)
@@ -272,6 +273,9 @@ secur32_LIBS  := $(LIB)/libcrypt32.a $(BASE_LIBS)
 combase_LIBS  := $(LIB)/libole32.a $(BASE_LIBS)
 mmdevapi_LIBS := $(LIB)/libole32.a $(BASE_LIBS)
 msdmo_LIBS    := $(LIB)/libole32.a $(BASE_LIBS)
+powrprof_LIBS := $(LIB)/libadvapi32.a $(BASE_LIBS)
+gdiplus_LIBS  := $(LIB)/libgdi32.a $(BASE_LIBS)
+comctl32_LIBS := $(LIB)/libuser32.a $(BASE_LIBS)
 
 define simple_dll
 $(1)_OBJS := $$(patsubst dlls/$(1)/%.c,$$(BUILD)/pe/$(1)/%.o,$$(wildcard dlls/$(1)/*.c))

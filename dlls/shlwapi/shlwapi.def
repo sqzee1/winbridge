@@ -1,0 +1,18 @@
+; shlwapi.dll exports (WinBridge phase 9a)
+LIBRARY shlwapi.dll
+EXPORTS
+    PathFindFileNameW
+    PathFindFileNameA
+    PathFindExtensionW
+    PathFindExtensionA
+    PathFileExistsW
+    PathFileExistsA
+    PathIsDirectoryW
+    PathIsRelativeW
+    PathRemoveFileSpecW
+    PathRemoveExtensionW
+    PathAddBackslashW
+    PathAppendW
+    PathCombineW
+    AssocQueryStringW
+    AssocQueryStringA

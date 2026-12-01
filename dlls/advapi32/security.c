@@ -414,3 +414,15 @@ ADV BOOLEAN SystemFunction036(PVOID buf, ULONG len)
     }
     return TRUE;
 }
+
+/* ---------------- impersonation ----------------
+ * One user: impersonating a pipe client or reverting changes nothing. */
+
+ADV BOOL ImpersonateNamedPipeClient(HANDLE pipe)
+{
+    if (!pipe || pipe == INVALID_HANDLE_VALUE) { SetLastError(ERROR_INVALID_HANDLE); return FALSE; }
+    return TRUE;
+}
+
+ADV BOOL ImpersonateSelf(int level) { (void)level; return TRUE; }
+ADV BOOL RevertToSelf(void) { return TRUE; }
