@@ -264,6 +264,44 @@ Ordem guiada pelos alvos: tudo até a fase 9 é o caminho mínimo até o Roblox 
 | Desempenho de I/O e sincronização | futex/`futex_waitv`/ntsync, io_uring; medir com benchmarks próprios |
 | Tempo de dev solo | Fases pequenas com entrega visível; nada de "big bang" |
 
+### 6.1 Trilha de desempenho: aproveitar o Linux moderno (D9)
+
+Regra: **por fora, comportamento idêntico ao Windows; por dentro, o melhor do Linux.** Nenhuma otimização muda o que o programa observa (os testes contra a saída do Windows nativo continuam valendo). Cada recurso do host entra com detecção em tempo de execução e fallback, porque o WSL2 e kernels antigos não têm tudo.
+
+Medir antes de mudar: `tools/bench/wbbench.c` é um programa Windows sem CRT que mede, em ns por operação, o gate (`SwitchToThread`), handles, eventos locais, ping-pong entre threads, objetos com nome (wbserver), `VirtualAlloc`, arquivos pequenos e varredura de diretório. Roda igual no Windows nativo e no WinBridge (`make bench`), e a comparação entre os dois é a lista de prioridades.
+
+| Ordem | Recurso do host | Onde entra | Ganho esperado |
+|---|---|---|---|
+| 1 | `ntsync` (`/dev/ntsync`, Linux 6.14+) | eventos, mutexes e semáforos, locais e com nome; WaitAll entre processos | esperas compartilhadas sem IPC com o wbserver; WaitAll misto atômico |
+| 2 | `io_uring` | `ReadFile`/`WriteFile` overlapped, IOCP, `AcceptEx`/`ConnectEx` | IO assíncrono em lote, perto do modelo do IOCP |
+| 3 | casefold (ext4/f2fs/bcachefs) | caminhos do prefixo | fim da busca case-insensitive manual |
+| 4 | `pidfd` | handles de processo, `OpenProcess`, espera por término | sem corrida de PID reutilizado |
+| 5 | Syscall User Dispatch | programas que fazem `syscall` sem a ntdll | trata syscalls diretas com custo baixo |
+| 6 | `userfaultfd`, `MADV_*`, THP | `PAGE_GUARD`, commit preguiçoso, write watch, heaps grandes | menos sinais e misses de TLB |
+| 7 | Landlock + seccomp | sandbox do Chromium (fase 11) | isolamento real pelo kernel |
+| 8 | `wp_presentation`, `tearing-control` | present do DXVK/GL | menos latência, VRR |
+| 9 | `sched_ext` / prioridades | `THREAD_PRIORITY_TIME_CRITICAL`, MMCSS (áudio, jogo) | prioridade de verdade |
+
+Primeira medição (2026-12-01, mesmo PC; WinBridge no WSL2 com kernel 6.6, sem `ntsync`; arquivos com o prefixo no ext4; no Windows o Defender pesa nos arquivos):
+
+| Benchmark (ns/op) | Windows 11 | WinBridge | Leitura |
+|---|---|---|---|
+| `SwitchToThread` (gate) | 1216 | 1237 | gate já no nível do Windows |
+| `CreateEvent`+`Close` | 2364 | 457 | objetos locais mais rápidos que no Windows |
+| `SetEvent`+`Wait` | 1673 | 466 | idem |
+| ping-pong entre threads | 44728 | 109560 | despertar 2,4× mais lento: alvo do `ntsync`/futex direto |
+| `CreateEvent` com nome | 9872 | 267857 | 27× mais lento: ida e volta ao wbserver, alvo nº 1 (`ntsync`) |
+| `SetEvent`+`Wait` com nome | 1754 | 225431 | 128× mais lento: idem |
+| `VirtualAlloc`+`Free` 64K | 10289 | 36479 | 3,5×: VAD e `mmap` por chamada |
+| `QueryPerformanceCounter` | 30 | 107 | 3,6×: ler o TSC na ntdll em vez de `clock_gettime` |
+| `GetFileAttributes` (existe) | 160632 | 44168 | mais rápido |
+| `GetFileAttributes` (não existe, 2000 arquivos na pasta) | 103036 | 1499498 | 15×: varredura case-insensitive da pasta, alvo do casefold |
+| `FindFirst`/`Next` por entrada | 1603 | 11854 | 7×: cache de nomes do prefixo |
+
+Prioridades confirmadas pela medição: objetos com nome (`ntsync`), lookup de nome inexistente (casefold), despertar entre threads, `VirtualAlloc`, QPC.
+
+Internamente: locks finos na tabela de handles e no VAD, serviços triviais resolvidos na ntdll sem entrar no gate (como o Windows faz com `KUSER_SHARED_DATA`), cache de nomes do prefixo e tracepoints (`perf`/USDT) no gate. A trilha corre em paralelo às fases de alvos e não as bloqueia.
+
 ---
 
 ## 9. Decisões
@@ -279,3 +317,4 @@ Ordem guiada pelos alvos: tudo até a fase 9 é o caminho mínimo até o Roblox 
 | D6 | CachyOS no disco D agora × WSL2 | WSL2 até a fase 7 inclusive: a GUI é feita no **WSLg** (compositor Wayland do WSL, `$WAYLAND_DISPLAY`), com as janelas aparecendo no desktop do Windows. O CachyOS (Hyprland, RTX 2060 com Vulkan nativo) entra em dual boot durante a 7c: o desenvolvimento segue no WSLg e cada parte da 7b/7c é validada também num compositor de verdade (o WSLg tem defeitos próprios de resize, como o buraco ao puxar a borda esquerda, que o Wine também mostra). A partir da fase 8, quando Vulkan/DXVK exigem a GPU real, o CachyOS vira o ambiente principal | ✅ revisado (2026-11-30; antes: migração só no início da fase 8; antes disso: instalar o CachyOS antes da fase 7) |
 | D7 | Assembler | GAS (`.S`) | ✅ decidido (2026-11-29) |
 | D8 | Versão informada aos programas | 10.0.19045 para todos (no Windows real, exes sem manifesto recebem 6.2; ler manifestos exige a API de recursos). Assim apps que exigem Windows 10 não recusam rodar | ✅ decidido (2026-11-29) |
+| D9 | Desempenho: imitar o Windows por dentro × usar o Linux moderno | Linux moderno por dentro (`ntsync`, `io_uring`, casefold, `pidfd`…), com fallback e sem mudar o comportamento observável; medir com `tools/bench` antes (seção 6.1) | ✅ decidido (2026-12-01) |

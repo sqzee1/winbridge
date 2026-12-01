@@ -552,3 +552,14 @@ $(BUILD)/tests/d3d11_basic.exe: tests/d3d11_basic.c tests/d3d11_basic_shaders.h 
 $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libopengl32.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a
+
+# Performance track (docs/PLANO.md 6.1): `make bench` runs the micro-benchmarks
+# under WinBridge; run build/bench/wbbench.exe on Windows to compare.
+# BENCH_FILTER=<substring> limits the run.
+.PHONY: bench
+$(BUILD)/bench/wbbench.exe: tools/bench/wbbench.c $(LIB)/libshell32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -O2 -Wl,-e,start -o $@ $< $(LIB)/libshell32.a $(LIB)/libkernel32.a
+
+bench: all $(BUILD)/bench/wbbench.exe
+	@WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix ./$(BUILD)/winbridge $(BUILD)/bench/wbbench.exe $(BENCH_FILTER)
