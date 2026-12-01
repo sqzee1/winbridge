@@ -124,6 +124,52 @@ NTSTATUS wb_NtSuspendThread(HANDLE ThreadHandle, PULONG PreviousSuspendCount)
     return st;
 }
 
+/* NtTerminateProcess(NULL): ExitProcess stops every other thread before the
+ * DLL detach notifications, so a detach routine that joins a worker returns
+ * at once. Here the others are suspended for good and count as exited
+ * (their handles signaled, NtResumeThread no longer wakes them); the process
+ * ends with the final NtTerminateProcess anyway. Parked threads hold no host
+ * locks: in user mode they park in the signal handler, inside a service when
+ * it returns, and a wait stays a wait. */
+struct thread_list { wb_object **v; size_t n, cap; };
+
+static void collect_thread(wb_object *t, void *ctx)
+{
+    struct thread_list *l = ctx;
+    if (t == wb_cur_thread || t->u.thread.remote || t->u.thread.exited) return;
+    if (l->n == l->cap) {
+        size_t cap = l->cap ? l->cap * 2 : 64;
+        wb_object **v = realloc(l->v, cap * sizeof *v);
+        if (!v) return;
+        l->v = v;
+        l->cap = cap;
+    }
+    wb_obj_ref(t);
+    l->v[l->n++] = t;
+}
+
+void wb_terminate_other_threads(NTSTATUS code)
+{
+    struct thread_list l = { 0 };
+    pthread_mutex_lock(&wb_disp_lock);
+    wb_thread_enum_locked(collect_thread, &l);
+    pthread_mutex_unlock(&wb_disp_lock);
+    for (size_t i = 0; i < l.n; i++) {
+        wb_object *t = l.v[i];
+        if (suspend(t, NULL) == STATUS_SUCCESS) {
+            pthread_mutex_lock(&wb_disp_lock);
+            if (!t->u.thread.exited) {
+                t->u.thread.exited = 1;
+                t->u.thread.exit_code = code;
+                wb_thread_on_exit_locked(t);
+            }
+            pthread_mutex_unlock(&wb_disp_lock);
+        }
+        wb_obj_release(t);
+    }
+    free(l.v);
+}
+
 void wb_thread_service_exit(void)
 {
     wb_object *t = wb_cur_thread;

@@ -1,0 +1,13 @@
+PASS  workers running before ExitProcess
+calling ExitProcess
+PASS  sleeping thread gone at detach
+PASS  sleeping thread exit code is the process's
+PASS  waiting thread gone at detach
+PASS  waiting thread exit code is the process's
+PASS  spinning thread gone at detach
+PASS  spinning thread exit code is the process's
+PASS  mutex-owning thread gone at detach
+PASS  mutex-owning thread exit code is the process's
+PASS  ResumeThread on a stopped thread
+PASS  still gone after ResumeThread
+detach done

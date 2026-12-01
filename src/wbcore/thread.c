@@ -286,7 +286,8 @@ NTSTATUS wb_NtResumeThread(HANDLE ThreadHandle, PULONG PreviousSuspendCount)
     if (!t) return st;
     pthread_mutex_lock(&wb_disp_lock);
     if (PreviousSuspendCount) *PreviousSuspendCount = t->u.thread.suspend_count;
-    if (t->u.thread.suspend_count && --t->u.thread.suspend_count == 0) {
+    /* an exited thread stays put: one stopped by NtTerminateProcess(NULL) is only parked */
+    if (!t->u.thread.exited && t->u.thread.suspend_count && --t->u.thread.suspend_count == 0) {
         if (t->u.thread.remote) wb_resume_remote(t);  /* CREATE_SUSPENDED child process */
         wb_disp_wake_all();
         syscall(SYS_futex, &t->u.thread.suspend_count, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0);
@@ -319,8 +320,10 @@ NTSTATUS wb_NtTerminateProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
 {
     if (ProcessHandle == NtCurrentProcess())
         wb_process_exit(ExitStatus);
-    if (ProcessHandle == NULL)
-        return STATUS_SUCCESS; /* "all threads but me": TODO with thread kill */
+    if (ProcessHandle == NULL) {               /* all threads but me (ExitProcess, before DLL detach) */
+        wb_terminate_other_threads(ExitStatus);
+        return STATUS_SUCCESS;
+    }
     extern NTSTATUS wb_terminate_other(HANDLE h, NTSTATUS code);
     return wb_terminate_other(ProcessHandle, ExitStatus);
 }

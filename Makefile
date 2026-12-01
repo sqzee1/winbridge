@@ -67,7 +67,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe \
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
              $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe \
-             $(BUILD)/tests/shellexec.exe
+             $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -432,7 +432,7 @@ $(BUILD)/tests/thread_ext.exe: tests/thread_ext.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
 
-$(BUILD)/tests/inherit.exe: tests/inherit.c $(LIB)/libkernel32.a
+$(BUILD)/tests/inherit.exe $(BUILD)/tests/exit_threads.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
 

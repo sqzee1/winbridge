@@ -41,6 +41,14 @@ Cada thread Windows é uma pthread com TEB próprio em GS (`src/wbcore/thread.c`
 
 Teste: `thread_ext` (122 linhas, saída gravada no Windows nativo).
 
+### Saída do processo com threads vivas (fase 9c)
+
+O `ExitProcess` (`RtlExitUserProcess`) pega o loader lock, chama `NtTerminateProcess(NULL)`, manda os `DLL_PROCESS_DETACH` e só então `NtTerminateProcess(-1)`. No Windows o primeiro passo mata as outras threads. Por isso uma rotina de detach que faz `join` num worker volta na hora; o `dd-win-prof.dll` do Studio faz isso.
+
+Aqui as outras threads são suspensas para sempre pelo mesmo mecanismo do `SuspendThread` e contam como terminadas: o handle fica sinalizado, o exit code é o do processo e `ResumeThread` não as acorda mais. Elas não seguram lock do host: em código PE estacionam no handler, num serviço quando ele volta, e uma espera continua esperando. Se a thread de shutdown esbarra numa critical section cuja dona foi parada, o processo termina ali, como no Windows desde o Vista, em vez de travar. Falta abandonar o mutex local de uma thread que sai (`STATUS_ABANDONED_WAIT_0`): o `sync.c` não guarda a lista de mutantes de cada thread.
+
+Teste: `exit_threads` (saída escrita à mão, ainda não conferida no Windows nativo).
+
 ## Pipes e handles
 
 - `CreatePipe` vira `pipe2`. Ler um pipe cujo escritor fechou dá `ERROR_BROKEN_PIPE`, como no Windows. O `msvcrt` trata isso como fim de arquivo.

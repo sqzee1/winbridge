@@ -9,11 +9,19 @@
  * return silence at the real rate, and the delay is what a real device
  * would still have queued. Either way callers see the same pacing.
  *
- * pa_simple serializes its own calls on an internal threaded main loop, so
- * DELAY from one thread while another thread is blocked in WRITE is safe.
+ * Playback never blocks on the server: WRITE is paced by the same clock as
+ * the null device and only queues the data, and a feeder thread per stream
+ * hands it to pa_simple_write. A server that stops consuming (seen with
+ * WSLg) then stalls the feeder, not the program: its queue drops the oldest
+ * data, and CLOSE gives up on a stuck feeder after a second and leaves the
+ * stream to it, so releasing an audio client never hangs. For the same
+ * reason DELAY comes from the pacing clock and the feeder does the server
+ * side of FLUSH: pa_simple_get_latency and pa_simple_flush wait for the
+ * server too.
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
+#define _GNU_SOURCE                     /* pthread_timedjoin_np */
 #include "wbcore.h"
 #include "wb/audioinfo.h"
 
@@ -115,10 +123,16 @@ static pthread_once_t probe_ctl = PTHREAD_ONCE_INIT;
 typedef struct {
     pa_simple *pa;              /* NULL = null device */
     uint32_t   capture, rate, frame, buffer_frames;
-    /* null device clock */
+    /* pacing clock, for the null device and for pulse playback */
     pthread_mutex_t lock;
     uint64_t   start_ns;        /* when the first frame was queued (0 = idle) */
     uint64_t   frames;          /* written (playback) or read (capture) since start */
+    /* pulse playback: queue drained by the feeder thread; under lock */
+    pthread_cond_t cond;
+    pthread_t  feeder;
+    int        has_feeder, quit, orphan, flush_req;
+    uint8_t   *ring;
+    uint32_t   ring_size, ring_rd, ring_len;    /* bytes */
 } stream;
 
 static uint64_t now_ns(void)
@@ -139,6 +153,68 @@ static uint64_t null_played(stream *s, uint64_t now)
 {
     if (!s->start_ns) return 0;
     return (now - s->start_ns) * s->rate / 1000000000ull;
+}
+
+static void stream_free(stream *s)
+{
+    if (s->pa) p_pa_simple_free(s->pa);
+    if (s->has_feeder) pthread_cond_destroy(&s->cond);
+    pthread_mutex_destroy(&s->lock);
+    free(s->ring);
+    free(s);
+}
+
+static void *feeder_main(void *arg)
+{
+    stream *s = arg;
+    uint32_t cap = s->ring_size / 4;
+    uint8_t *chunk = malloc(cap);
+    pthread_mutex_lock(&s->lock);
+    while (chunk) {
+        while (!s->quit && !s->ring_len && !s->flush_req) pthread_cond_wait(&s->cond, &s->lock);
+        if (s->quit) break;
+        if (s->flush_req) {
+            s->flush_req = 0;
+            pthread_mutex_unlock(&s->lock);
+            int err = 0;
+            p_pa_simple_flush(s->pa, &err);
+            pthread_mutex_lock(&s->lock);
+            continue;
+        }
+        uint32_t n = s->ring_len < cap ? s->ring_len : cap;
+        uint32_t first = s->ring_size - s->ring_rd < n ? s->ring_size - s->ring_rd : n;
+        memcpy(chunk, s->ring + s->ring_rd, first);
+        memcpy(chunk + first, s->ring, n - first);
+        s->ring_rd = (s->ring_rd + n) % s->ring_size;
+        s->ring_len -= n;
+        pthread_cond_broadcast(&s->cond);       /* DRAIN waits for an empty queue */
+        pthread_mutex_unlock(&s->lock);
+        int err = 0;
+        p_pa_simple_write(s->pa, chunk, n, &err);
+        pthread_mutex_lock(&s->lock);
+    }
+    int orphan = s->orphan;
+    pthread_mutex_unlock(&s->lock);
+    free(chunk);
+    if (orphan) stream_free(s);                 /* CLOSE gave up waiting and left it to us */
+    return NULL;
+}
+
+/* queue for the feeder; when the server stalls, the oldest data goes */
+static void ring_put(stream *s, const uint8_t *data, uint32_t n)
+{
+    if (n > s->ring_size) { data += n - s->ring_size; n = s->ring_size; }
+    if (s->ring_len + n > s->ring_size) {
+        uint32_t drop = s->ring_len + n - s->ring_size;
+        s->ring_rd = (s->ring_rd + drop) % s->ring_size;
+        s->ring_len -= drop;
+    }
+    uint32_t wr = (s->ring_rd + s->ring_len) % s->ring_size;
+    uint32_t first = s->ring_size - wr < n ? s->ring_size - wr : n;
+    memcpy(s->ring + wr, data, first);
+    memcpy(s->ring, data + first, n - first);
+    s->ring_len += n;
+    pthread_cond_broadcast(&s->cond);
 }
 
 static NTSTATUS st_open(wb_audio_stream *p)
@@ -165,6 +241,17 @@ static NTSTATUS st_open(wb_audio_stream *p)
         int err = 0;
         s->pa = p_pa_simple_new(NULL, app_name(), p->capture ? PA_STREAM_RECORD : PA_STREAM_PLAYBACK, NULL,
                                 p->capture ? "capture" : "playback", &ss, NULL, &a, &err);
+        if (s->pa && !p->capture) {
+            s->ring_size = 2 * bytes;
+            s->ring = malloc(s->ring_size);
+            pthread_cond_init(&s->cond, NULL);
+            s->has_feeder = s->ring && !pthread_create(&s->feeder, NULL, feeder_main, s);
+            if (!s->has_feeder) {
+                pthread_cond_destroy(&s->cond);
+                p_pa_simple_free(s->pa);
+                s->pa = NULL;                   /* the null device it is */
+            }
+        }
     }
     p->backend = s->pa ? WB_AUDIO_PULSE : WB_AUDIO_NULL;
     p->handle = (uint64_t)(uintptr_t)s;
@@ -176,11 +263,8 @@ static NTSTATUS st_write(stream *s, wb_audio_io *p)
     if (s->capture) return STATUS_INVALID_PARAMETER;
     uint32_t n = p->bytes - p->bytes % s->frame;
     if (!n) return STATUS_SUCCESS;
-    if (s->pa) {
-        int err = 0;
-        return p_pa_simple_write(s->pa, p->data, n, &err) < 0 ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
-    }
     pthread_mutex_lock(&s->lock);
+    if (s->has_feeder) ring_put(s, p->data, n);
     uint64_t now = now_ns();
     uint64_t played = null_played(s, now);
     if (!s->start_ns || played >= s->frames) {          /* idle or underrun: the clock restarts at the queue */
@@ -221,12 +305,13 @@ static NTSTATUS st_read(stream *s, wb_audio_io *p)
 
 static NTSTATUS st_delay(stream *s, wb_audio_io *p)
 {
-    if (s->pa) {
+    if (s->pa && s->capture) {
         int err = 0;
         uint64_t us = p_pa_simple_get_latency(s->pa, &err);
         p->usec = us == (uint64_t)-1 ? 0 : us;
         return STATUS_SUCCESS;
     }
+    /* playback, pulse or not: what the pacing clock says is still queued */
     pthread_mutex_lock(&s->lock);
     uint64_t played = null_played(s, now_ns());
     uint64_t q = s->capture || played >= s->frames ? 0 : s->frames - played;
@@ -237,28 +322,37 @@ static NTSTATUS st_delay(stream *s, wb_audio_io *p)
 
 static NTSTATUS st_drain(stream *s)
 {
-    if (s->pa) {
-        int err = 0;
-        if (!s->capture) p_pa_simple_drain(s->pa, &err);
-        return STATUS_SUCCESS;
+    if (s->capture) return STATUS_SUCCESS;
+    if (s->has_feeder) {                        /* the queue first, bounded: the server may be stuck */
+        struct timespec until;
+        clock_gettime(CLOCK_REALTIME, &until);
+        until.tv_sec += 2;
+        pthread_mutex_lock(&s->lock);
+        while (s->ring_len && pthread_cond_timedwait(&s->cond, &s->lock, &until) == 0) {}
+        pthread_mutex_unlock(&s->lock);
     }
     wb_audio_io d = { 0 };
     st_delay(s, &d);
+    if (d.usec > 2000000) d.usec = 2000000;
     if (d.usec) sleep_ns(d.usec * 1000ull);
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS st_flush(stream *s)
 {
-    if (s->pa) {
-        int err = 0;
-        p_pa_simple_flush(s->pa, &err);
-        return STATUS_SUCCESS;
-    }
     pthread_mutex_lock(&s->lock);
     s->start_ns = 0;
     s->frames = 0;
+    s->ring_len = 0;
+    if (s->has_feeder) {                        /* the feeder flushes the server: that waits for it */
+        s->flush_req = 1;
+        pthread_cond_broadcast(&s->cond);
+    }
     pthread_mutex_unlock(&s->lock);
+    if (s->pa && s->capture) {
+        int err = 0;
+        p_pa_simple_flush(s->pa, &err);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -281,9 +375,24 @@ NTSTATUS wb_audio_call(ULONG func, void *params)
     case WB_AUDIO_DRAIN: return st_drain(s);
     case WB_AUDIO_FLUSH: return st_flush(s);
     case WB_AUDIO_CLOSE:
-        if (s->pa) p_pa_simple_free(s->pa);
-        pthread_mutex_destroy(&s->lock);
-        free(s);
+        if (s->has_feeder) {
+            pthread_t f = s->feeder;
+            pthread_mutex_lock(&s->lock);
+            s->quit = 1;
+            pthread_cond_broadcast(&s->cond);
+            pthread_mutex_unlock(&s->lock);
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_sec += 1;
+            if (pthread_timedjoin_np(f, NULL, &until) != 0) {
+                pthread_mutex_lock(&s->lock);   /* stuck in pa_simple_write: it frees the stream when it returns */
+                s->orphan = 1;
+                pthread_mutex_unlock(&s->lock);
+                pthread_detach(f);
+                return STATUS_SUCCESS;
+            }
+        }
+        stream_free(s);
         return STATUS_SUCCESS;
     }
     return STATUS_INVALID_PARAMETER;

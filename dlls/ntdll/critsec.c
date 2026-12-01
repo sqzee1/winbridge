@@ -11,6 +11,9 @@
  */
 #include "ntdll.h"
 
+BOOLEAN RtlDllShutdownInProgress(void);
+extern NTSTATUS wb_exit_status;     /* ntdll.c: the ExitProcess code */
+
 static HANDLE get_event(PRTL_CRITICAL_SECTION cs)
 {
     HANDLE ev = __atomic_load_n(&cs->LockSemaphore, __ATOMIC_ACQUIRE);
@@ -65,6 +68,9 @@ NTSTATUS RtlEnterCriticalSection(PRTL_CRITICAL_SECTION cs)
             cs->RecursionCount++;
             return STATUS_SUCCESS;
         }
+        /* ExitProcess already stopped every other thread: the owner is gone for
+           good, and Windows ends the process here instead of hanging */
+        if (RtlDllShutdownInProgress()) NtTerminateProcess(NtCurrentProcess(), wb_exit_status);
         /* contended: the releasing thread signals the event exactly once for us */
         NtWaitForSingleObject(get_event(cs), 0, NULL);
     }

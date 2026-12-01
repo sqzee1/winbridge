@@ -24,7 +24,9 @@ Sem servidor, ou com `WB_AUDIO=null`, entra o **dispositivo nulo**:
 - a escrita bloqueia quando passa do buffer;
 - a captura devolve silêncio em tempo real.
 
-Assim os programas avançam como se houvesse uma placa. Os testes não dependem de som. `WB_AUDIO_NAME` muda o nome do cliente no servidor (padrão: `WinBridge`).
+Assim os programas avançam como se houvesse uma placa. Os testes não dependem de som.
+
+Com pulse, o playback também nunca espera o servidor: o `WRITE` segue o mesmo relógio do dispositivo nulo e só põe os dados numa fila, e uma thread alimentadora por stream chama `pa_simple_write`. O `DELAY` vem desse relógio, e o lado do servidor do `FLUSH` roda na alimentadora. O servidor do WSLg às vezes para de consumir um stream, e então `pa_simple_write`, `pa_simple_get_latency` e `pa_simple_flush` esperam para sempre. Era o que segurava o Studio no File > Exit: o `Release` do `IAudioClient` esperava a render thread presa no write. Agora a fila descarta o mais antigo, e o `CLOSE` desiste de uma alimentadora presa depois de 1 s e deixa o stream com ela, que o libera se o write voltar. A captura ainda chama `pa_simple_read` direto. `WB_AUDIO_NAME` muda o nome do cliente no servidor (padrão: `WinBridge`).
 
 ## winmm
 

@@ -52,10 +52,13 @@ void RtlExitUserThread(NTSTATUS status)
     for (;;) {}
 }
 
+NTSTATUS wb_exit_status;
+
 void RtlExitUserProcess(NTSTATUS status)
 {
     RtlEnterCriticalSection(&wb_loader_lock);
-    NtTerminateProcess(NULL, status);      /* all other threads (host: later phase) */
+    wb_exit_status = status;
+    NtTerminateProcess(NULL, status);      /* all other threads stop for good */
     wb_ldr_process_detach();
     NtTerminateProcess(NtCurrentProcess(), status);
     for (;;) {}

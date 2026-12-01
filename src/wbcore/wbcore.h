@@ -160,6 +160,7 @@ NTSTATUS wb_sysinfo_query(ULONG cls, PVOID buf, ULONG len, PULONG ret);       /*
 extern void *wb_rtl_user_thread_start;
 extern __thread const uint64_t *wb_gate_regs;  /* innermost gate frame (gate.S layout), NULL outside services */
 void wb_thread_service_exit(void);      /* dispatch.c: park here if the thread was suspended */
+void wb_terminate_other_threads(NTSTATUS code);   /* NtTerminateProcess(NULL): freeze the others for good */
 int  wb_suspend_signal(void);           /* the signal SuspendThread sends */
 void wb_context_from_gate(void *ctx, const uint64_t *regs);       /* CONTEXT of the caller of a service */
 void wb_context_from_ucontext(void *ctx, const void *uc);         /* CONTEXT of interrupted PE code */
