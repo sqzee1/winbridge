@@ -1,0 +1,27 @@
+PASS  WinHttpOpen
+PASS  WinHttpConnect
+PASS  GET /plain status 200
+PASS  Content-Type text/plain
+PASS  custom header, first
+PASS  custom header, second by index
+PASS  custom header, none left
+PASS  raw headers size query
+PASS  Content-Length body
+PASS  chunked body
+PASS  body until close
+PASS  POST send
+PASS  POST status 201
+PASS  User-Agent from WinHttpOpen sent
+PASS  POST body echoed
+PASS  redirect followed
+PASS  URL after redirect ends in /plain
+PASS  redirect target body
+PASS  redirect not followed when disabled
+PASS  Location header
+PASS  404
+PASS  status text
+PASS  closed port: cannot connect
+PASS  async send started
+PASS  async request finished
+PASS  async: send, headers, data, read callbacks
+PASS  async chunked body

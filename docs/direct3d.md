@@ -48,7 +48,7 @@ O primeiro build leva uns 10 minutos com `-j3`.
 
 ## lavapipe
 
-No lavapipe (WSL sem GPU) o desfragmentador de memória do DXVK derruba o Studio. Contorno: `WB_ENV_DXVK_CONFIG="dxvk.enableMemoryDefrag = False"`.
+No lavapipe (WSL sem GPU) o desfragmentador de memória do DXVK derrubou o Studio ao abrir o Baseplate na fase 9c. Não se reproduziu mais depois (place salvo aberto 5 min sem o contorno); se voltar a acontecer: `WB_ENV_DXVK_CONFIG="dxvk.enableMemoryDefrag = False"`.
 
 ## Limites
 

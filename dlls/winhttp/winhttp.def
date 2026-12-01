@@ -1,4 +1,4 @@
-; winhttp.dll exports (WinBridge phase 9a)
+; winhttp.dll exports (WinBridge phase 9a, HTTP stack phase 10)
 LIBRARY winhttp.dll
 EXPORTS
     WinHttpOpen
@@ -6,7 +6,9 @@ EXPORTS
     WinHttpOpenRequest
     WinHttpCloseHandle
     WinHttpSetOption
+    WinHttpQueryOption
     WinHttpSetTimeouts
+    WinHttpSetStatusCallback
     WinHttpAddRequestHeaders
     WinHttpSendRequest
     WinHttpWriteData
@@ -15,3 +17,8 @@ EXPORTS
     WinHttpQueryDataAvailable
     WinHttpReadData
     WinHttpCrackUrl
+    WinHttpGetIEProxyConfigForCurrentUser
+    WinHttpGetDefaultProxyConfiguration
+    WinHttpGetProxyForUrl
+    WinHttpDetectAutoProxyConfigUrl
+    WinHttpCheckPlatform

@@ -67,7 +67,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe \
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
              $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe \
-             $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe
+             $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe $(BUILD)/tests/winhttp_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -282,6 +282,7 @@ msdmo_LIBS    := $(LIB)/libole32.a $(BASE_LIBS)
 powrprof_LIBS := $(LIB)/libadvapi32.a $(BASE_LIBS)
 gdiplus_LIBS  := $(LIB)/libgdi32.a $(BASE_LIBS)
 comctl32_LIBS := $(LIB)/libuser32.a $(BASE_LIBS)
+winhttp_LIBS  := $(LIB)/libws2_32.a $(LIB)/libsecur32.a $(BASE_LIBS)
 
 define simple_dll
 $(1)_OBJS := $$(patsubst dlls/$(1)/%.c,$$(BUILD)/pe/$(1)/%.o,$$(wildcard dlls/$(1)/*.c))
@@ -451,6 +452,10 @@ $(BUILD)/tests/pipe_basic.exe: tests/pipe_basic.c $(LIB)/libadvapi32.a $(LIB)/li
 $(BUILD)/tests/net_basic.exe: tests/net_basic.c $(LIB)/libws2_32.a $(LIB)/libiphlpapi.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libws2_32.a $(LIB)/libiphlpapi.a $(LIB)/libkernel32.a
+
+$(BUILD)/tests/winhttp_basic.exe: tests/winhttp_basic.c $(LIB)/libwinhttp.a $(LIB)/libws2_32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libwinhttp.a $(LIB)/libws2_32.a $(LIB)/libkernel32.a
 
 TLS_TEST_LIBS := $(LIB)/libsecur32.a $(LIB)/libcrypt32.a $(LIB)/libbcrypt.a $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
 $(BUILD)/tests/tls_basic.exe: tests/tls_basic.c tests/tls_basic_pfx.h $(TLS_TEST_LIBS)

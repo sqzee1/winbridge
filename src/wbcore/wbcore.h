@@ -99,7 +99,12 @@ struct wb_object {
             wb_object *next;                   /* armed list */
         } timer;
         struct { struct wb_iocp_pkt *head, *tail; ULONG count; } iocp;   /* iocp.c */
-        struct { wb_object *owner; uint32_t recursion; } mutant;
+        struct {                               /* sync.c */
+            wb_object *owner;
+            uint32_t   recursion;
+            int        abandoned;              /* owner exited holding it */
+            wb_object *prev, *next;            /* list of local mutants */
+        } mutant;
         struct { int32_t count, max; } sem;
         struct {                               /* section.c */
             wb_object *file;                   /* SEC_IMAGE: the image file */
@@ -188,6 +193,7 @@ extern __thread wb_object *wb_cur_thread;
 int  wb_thread_init_main(void);                     /* object + TEB for the initial thread */
 NTSTATUS wb_thread_run_main(void *entry, void *peb); /* never returns normally */
 extern void *wb_rtl_user_thread_start;              /* ntdll!RtlUserThreadStart, set at boot */
+void wb_mutant_destroy(wb_object *o);               /* sync.c: unlink from the mutant list */
 void wb_thread_on_exit_locked(wb_object *t);        /* release mutants etc. */
 __attribute__((noreturn)) void wb_process_exit(int code);
 

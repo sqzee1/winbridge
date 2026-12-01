@@ -1,3 +1,6 @@
+PASS  mutex of a returned thread is abandoned
+PASS  abandoned only once (recursive take)
+PASS  free again after release
 PASS  workers running before ExitProcess
 calling ExitProcess
 PASS  sleeping thread gone at detach
@@ -10,4 +13,5 @@ PASS  mutex-owning thread gone at detach
 PASS  mutex-owning thread exit code is the process's
 PASS  ResumeThread on a stopped thread
 PASS  still gone after ResumeThread
+PASS  mutex of a stopped thread is abandoned
 detach done

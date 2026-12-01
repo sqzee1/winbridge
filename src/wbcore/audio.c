@@ -19,6 +19,12 @@
  * side of FLUSH: pa_simple_get_latency and pa_simple_flush wait for the
  * server too.
  *
+ * Capture is the mirror image: a reader thread per stream moves what
+ * pa_simple_read returns into the same kind of queue (oldest data dropped
+ * when nobody reads), and READ is paced by the clock like the null device,
+ * taking what the queue has and filling the rest with silence. A server
+ * that stops producing gives silence, never a blocked program.
+ *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #define _GNU_SOURCE                     /* pthread_timedjoin_np */
@@ -123,11 +129,12 @@ static pthread_once_t probe_ctl = PTHREAD_ONCE_INIT;
 typedef struct {
     pa_simple *pa;              /* NULL = null device */
     uint32_t   capture, rate, frame, buffer_frames;
+    int        silence;         /* byte value of a silent sample (0x80 for U8) */
     /* pacing clock, for the null device and for pulse playback */
     pthread_mutex_t lock;
     uint64_t   start_ns;        /* when the first frame was queued (0 = idle) */
     uint64_t   frames;          /* written (playback) or read (capture) since start */
-    /* pulse playback: queue drained by the feeder thread; under lock */
+    /* pulse: queue drained (playback) or filled (capture) by the feeder thread; under lock */
     pthread_cond_t cond;
     pthread_t  feeder;
     int        has_feeder, quit, orphan, flush_req;
@@ -164,13 +171,28 @@ static void stream_free(stream *s)
     free(s);
 }
 
+static void ring_put(stream *s, const uint8_t *data, uint32_t n);
+
 static void *feeder_main(void *arg)
 {
     stream *s = arg;
     uint32_t cap = s->ring_size / 4;
+    cap -= cap % s->frame;
     uint8_t *chunk = malloc(cap);
     pthread_mutex_lock(&s->lock);
-    while (chunk) {
+    while (chunk && s->capture) {               /* capture: server -> queue */
+        if (s->quit) break;
+        int flush = s->flush_req;
+        s->flush_req = 0;
+        pthread_mutex_unlock(&s->lock);
+        int err = 0;
+        if (flush) p_pa_simple_flush(s->pa, &err);
+        int r = p_pa_simple_read(s->pa, chunk, cap, &err);
+        pthread_mutex_lock(&s->lock);
+        if (r < 0) break;                       /* server gone: READ gives silence */
+        if (!s->quit && !s->flush_req) ring_put(s, chunk, cap);
+    }
+    while (chunk && !s->capture) {              /* playback: queue -> server */
         while (!s->quit && !s->ring_len && !s->flush_req) pthread_cond_wait(&s->cond, &s->lock);
         if (s->quit) break;
         if (s->flush_req) {
@@ -227,6 +249,7 @@ static NTSTATUS st_open(wb_audio_stream *p)
     s->capture = p->capture;
     s->rate = p->rate;
     s->frame = sample_bytes(p->format) * p->channels;
+    s->silence = p->format == WB_AFMT_U8 ? 0x80 : 0;
     s->buffer_frames = p->buffer_frames ? p->buffer_frames : p->rate / 10;
     pthread_mutex_init(&s->lock, NULL);
     if (probe.backend == WB_AUDIO_PULSE && !(p->capture && !probe.in_channels)) {
@@ -241,7 +264,7 @@ static NTSTATUS st_open(wb_audio_stream *p)
         int err = 0;
         s->pa = p_pa_simple_new(NULL, app_name(), p->capture ? PA_STREAM_RECORD : PA_STREAM_PLAYBACK, NULL,
                                 p->capture ? "capture" : "playback", &ss, NULL, &a, &err);
-        if (s->pa && !p->capture) {
+        if (s->pa) {
             s->ring_size = 2 * bytes;
             s->ring = malloc(s->ring_size);
             pthread_cond_init(&s->cond, NULL);
@@ -288,10 +311,6 @@ static NTSTATUS st_read(stream *s, wb_audio_io *p)
     if (!s->capture) return STATUS_INVALID_PARAMETER;
     uint32_t n = p->bytes - p->bytes % s->frame;
     if (!n) return STATUS_SUCCESS;
-    if (s->pa) {
-        int err = 0;
-        return p_pa_simple_read(s->pa, p->data, n, &err) < 0 ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
-    }
     pthread_mutex_lock(&s->lock);
     if (!s->start_ns) { s->start_ns = now_ns(); s->frames = 0; }
     s->frames += n / s->frame;
@@ -299,16 +318,29 @@ static NTSTATUS st_read(stream *s, wb_audio_io *p)
     pthread_mutex_unlock(&s->lock);
     uint64_t now = now_ns();
     if (due > now) sleep_ns(due - now);
-    memset(p->data, 0, n);
+    uint8_t *out = p->data;
+    uint32_t got = 0;
+    if (s->has_feeder) {                        /* what the reader has; the rest is silence */
+        pthread_mutex_lock(&s->lock);
+        got = s->ring_len < n ? s->ring_len : n;
+        got -= got % s->frame;
+        uint32_t first = s->ring_size - s->ring_rd < got ? s->ring_size - s->ring_rd : got;
+        memcpy(out, s->ring + s->ring_rd, first);
+        memcpy(out + first, s->ring, got - first);
+        s->ring_rd = (s->ring_rd + got) % s->ring_size;
+        s->ring_len -= got;
+        pthread_mutex_unlock(&s->lock);
+    }
+    memset(out + got, s->silence, n - got);
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS st_delay(stream *s, wb_audio_io *p)
 {
-    if (s->pa && s->capture) {
-        int err = 0;
-        uint64_t us = p_pa_simple_get_latency(s->pa, &err);
-        p->usec = us == (uint64_t)-1 ? 0 : us;
+    if (s->capture) {                           /* captured, not read yet */
+        pthread_mutex_lock(&s->lock);
+        p->usec = (uint64_t)(s->ring_len / s->frame) * 1000000ull / s->rate;
+        pthread_mutex_unlock(&s->lock);
         return STATUS_SUCCESS;
     }
     /* playback, pulse or not: what the pacing clock says is still queued */
@@ -349,10 +381,6 @@ static NTSTATUS st_flush(stream *s)
         pthread_cond_broadcast(&s->cond);
     }
     pthread_mutex_unlock(&s->lock);
-    if (s->pa && s->capture) {
-        int err = 0;
-        p_pa_simple_flush(s->pa, &err);
-    }
     return STATUS_SUCCESS;
 }
 

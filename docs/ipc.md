@@ -132,4 +132,4 @@ O servidor ([server.c](../src/wbcore/server.c)) é uma única thread com `poll`,
 - Job objects, `OpenProcess` por PID; herança de threads, sockets, chaves de registro, portas de completion, timers e seções de imagem.
 - Notificação de mudança no registro (`RegNotifyChangeKeyValue`).
 - Seções de imagem com nome, `NtQuerySection`, `NtExtendSection`, `SEC_RESERVE` com commit parcial.
-- Mutex abandonado por **thread** que termina dentro de um processo vivo (hoje só por processo que morre).
+- Mutex abandonado por thread: só para mutex local (o com nome no servidor ainda só abandona quando o processo morre).

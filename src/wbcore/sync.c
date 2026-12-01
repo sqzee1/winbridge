@@ -96,8 +96,10 @@ static int is_signaled(wb_object *o)
     }
 }
 
-static void satisfy(wb_object *o)
+/* returns 1 when it took a mutant its last owner abandoned */
+static int satisfy(wb_object *o)
 {
+    int ab = 0;
     switch (o->type) {
     case WB_OBJ_EVENT:
         if (!o->u.event.manual) o->u.event.signaled = 0;
@@ -105,6 +107,8 @@ static void satisfy(wb_object *o)
     case WB_OBJ_MUTANT:
         o->u.mutant.owner = wb_cur_thread;
         o->u.mutant.recursion++;
+        ab = o->u.mutant.abandoned;
+        o->u.mutant.abandoned = 0;
         break;
     case WB_OBJ_SEMAPHORE:
         o->u.sem.count--;
@@ -115,6 +119,7 @@ static void satisfy(wb_object *o)
     default:
         break;
     }
+    return ab;
 }
 
 static int waitable(wb_object *o)
@@ -136,16 +141,16 @@ static NTSTATUS wait_local(wb_object **objs, ULONG n, int wait_all, int alertabl
             ULONG i;
             for (i = 0; i < n && is_signaled(objs[i]); i++) {}
             if (i == n) {
-                for (i = 0; i < n; i++) satisfy(objs[i]);
-                st = STATUS_WAIT_0;
+                int ab = 0;
+                for (i = 0; i < n; i++) ab |= satisfy(objs[i]);
+                st = ab ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0;
                 break;
             }
         } else {
             ULONG i;
             for (i = 0; i < n && !is_signaled(objs[i]); i++) {}
             if (i < n) {
-                satisfy(objs[i]);
-                st = STATUS_WAIT_0 + (NTSTATUS)i;
+                st = (satisfy(objs[i]) ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0) + (NTSTATUS)i;
                 break;
             }
         }
@@ -242,7 +247,7 @@ static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, int alertabl
             for (i = 0; i < n && (objs[i]->sid > 0 || is_signaled(objs[i])); i++) {}
             st = i < n ? STATUS_TIMEOUT : server_try(objs, shared, ns, 1, &hit, &ab);
             if (st == STATUS_SUCCESS) {
-                for (i = 0; i < n; i++) if (objs[i]->sid <= 0) satisfy(objs[i]);
+                for (i = 0; i < n; i++) if (objs[i]->sid <= 0) ab |= satisfy(objs[i]);
                 st = ab ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0;
             }
         } else {
@@ -257,8 +262,7 @@ static NTSTATUS wait_mixed(wb_object **objs, ULONG n, int wait_all, int alertabl
             if (st == STATUS_SUCCESS) {
                 st = (ab ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0) + (NTSTATUS)hit;
             } else if (st == STATUS_TIMEOUT && first_local < n) {
-                satisfy(objs[first_local]);
-                st = STATUS_WAIT_0 + (NTSTATUS)first_local;
+                st = (satisfy(objs[first_local]) ? STATUS_ABANDONED_WAIT_0 : STATUS_WAIT_0) + (NTSTATUS)first_local;
             }
         }
         if (st == STATUS_TIMEOUT && alertable && wb_apc_pending_locked()) st = STATUS_USER_APC;
@@ -429,7 +433,34 @@ NTSTATUS wb_NtSetEvent(HANDLE EventHandle, PLONG PreviousState)   { return event
 NTSTATUS wb_NtResetEvent(HANDLE EventHandle, PLONG PreviousState) { return event_set_state(EventHandle, WBS_EVENT_RESET, PreviousState); }
 NTSTATUS wb_NtPulseEvent(HANDLE EventHandle, PLONG PreviousState) { return event_set_state(EventHandle, WBS_EVENT_PULSE, PreviousState); }
 
-/* ---- mutants ---- */
+/* ---- mutants ----
+ * Every local mutant is on one list (its own lock, taken inside the
+ * dispatcher lock, never the other way round), so a thread that exits
+ * can find the ones it still owns and abandon them: the next thread to
+ * take one gets STATUS_ABANDONED_WAIT_0 + index. Mutants shared with the
+ * wbserver are abandoned there. */
+
+static pthread_mutex_t mutant_lock = PTHREAD_MUTEX_INITIALIZER;
+static wb_object *mutants;
+
+static void mutant_link(wb_object *o)
+{
+    pthread_mutex_lock(&mutant_lock);
+    o->u.mutant.prev = NULL;
+    o->u.mutant.next = mutants;
+    if (mutants) mutants->u.mutant.prev = o;
+    mutants = o;
+    pthread_mutex_unlock(&mutant_lock);
+}
+
+void wb_mutant_destroy(wb_object *o)
+{
+    pthread_mutex_lock(&mutant_lock);
+    if (o->u.mutant.prev) o->u.mutant.prev->u.mutant.next = o->u.mutant.next;
+    else if (mutants == o) mutants = o->u.mutant.next;
+    if (o->u.mutant.next) o->u.mutant.next->u.mutant.prev = o->u.mutant.prev;
+    pthread_mutex_unlock(&mutant_lock);
+}
 
 NTSTATUS wb_NtCreateMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess,
                            POBJECT_ATTRIBUTES ObjectAttributes, BOOLEAN InitialOwner)
@@ -444,6 +475,7 @@ NTSTATUS wb_NtCreateMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess,
         o->u.mutant.owner = wb_cur_thread;
         o->u.mutant.recursion = 1;
     }
+    mutant_link(o);
     return wb_handle_apply_oa(create_and_publish(o, MutantHandle), MutantHandle, ObjectAttributes);
 }
 
@@ -529,13 +561,19 @@ NTSTATUS wb_NtReleaseSemaphore(HANDLE SemaphoreHandle, LONG ReleaseCount, PLONG 
     return st;
 }
 
-/* Called with the dispatcher lock held when a thread exits.
- * TODO: mark owned mutants abandoned (STATUS_ABANDONED_WAIT_0); needs a
- * per-thread owned-mutant list. Named mutants are abandoned by the
+/* Called with the dispatcher lock held when a thread exits: the local
+ * mutants it still owns are abandoned. Named mutants are abandoned by the
  * wbserver when the whole process goes away. */
 void wb_thread_on_exit_locked(wb_object *t)
 {
-    (void)t;
+    pthread_mutex_lock(&mutant_lock);
+    for (wb_object *m = mutants; m; m = m->u.mutant.next) {
+        if (m->sid > 0 || m->u.mutant.owner != t) continue;
+        m->u.mutant.owner = NULL;
+        m->u.mutant.recursion = 0;
+        m->u.mutant.abandoned = 1;
+    }
+    pthread_mutex_unlock(&mutant_lock);
     wb_disp_wake_all();
 }
 

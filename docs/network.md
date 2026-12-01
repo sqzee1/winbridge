@@ -62,6 +62,10 @@ Serviços novos: `NtDeviceIoControlFile`, `NtCreateIoCompletion`, `NtSetIoComple
 
 O `iphlpapi` dá a cada interface um nome amigável Windows (`Ethernet`, `Wi-Fi`, `Loopback Pseudo-Interface 1`), um GUID estável (FNV do nome Linux) e LUID `tipo<<48 | índice<<24`. "Conectado" para o `wininet` é ter uma interface UP, RUNNING e com a rota padrão.
 
+## WinHTTP
+
+`dlls/winhttp/winhttp.c` tem pilha própria sobre `ws2_32`: resolve com `GetAddrInfoW`, conecta com timeouts (`SO_RCVTIMEO`/`SO_SNDTIMEO`) e, em HTTPS, negocia TLS pelo Schannel do `secur32` (`SECURITY_FLAG_IGNORE_*` vira validação manual). HTTP/1.1 com `Connection: close`; corpo por `Content-Length`, chunked ou até fechar. Segue até 10 redirects (POST vira GET em 301/302/303), a não ser com `WINHTTP_OPTION_REDIRECT_POLICY` NEVER ou `DISABLE_FEATURE`. Com `WINHTTP_FLAG_ASYNC` cada operação roda numa thread e avisa pelo callback (`SENDREQUEST_COMPLETE`, `HEADERS_AVAILABLE`, `DATA_AVAILABLE`, `READ_COMPLETE`, `WRITE_COMPLETE`, `REQUEST_ERROR`). Proxy: sempre direto. Teste: `winhttp_basic` (servidor em loopback).
+
 ## Teste
 
 `tests/net_basic.c`: 80 checagens (texto de endereço, resolução, TCP bloqueante, não bloqueante com `select`/`WSAPoll`, overlapped com IOCP, `AcceptEx`/`ConnectEx`, `WSAEventSelect`, UDP, adaptadores). Saída idêntica à do Windows 11 nativo, em modo normal e relocado.

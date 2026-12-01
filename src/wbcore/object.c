@@ -64,6 +64,9 @@ void wb_obj_release(wb_object *o)
     case WB_OBJ_TIMER:
         wb_timer_destroy(o);
         break;
+    case WB_OBJ_MUTANT:
+        wb_mutant_destroy(o);
+        break;
     default:
         break;
     }

@@ -3,8 +3,8 @@
  * detach notifications, so a detach routine that waits for a worker returns
  * at once. The checks run in the exe's TLS callback at DLL_PROCESS_DETACH,
  * on workers that sleep, wait on an event, spin in user mode and hold a
- * mutex (abandoning it is not done yet: sync.c keeps no owned-mutant
- * list). Output must match tests/expected/exit_threads.out (written by hand
+ * mutex, which is then abandoned (as is one held by a thread that returns
+ * normally). Output must match tests/expected/exit_threads.out (written by hand
  * from the documented behavior, not yet recorded on native Windows).
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -40,6 +40,12 @@ static DWORD WINAPI owner(void *arg)
     return 1;
 }
 
+static DWORD WINAPI take_and_return(void *arg)
+{
+    WaitForSingleObject((HANDLE)arg, INFINITE);
+    return 0;
+}
+
 static void NTAPI on_tls(void *module, DWORD reason, void *reserved)
 {
     (void)module; (void)reserved;
@@ -65,6 +71,9 @@ static void NTAPI on_tls(void *module, DWORD reason, void *reserved)
     t_check(ResumeThread(workers[SLEEPER]) != (DWORD)-1, "ResumeThread on a stopped thread", 0);
     DWORD r = WaitForSingleObject(workers[SLEEPER], 0);
     t_check(r == WAIT_OBJECT_0, "still gone after ResumeThread", r);
+    r = WaitForSingleObject(mutex, 0);
+    t_check(r == WAIT_ABANDONED, "mutex of a stopped thread is abandoned", r);
+    ReleaseMutex(mutex);
     t_out("detach done\n");
 }
 
@@ -73,7 +82,20 @@ TESTLIB_TLS_DIRECTORY(tls_callbacks)
 
 void start(void)
 {
-    never = CreateEventW(NULL, TRUE, FALSE, NULL);
+    HANDLE m = CreateMutexW(NULL, FALSE, NULL);
+    HANDLE t = CreateThread(NULL, 0, take_and_return, m, 0, NULL);
+    WaitForSingleObject(t, INFINITE);
+    HANDLE two[2] = { never = CreateEventW(NULL, TRUE, FALSE, NULL), m };
+    DWORD a = WaitForMultipleObjects(2, two, FALSE, 0);
+    t_check(a == WAIT_ABANDONED_0 + 1, "mutex of a returned thread is abandoned", a);
+    a = WaitForSingleObject(m, 0);
+    t_check(a == WAIT_OBJECT_0, "abandoned only once (recursive take)", a);
+    ReleaseMutex(m);
+    ReleaseMutex(m);
+    a = WaitForSingleObject(m, 0);
+    t_check(a == WAIT_OBJECT_0, "free again after release", a);
+    CloseHandle(t);
+
     owned = CreateEventW(NULL, TRUE, FALSE, NULL);
     mutex = CreateMutexW(NULL, FALSE, NULL);
     LPTHREAD_START_ROUTINE fn[N] = { sleeper, waiter, spinner, owner };
