@@ -46,6 +46,10 @@ O primeiro build leva uns 10 minutos com `-j3`.
 
 `tests/d3d11_basic.c` (24 checks): fábrica DXGI, adaptador, `D3D11CreateDevice` 11_x, suporte de formato, clear de uma textura lido por uma staging, VS/PS (`d3d11_basic.hlsl`, bytecode pré-compilado em `d3d11_basic_shaders.h` com o `d3dcompiler_47` do Windows) desenhando com constant buffer, swapchain flip-discard numa janela, `Present`, `ResizeBuffers` e a liberação do device. A saída é idêntica no Windows 11 nativo (o `d3d11.dll` do sistema) e no WinBridge (lavapipe, headless e relocado). O `make test` passa `DXVK_LOG_LEVEL=none` para o DXVK não deixar `.log` na pasta.
 
+## lavapipe
+
+No lavapipe (WSL sem GPU) o desfragmentador de memória do DXVK derruba o Studio. Contorno: `WB_ENV_DXVK_CONFIG="dxvk.enableMemoryDefrag = False"`.
+
 ## Limites
 
 - Sem D3DKMT nem CCD: nada de contadores de memória de vídeo pelo kernel, HDR ou topologia de monitores pelo `QueryDisplayConfig`.

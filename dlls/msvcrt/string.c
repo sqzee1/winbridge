@@ -197,6 +197,15 @@ CRT int _wcsicmp(const WCHAR *a, const WCHAR *b)
     return lower(*a) - lower(*b);
 }
 
+CRT int _wcsnicmp(const WCHAR *a, const WCHAR *b, size_t n)
+{
+    for (; n; n--, a++, b++) {
+        if (lower(*a) != lower(*b)) return lower(*a) - lower(*b);
+        if (!*a) break;
+    }
+    return 0;
+}
+
 CRT WCHAR *wcscpy(WCHAR *d, const WCHAR *s) { WCHAR *r = d; while ((*d++ = *s++)) {} return r; }
 
 CRT WCHAR *wcsncpy(WCHAR *d, const WCHAR *s, size_t n)

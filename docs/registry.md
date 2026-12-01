@@ -15,6 +15,10 @@ O registro vive no host (`src/wbcore/registry.c`), no papel do configuration man
 - As chaves voláteis (`REG_OPTION_VOLATILE`) nunca vão para o disco.
 - O registro mora no **wbserver** ([ipc.md](ipc.md)): todos os processos do prefixo veem as mesmas chaves na hora, sem precisar de flush, e só o servidor grava os arquivos. Os hives são carregados no primeiro acesso e gravados no `RegFlushKey`, quando um processo cliente termina e quando o servidor encerra, com arquivo temporário e `rename`.
 
+### Gravação preguiçosa (fase 9c)
+
+O wbserver grava o registro 2 s depois da primeira mudança enquanto há clientes, além de na saída e no `NtFlushKey`. Antes, um processo morto com `kill -9` levava junto o refresh token que o Studio rotaciona no `Cred*` (`HKCU\Software\WinBridge\Credentials`) e o login seguinte dava "Token has been revoked".
+
 ## Formato do arquivo
 
 Texto legível, uma seção por chave, com caminho relativo à raiz do hive e a data da última escrita (100 ns desde 1601):

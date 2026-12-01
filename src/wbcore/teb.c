@@ -152,8 +152,26 @@ int wb_peb_init(void *image_base, int argc, char **argv)
         if (wb_startup->cwd[0]) put_wstr(&pool, PARAMS_CURRENT_DIRECTORY, wb_startup->cwd);
     } else {
         size_t o = (size_t)snprintf(buf, sizeof buf, "\"%s\"", dos);
-        for (int i = 1; i < argc && o < sizeof buf; i++)
-            o += (size_t)snprintf(buf + o, sizeof buf - o, strchr(argv[i], ' ') ? " \"%s\"" : " %s", argv[i]);
+        for (int i = 1; i < argc && o < sizeof buf; i++) {
+            /* quoted the way CommandLineToArgvW and the CRT read it back; also
+             * when it holds a cmd.exe operator, so "a&b" stays one argument */
+            const char *a = argv[i];
+            int q = !*a || strpbrk(a, " \t\"&|<>^") != NULL;
+            if (o + 2 < sizeof buf) buf[o++] = ' ';
+            if (q && o + 1 < sizeof buf) buf[o++] = '"';
+            for (size_t k = 0; a[k] && o + 4 < sizeof buf; k++) {
+                size_t bs = 0;
+                while (a[k] == '\\') { bs++; k++; }
+                size_t times = (a[k] == '"' || (!a[k] && q)) ? 2 * bs : bs;   /* backslashes before a quote double */
+                for (size_t j = 0; j < times && o + 4 < sizeof buf; j++) buf[o++] = '\\';
+                if (!a[k]) break;
+                if (a[k] == '"') buf[o++] = '\\';
+                buf[o++] = a[k];
+            }
+            if (q && o + 1 < sizeof buf) buf[o++] = '"';
+            if (o + 4 >= sizeof buf) { o = sizeof buf; break; }
+            buf[o] = 0;
+        }
         if (o >= sizeof buf || put_ustr(&pool, PARAMS_COMMAND_LINE, buf) < 0) return -1;
     }
     if ((!wb_startup || !wb_startup->cwd[0]) && getcwd(buf, sizeof buf - 2) &&

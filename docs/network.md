@@ -41,6 +41,10 @@ Detalhes que seguem o Windows:
 
 Não modelado: `CancelIo` restrito à thread que chamou (cancela todas as operações do arquivo), `AF_UNIX`, raw sockets sem `CAP_NET_RAW` (o ICMP usa ping sockets), herança de sockets por processos filhos, `WSADuplicateSocket` (`WSAEINVAL`), rotinas de completion em `WSARecv`/`WSASend` (`WSAEOPNOTSUPP`).
 
+### UDP e depuração (fase 9c)
+
+`connect` num socket de datagrama só fixa o par e volta 0 na hora, mesmo não bloqueante; só um stream não bloqueante dá `WSAEWOULDBLOCK` (o RakNet do play-test do Studio desistia do canal com o erro). `WB_SOCK_TRACE=1` mostra cada bind, connect, send, recv e setsockopt UDP no host (`winbridge: udp fd N ...`); `WB_DEBUG` mostra ioctls AFD que falham; `WB_ENV_WB_WS_DEBUG=1` faz o `ws2_32` escrever cada erro com o endereço de retorno de quem chamou. O aviso do Studio sobre `ReadPktInfo` é só informativo.
+
 ## Portas de completion
 
 Uma porta é uma fila FIFO de pacotes `{key, ApcContext, status, information}` sob o lock do dispatcher. Ela fica sinalizada enquanto a fila não está vazia, então também serve para `WaitForSingleObject`. Um arquivo é ligado à porta com `NtSetInformationFile(FileCompletionInformation)`; qualquer I/O desse arquivo com ApcContext não NULL posta um pacote ao terminar. As threads em `NtRemoveIoCompletion` dividem a condição global do dispatcher: correto, mas sem a ordem LIFO de acordar do Windows.

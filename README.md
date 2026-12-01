@@ -2,7 +2,9 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 9 em andamento (Roblox Studio): 9a imports ✅, 9b herança de handles ✅
+## Estado: fase 9 concluída (Roblox Studio): 9a imports ✅, 9b herança de handles ✅, 9c editor, save, play-test e login ✅
+
+**Studio de ponta a ponta (9c):** o Roblox Studio abre, faz login (QR ou navegador externo por `ShellExecute` com o protocolo `roblox-studio-auth:` registrado no host por `tools/register-url-protocol.sh`), edita um place pela barra de comando, salva um `.rbxl` local, reabre pela linha de comando e roda o play-test com cliente e servidor ligados por UDP em loopback e o personagem aparecendo. Correções que isso exigiu: `connect` não bloqueante de datagrama volta 0 na hora, como no Windows (só stream dá `WSAEWOULDBLOCK`); popup reaproveitado é reposicionado ao reaparecer (menus abriam no lugar errado); o wbserver grava o registro 2 s depois de qualquer mudança, para o refresh token rotacionado do `Cred*` não se perder num `kill`; `cmd start` e um `reg.exe` próprio. Problemas abertos: o Studio não termina no File > Exit (as janelas somem, o processo fica) e no lavapipe o DXVK precisa de `dxvk.enableMemoryDefrag = False`. Detalhes em [docs/network.md](docs/network.md), [docs/gui.md](docs/gui.md) e [docs/registry.md](docs/registry.md).
 
 **Herança de handles (9b):** handles marcados como herdáveis (`bInheritHandle`, `SetHandleInformation`, `DuplicateHandle`) chegam ao filho de `CreateProcess` nos mesmos valores, todos ou só os da `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. Arquivos e pipes passam como fds; eventos, mutexes, semáforos, seções e instâncias de named pipe passam por referência do wbserver; handles de processo passam pelo PID. Com isso o handler de crash do Studio sobe com os handles que o pai entrega. Detalhes em [docs/processes.md](docs/processes.md).
 

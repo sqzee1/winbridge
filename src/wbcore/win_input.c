@@ -314,7 +314,92 @@ int wb_debug_click(uint32_t hwnd, int x, int y)
     if (!ours) return 0;
     h_pointer(hwnd, WB_PTR_ENTER, x, y, 0, 0, 0, 0);
     h_pointer(hwnd, WB_PTR_MOTION, x, y, 0, 0, 0, 0);
+    usleep(100000);
     h_pointer(hwnd, WB_PTR_BUTTON, x, y, WB_BTN_LEFT, 1, 0, 0);
+    usleep(150000);          /* Qt reads GetAsyncKeyState while handling the press */
     h_pointer(hwnd, WB_PTR_BUTTON, x, y, WB_BTN_LEFT, 0, 0, 0);
+    return 1;
+}
+
+/* debugging (WB_SHOT_DIR/type, win_surface.c): types UTF-8 text into a
+ * top-level as key presses. {enter} {tab} {esc} {back} {del} {f5} and
+ * {ctrl+X} / {shift+X} name keys; other characters go as US-layout keys
+ * with their character, so TranslateMessage gives the WM_CHAR. */
+static void debug_key(uint32_t hwnd, uint32_t vk, uint32_t ch)
+{
+    h_key(hwnd, vk, 0, 1, 0, ch, 0);
+    usleep(20000);
+    h_key(hwnd, vk, 0, 0, 0, 0, 0);
+    usleep(20000);
+}
+
+static uint32_t us_vk(uint32_t c, int *shift)
+{
+    static const char plain[] = "`-=[]\\;',./", shifted[] = "~_+{}|:\"<>?";
+    static const uint8_t oem[] = { 0xC0, 0xBD, 0xBB, 0xDB, 0xDD, 0xDC, 0xBA, 0xDE, 0xBC, 0xBE, 0xBF };
+    static const char digits_shifted[] = ")!@#$%^&*(";
+    *shift = 0;
+    if (c >= 'a' && c <= 'z') return c - 32;
+    if (c >= 'A' && c <= 'Z') { *shift = 1; return c; }
+    if (c >= '0' && c <= '9') return c;
+    if (c == ' ') return 0x20;
+    for (int i = 0; i < 10; i++) if ((char)c == digits_shifted[i]) { *shift = 1; return '0' + i; }
+    for (int i = 0; plain[i]; i++) {
+        if ((char)c == plain[i]) return oem[i];
+        if ((char)c == shifted[i]) { *shift = 1; return oem[i]; }
+    }
+    return 0xE7;                                       /* VK_PACKET: the character only */
+}
+
+int wb_debug_type(uint32_t hwnd, const char *s)
+{
+    pthread_mutex_lock(&win_lock);
+    int ours = get_win(hwnd) != NULL;
+    pthread_mutex_unlock(&win_lock);
+    if (!ours) return 0;
+    static const struct { const char *name; uint32_t vk, ch; } named[] = {
+        { "enter", 0x0D, 13 }, { "tab", 0x09, 9 }, { "esc", 0x1B, 27 }, { "back", 0x08, 8 },
+        { "del", 0x2E, 0 }, { "f5", 0x74, 0 }, { "up", 0x26, 0 }, { "down", 0x28, 0 },
+    };
+    while (*s) {
+        if (*s == '{') {
+            const char *e = strchr(s, '}');
+            if (e) {
+                char name[32];
+                size_t n = (size_t)(e - s - 1) < sizeof name - 1 ? (size_t)(e - s - 1) : sizeof name - 1;
+                memcpy(name, s + 1, n);
+                name[n] = 0;
+                s = e + 1;
+                uint32_t mod = 0;
+                char *key = name;
+                if (!strncmp(name, "ctrl+", 5)) { mod = VK_CONTROL; key += 5; }
+                else if (!strncmp(name, "shift+", 6)) { mod = VK_SHIFT; key += 6; }
+                uint32_t vk = 0, ch = 0;
+                for (size_t i = 0; i < sizeof named / sizeof *named; i++)
+                    if (!strcmp(key, named[i].name)) { vk = named[i].vk; ch = named[i].ch; }
+                if (!vk && key[0] && !key[1]) {
+                    int sh;
+                    vk = us_vk((unsigned char)key[0], &sh);
+                    ch = mod == VK_CONTROL ? (uint32_t)((key[0] | 0x20) - 'a' + 1) : (unsigned char)key[0];
+                }
+                if (!vk) continue;
+                if (mod) h_key(hwnd, mod, 0, 1, 0, 0, 0);
+                debug_key(hwnd, vk, ch);
+                if (mod) h_key(hwnd, mod, 0, 0, 0, 0, 0);
+                continue;
+            }
+        }
+        /* one UTF-8 character */
+        uint32_t c = (unsigned char)*s++;
+        int extra = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+        if (extra) c &= 0x3F >> extra;
+        while (extra-- && (*s & 0xC0) == 0x80) c = (c << 6) | (*s++ & 0x3F);
+        if (c == '\n') { debug_key(hwnd, 0x0D, 13); continue; }
+        int sh;
+        uint32_t vk = us_vk(c, &sh);
+        if (sh) h_key(hwnd, VK_SHIFT, 0, 1, 0, 0, 0);
+        debug_key(hwnd, vk, c);
+        if (sh) h_key(hwnd, VK_SHIFT, 0, 0, 0, 0, 0);
+    }
     return 1;
 }

@@ -263,6 +263,13 @@ Com display, o EGL usa a plataforma Wayland sobre o próprio `wl_display` do dri
   - O WSLg só foi exercitado com demo e captura do log (plataforma Wayland, 60 resizes sem travar). A conferência pixel a pixel no compositor fica para o CachyOS.
   - `QOpenGLContext` do Qt não foi exercitado: o Studio desenha o viewport em D3D11, que vem na fase 8.
 
+## 9c: Studio de ponta a ponta
+
+- Popup reaproveitado (menus do Qt) é movido no driver ao reaparecer: um `SetWindowPos` com a janela escondida não chegava ao Wayland e o menu abria na posição antiga.
+- Perder a conexão Wayland encerra o processo (`_exit(1)`) em vez de deixá-lo girando.
+- Injeção para testes sem display, em `WB_SHOT_DIR`: arquivo `click` (`hwnd x y`, coordenadas da superfície), `type` (`hwnd texto`, com `{enter}`, `{ctrl+enter}`…) e `<pid>-windows.txt` com as janelas. Na barra de comando do Studio, `{ctrl+enter}` executa.
+- Aberto: o Studio não termina no File > Exit (janelas somem, processo fica).
+
 ## Testes
 
 - **Captura das janelas de um processo.** Com `WB_SHOT_DIR=<pasta>`, cada `touch <pasta>/shot` faz todo processo WinBridge gravar os pixels das suas janelas top-level visíveis em `<pasta>/<pid>-win-<hwnd>-<w>x<h>.ppm`. Só o conteúdo GDI da janela entra (subsurfaces GL/Vulkan não), e nada da tela do usuário.

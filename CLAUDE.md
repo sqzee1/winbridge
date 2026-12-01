@@ -32,9 +32,9 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `dlls/<nome>/` | DLLs PE reais compiladas com mingw. O `<nome>.def` é a lista de exports (linhas `X = ntdll.Y` são forwarders) |
 | `include/wb/` | tipos e structs compartilhados entre host e DLLs (`nttypes.h`, `wintypes.h`, `pe.h`, `context.h`…) |
 | `spec/ntsvc.spec` | **fonte única** dos serviços Nt*; `tools/gen_ntsvc.py` gera stubs do ntdll e a tabela do wbcore |
-| `programs/cmd/` | `cmd.exe` próprio |
+| `programs/cmd/`, `programs/reg/` | `cmd.exe` (com `start`) e `reg.exe` próprios |
 | `tests/*.c` | programas de teste Windows; saída esperada byte a byte em `tests/expected/<nome>.out` |
-| `tools/` | gerador, `missing_imports.py` / `pe-imports.sh` (imports que faltam num exe), scripts de stress |
+| `tools/` | gerador, `missing_imports.py` / `pe-imports.sh` (imports que faltam num exe), scripts de stress, `register-url-protocol.sh` (protocolo de URL do host para um exe no prefixo) |
 | `docs/` | um assunto por arquivo: `gate`, `loader`, `exceptions`, `filesystem`, `registry`, `processes`, `ipc`, `gui`, `vulkan`, `direct3d`, `network`, `crypto`, `com`, `audio`, `compat/` |
 
 ## Receitas de busca

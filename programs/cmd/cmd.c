@@ -8,10 +8,10 @@
  * setlocal enabledelayedexpansion); & && || | ( ) blocks spanning lines;
  * > >> < 2> 2>> 2>&1; builtins echo set (incl. /a /p) cd dir type copy del
  * md rd ren move cls exit rem goto call shift pause setlocal endlocal ver
- * title pushd popd if for (lists, wildcards, /l); external programs via
+ * title pushd popd if for (lists, wildcards, /l) start; external programs via
  * PATH/PATHEXT, batch files in-process.
  * Not yet: for /f, delayed expansion inside for bodies per iteration,
- * escape character ^ beyond a single next char, start, assoc.
+ * escape character ^ beyond a single next char, assoc.
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#include <shellapi.h>
 
 #define LINE_MAX_ 8192
 
@@ -981,6 +982,70 @@ static int do_goto(const char *label, io_t io)
     return 1;
 }
 
+/* start ["title"] [/d dir] [/wait] [/b] [/min] [/max] ... target [args]:
+ * ShellExecuteEx, so programs, documents and URLs (roblox-studio-auth:...)
+ * open the way Explorer would */
+static int bi_start(char *args, io_t io)
+{
+    char tok[LINE_MAX_], dir[MAX_PATH] = "";
+    char *p = skip_ws(args);
+    int wait = 0, show = SW_SHOWNORMAL;
+    int titled = 0;
+    for (;;) {
+        p = skip_ws(p);
+        if (*p == '"' && !titled) { p = next_token(p, tok, sizeof tok); titled = 1; continue; }   /* the title */
+        if (*p != '/') break;
+        char *after = next_token(p, tok, sizeof tok);
+        if (!_stricmp(tok, "/d")) { after = next_token(after, dir, sizeof dir); unquote(dir); }
+        else if (!_strnicmp(tok, "/d", 2)) { snprintf(dir, sizeof dir, "%s", tok + 2); unquote(dir); }
+        else if (!_stricmp(tok, "/wait")) wait = 1;
+        else if (!_stricmp(tok, "/min")) show = SW_SHOWMINNOACTIVE;
+        else if (!_stricmp(tok, "/max")) show = SW_SHOWMAXIMIZED;
+        else if (!_stricmp(tok, "/b") || !_stricmp(tok, "/i") || !_stricmp(tok, "/low") || !_stricmp(tok, "/normal") ||
+                 !_stricmp(tok, "/high") || !_stricmp(tok, "/realtime") || !_stricmp(tok, "/abovenormal") ||
+                 !_stricmp(tok, "/belownormal") || !_stricmp(tok, "/separate") || !_stricmp(tok, "/shared")) {}
+        else break;                                             /* not a switch: the target */
+        p = after;
+    }
+    char *rest = next_token(p, tok, sizeof tok);
+    unquote(tok);
+    rest = skip_ws(rest);
+    rtrim(rest);
+    if (!tok[0]) snprintf(tok, sizeof tok, "cmd.exe");         /* plain "start": a new interpreter */
+
+    static WCHAR wfile[LINE_MAX_], wparams[LINE_MAX_], wdir[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, tok, -1, wfile, LINE_MAX_);
+    MultiByteToWideChar(CP_ACP, 0, rest, -1, wparams, LINE_MAX_);
+    MultiByteToWideChar(CP_ACP, 0, dir, -1, wdir, MAX_PATH);
+    SHELLEXECUTEINFOW se;
+    memset(&se, 0, sizeof se);
+    se.cbSize = sizeof se;
+    se.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    se.lpFile = wfile;
+    se.lpParameters = *rest ? wparams : NULL;
+    se.lpDirectory = dir[0] ? wdir : NULL;
+    se.nShow = show;
+    if (!ShellExecuteExW(&se)) {
+        DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND)
+            out_fmt(io.err, "The system cannot find the file %s.\r\n", tok);
+        else
+            out_fmt(io.err, "Windows cannot open %s (error %lu).\r\n", tok, (unsigned long)e);
+        return 9059;
+    }
+    int code = 0;
+    if (se.hProcess) {
+        if (wait) {
+            DWORD c = 0;
+            WaitForSingleObject(se.hProcess, INFINITE);
+            GetExitCodeProcess(se.hProcess, &c);
+            code = (int)c;
+        }
+        CloseHandle(se.hProcess);
+    }
+    return code;
+}
+
 static int run_builtin(char *cmd, io_t io, int *handled)
 {
     char *p = skip_ws(cmd);
@@ -1043,6 +1108,7 @@ static int run_builtin(char *cmd, io_t io, int *handled)
         int r = run_builtin(a, io, &h2);
         return h2 ? r : run_external(a, io, 1, NULL);
     }
+    if (IS("start")) return bi_start(args, io);
     if (IS("path")) {
         char *a = skip_ws(args);
         if (!*a) { char v[8192]; if (GetEnvironmentVariableA("PATH", v, sizeof v)) out_fmt(io.out, "PATH=%s\r\n", v); return 0; }

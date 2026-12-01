@@ -249,6 +249,7 @@ NTSTATUS wb_NtUserWbSetLayered(HANDLE Window, ULONG Flags, ULONG Key, ULONG Alph
 /* files (only this process's windows, never the screen)               */
 
 int wb_debug_click(uint32_t hwnd, int x, int y);   /* win_input.c */
+int wb_debug_type(uint32_t hwnd, const char *s);
 
 static void shot_dump(const char *dir)
 {
@@ -304,6 +305,21 @@ static void *shot_thread(void *arg)
             int n = fscanf(cf, "%llx %d %d", &h, &x, &y);
             fclose(cf);
             if (n == 3 && wb_debug_click((uint32_t)h, x, y)) unlink(clk);
+        }
+        snprintf(clk, sizeof clk, "%s/type", dir);
+        cf = fopen(clk, "r");
+        if (cf) {                                     /* "hwnd text...": keys typed into that window */
+            static char text[16384];
+            size_t got = fread(text, 1, sizeof text - 1, cf);
+            fclose(cf);
+            text[got] = 0;
+            char *sp = strchr(text, ' ');
+            if (sp) {
+                *sp = 0;
+                size_t tl = strlen(sp + 1);
+                if (tl && sp[tl] == '\n') sp[tl] = 0;  /* the file's own final newline */
+                if (wb_debug_type((uint32_t)strtoull(text, NULL, 16), sp + 1)) unlink(clk);
+            }
         }
         if (stat(trig, &st) == 0 && (st.st_mtim.tv_sec != last.tv_sec || st.st_mtim.tv_nsec != last.tv_nsec)) {
             last = st.st_mtim;

@@ -10,6 +10,7 @@
  *
  * In a command template %1 and %L are the file or URL, %* the
  * parameters; a template without %1 gets the file appended, quoted.
+ * Classes are looked up in HKCU\Software\Classes before HKEY_CLASSES_ROOT.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "wb/minidll.h"
@@ -17,6 +18,7 @@
 
 typedef void *HKEY;
 #define HKEY_CLASSES_ROOT ((HKEY)(ULONG_PTR)0x80000000)
+#define HKEY_CURRENT_USER ((HKEY)(ULONG_PTR)0x80000001)
 #define KEY_READ          0x20019
 #define REG_SZ            1
 #define REG_EXPAND_SZ     2
@@ -96,11 +98,28 @@ static int scheme_len(LPCWSTR s)
     return i >= 2 && s[i] == ':' ? i : 0;
 }
 
+/* HKCR\<key> the way Windows merges it: HKCU\Software\Classes first (per-user
+ * installers such as Roblox's register there), then the machine classes */
+static LONG open_class(LPCWSTR key, HKEY *k)
+{
+    static const WCHAR user[] = L"Software\\Classes\\";
+    SIZE_T n = wcslen(user) + wcslen(key) + 1;
+    WCHAR *full = walloc(n);
+    if (full) {
+        lstrcpyW(full, user);
+        lstrcatW(full, key);
+        LONG r = RegOpenKeyExW(HKEY_CURRENT_USER, full, 0, KEY_READ, k);
+        wfree(full);
+        if (!r) return 0;
+    }
+    return RegOpenKeyExW(HKEY_CLASSES_ROOT, key, 0, KEY_READ, k);
+}
+
 /* a string value of HKCR\<key>, expanded; caller frees */
 static WCHAR *reg_string(LPCWSTR key, LPCWSTR value)
 {
     HKEY k;
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &k)) return NULL;
+    if (open_class(key, &k)) return NULL;
     DWORD type = 0, bytes = 0;
     WCHAR *out = NULL;
     if (!RegQueryValueExW(k, value, NULL, &type, NULL, &bytes) && (type == REG_SZ || type == REG_EXPAND_SZ) &&
@@ -122,7 +141,7 @@ static WCHAR *reg_string(LPCWSTR key, LPCWSTR value)
 static int reg_has(LPCWSTR key, LPCWSTR value)
 {
     HKEY k;
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &k)) return 0;
+    if (open_class(key, &k)) return 0;
     DWORD type, bytes = 0;
     int ok = !RegQueryValueExW(k, value, NULL, &type, NULL, &bytes);
     RegCloseKey(k);

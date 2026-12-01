@@ -79,13 +79,18 @@ TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
 .PHONY: all test clean
 CMD_EXE := $(WINLIB)/cmd.exe
+REG_EXE := $(WINLIB)/reg.exe
 
-all: $(BUILD)/winbridge $(GUI_SO) $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(GDI32) $(USER32) $(DWMAPI) $(UXTHEME) $(CMD_EXE) $(TEST_EXES) $(TEST_DLLS)
+all: $(BUILD)/winbridge $(GUI_SO) $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(GDI32) $(USER32) $(DWMAPI) $(UXTHEME) $(CMD_EXE) $(REG_EXE) $(TEST_EXES) $(TEST_DLLS)
 
 # ---- programs shipped in system32 (ordinary Windows programs, normal mingw CRT)
 $(CMD_EXE): programs/cmd/cmd.c
 	@mkdir -p $(dir $@)
-	$(MINGW) -O2 -Wall -Wextra -Wno-format -o $@ $<
+	$(MINGW) -O2 -Wall -Wextra -Wno-format -o $@ $< -lshell32
+
+$(REG_EXE): programs/reg/reg.c
+	@mkdir -p $(dir $@)
+	$(MINGW) -O2 -Wall -Wextra -Wno-format -municode -o $@ $<
 
 $(GEN)/.stamp: spec/ntsvc.spec tools/gen_ntsvc.py
 	$(PYTHON) tools/gen_ntsvc.py spec/ntsvc.spec $(GEN)

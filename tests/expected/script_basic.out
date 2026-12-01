@@ -42,5 +42,16 @@ setlocal: inside
 endlocal: WinBridge
 delayed: 2
 not-found errorlevel=9009
+start /wait errorlevel=7
+start missing errorlevel=9059
+
+HKEY_CURRENT_USER\Software\WbScript
+    Name    REG_SZ    two words
+
+
+HKEY_CURRENT_USER\Software\WbScript\Sub
+    (Default)    REG_DWORD    0x10
+
+reg deleted errorlevel=1
 cleanup ok
 done
