@@ -26,6 +26,11 @@ PASS  DisconnectNamedPipe
 PASS  open the byte pipe
 PASS  byte pipe: a stream
 PASS  message read mode on a byte pipe: ERROR_INVALID_PARAMETER
+PASS  overlapped ConnectNamedPipe: ERROR_IO_PENDING
+PASS  the event was reset
+PASS  a client opens it
+PASS  the event fires
+PASS  GetOverlappedResult
 PASS  start the pipe child
 PASS  ConnectNamedPipe waits for the child
 PASS  message from the child

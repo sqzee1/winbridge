@@ -303,3 +303,18 @@ NTSTATUS wb_NtUserWbTrackMouseEvent(PVOID Tme)
     pthread_mutex_unlock(&win_lock);
     return st;
 }
+
+/* debugging (WB_SHOT_DIR, win_surface.c): a left click at x, y of a
+ * top-level's surface, as if the compositor had sent it */
+int wb_debug_click(uint32_t hwnd, int x, int y)
+{
+    pthread_mutex_lock(&win_lock);
+    int ours = get_win(hwnd) != NULL;
+    pthread_mutex_unlock(&win_lock);
+    if (!ours) return 0;
+    h_pointer(hwnd, WB_PTR_ENTER, x, y, 0, 0, 0, 0);
+    h_pointer(hwnd, WB_PTR_MOTION, x, y, 0, 0, 0, 0);
+    h_pointer(hwnd, WB_PTR_BUTTON, x, y, WB_BTN_LEFT, 1, 0, 0);
+    h_pointer(hwnd, WB_PTR_BUTTON, x, y, WB_BTN_LEFT, 0, 0, 0);
+    return 1;
+}

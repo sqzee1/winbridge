@@ -16,7 +16,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/dispatch.c src/wbcore/object.c src/wbcore/sync.c src/wbcore/thread.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
              src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
-             src/wbcore/registry.c src/wbcore/process.c src/wbcore/inherit.c src/wbcore/server.c src/wbcore/server_client.c \
+             src/wbcore/registry.c src/wbcore/process.c src/wbcore/inherit.c src/wbcore/shellopen.c src/wbcore/server.c src/wbcore/server_client.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
              src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c \
@@ -66,7 +66,8 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/gl_basic.exe $(BUILD)/tests/gl_resize.exe \
              $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe \
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
-             $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe
+             $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe \
+             $(BUILD)/tests/shellexec.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -265,7 +266,7 @@ endif
 BASE_LIBS   := $(LIB)/libkernel32.a $(LIB)/libntdll.a
 $(foreach d,$(SIMPLE_DLLS),$(eval $(d)_LIBS := $(BASE_LIBS)))
 ole32_LIBS   := $(LIB)/libuser32.a $(LIB)/libadvapi32.a $(BASE_LIBS)
-shell32_LIBS := $(LIB)/libole32.a $(BASE_LIBS)
+shell32_LIBS := $(LIB)/libole32.a $(LIB)/libadvapi32.a $(BASE_LIBS)
 mswsock_LIBS  := $(LIB)/libws2_32.a $(BASE_LIBS)
 iphlpapi_LIBS := $(LIB)/libws2_32.a $(BASE_LIBS)
 crypt32_LIBS  := $(LIB)/libadvapi32.a $(BASE_LIBS)
@@ -429,6 +430,10 @@ $(BUILD)/tests/thread_ext.exe: tests/thread_ext.c $(LIB)/libkernel32.a
 $(BUILD)/tests/inherit.exe: tests/inherit.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
+
+$(BUILD)/tests/shellexec.exe: tests/shellexec.c $(LIB)/libshell32.a $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libshell32.a $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
 
 $(BUILD)/tests/ipc_basic.exe: tests/ipc_basic.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)

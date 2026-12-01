@@ -31,6 +31,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <linux/futex.h>
 #include <stdlib.h>
 #include <string.h>
@@ -288,6 +289,54 @@ static NTSTATUS listen_pipe(wb_object *o)
     }
 }
 
+/* overlapped ConnectNamedPipe: a helper thread waits for the client and
+ * completes the IOSB, the event and the completion port */
+typedef struct { wb_object *o, *ev; IO_STATUS_BLOCK *iosb; PVOID apc_ctx; } listen_op;
+
+static void *listen_thread(void *arg)
+{
+    listen_op *op = arg;
+    NTSTATUS st = listen_pipe(op->o);
+    if (st == STATUS_PIPE_CONNECTED) st = STATUS_SUCCESS;   /* connected while we waited */
+    wb_io_complete(op->o, op->iosb, op->ev, op->apc_ctx, st, 0, 0);
+    if (op->ev) wb_obj_release(op->ev);
+    wb_obj_release(op->o);
+    free(op);
+    return NULL;
+}
+
+static NTSTATUS listen_async(wb_object *o, HANDLE event, PVOID apc_ctx, IO_STATUS_BLOCK *iosb)
+{
+    if (o->u.file.connected) return STATUS_PIPE_CONNECTED;
+    NTSTATUS st = check_connected(o);
+    if (NT_SUCCESS(st)) return STATUS_PIPE_CONNECTED;
+    if (st != STATUS_PIPE_LISTENING) return st;
+    listen_op *op = calloc(1, sizeof *op);
+    if (!op) return STATUS_NO_MEMORY;
+    if (event && !(op->ev = wb_handle_ref(event, WB_OBJ_EVENT, &st))) { free(op); return st; }
+    if (event) wb_NtResetEvent(event, NULL);
+    wb_obj_ref(o);
+    op->o = o;
+    op->iosb = iosb;
+    op->apc_ctx = apc_ctx;
+    iosb->u.Status = STATUS_PENDING;
+    iosb->Information = 0;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&at, 64 * 1024);
+    pthread_t t;
+    int rc = pthread_create(&t, &at, listen_thread, op);
+    pthread_attr_destroy(&at);
+    if (rc) {
+        if (op->ev) wb_obj_release(op->ev);
+        wb_obj_release(o);
+        free(op);
+        return STATUS_NO_MEMORY;
+    }
+    return STATUS_PENDING;
+}
+
 static NTSTATUS disconnect_pipe(wb_object *o)
 {
     wbs_req rq;
@@ -386,7 +435,11 @@ NTSTATUS wb_NtFsControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, P
 
     switch (FsControlCode) {
     case FSCTL_PIPE_LISTEN:
-        st = kind == NP_SERVER ? listen_pipe(o) : STATUS_ILLEGAL_FUNCTION;
+        if (kind != NP_SERVER) st = STATUS_ILLEGAL_FUNCTION;
+        else if (Event || ApcContext) {                  /* overlapped: pend, complete from a thread */
+            st = listen_async(o, Event, ApcContext, IoStatusBlock);
+            if (st == STATUS_PENDING) { wb_obj_release(o); return st; }
+        } else st = listen_pipe(o);
         break;
     case FSCTL_PIPE_DISCONNECT:
         st = kind == NP_SERVER ? disconnect_pipe(o) : STATUS_ILLEGAL_FUNCTION;

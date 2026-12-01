@@ -1,0 +1,6 @@
+PASS  ShellExecuteEx runs a program with parameters
+PASS  register a URL protocol
+PASS  the protocol handler gets the URL as %1
+PASS  a missing file: SE_ERR_FNF
+PASS  an unknown scheme: SE_ERR_NOASSOC
+shellexec: all passed

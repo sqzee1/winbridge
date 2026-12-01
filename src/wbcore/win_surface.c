@@ -8,6 +8,10 @@
 #define _GNU_SOURCE
 #include "win_private.h"
 
+#include <sys/stat.h>
+
+static void shot_start(void);
+
 int surface_resize(wwin *w, int cw, int ch)
 {
     if (cw < 1) cw = 1;
@@ -103,6 +107,8 @@ static void do_present(const present_job *j)
 /* present every dirty top-level window of a thread; call without the lock */
 void flush_thread(uint32_t tid)
 {
+    static pthread_once_t shot_once = PTHREAD_ONCE_INIT;
+    pthread_once(&shot_once, shot_start);
     present_job jobs[16];
     int n = 0;
     pthread_mutex_lock(&win_lock);
@@ -235,4 +241,84 @@ NTSTATUS wb_NtUserWbSetLayered(HANDLE Window, ULONG Flags, ULONG Key, ULONG Alph
     }
     pthread_mutex_unlock(&win_lock);
     return STATUS_SUCCESS;
+}
+
+/* ------------------------------------------------------------------ */
+/* debugging: with WB_SHOT_DIR set, touching "$WB_SHOT_DIR/shot" makes  */
+/* every process write its visible top-levels' pixels there as PPM     */
+/* files (only this process's windows, never the screen)               */
+
+int wb_debug_click(uint32_t hwnd, int x, int y);   /* win_input.c */
+
+static void shot_dump(const char *dir)
+{
+    char list[PATH_MAX];
+    snprintf(list, sizeof list, "%s/%d-windows.txt", dir, (int)getpid());
+    FILE *lf = fopen(list, "w");
+    pthread_mutex_lock(&win_lock);
+    for (int i = 1; i < win_hi; i++) {
+        wwin *t = windows[i];
+        if (lf && t && t->used && t->visible && t->surf) {
+            char title[256] = "";
+            if (t->text) wb_utf16_to_utf8(t->text, -1, title, sizeof title);
+            fprintf(lf, "%llx %ld %ld %ld %ld %s\n", (unsigned long long)t->hwnd, (long)t->wr.left, (long)t->wr.top,
+                    (long)t->wr.right, (long)t->wr.bottom, title);
+        }
+    }
+    if (lf) fclose(lf);
+    for (int i = 1; i < win_hi; i++) {
+        wwin *w = windows[i];
+        if (!w || !w->used || !w->visible || !w->surf || !w->surf->bits) continue;
+        wb_surface *s = w->surf;
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/%d-win-%llx-%dx%d.ppm", dir, (int)getpid(), (unsigned long long)w->hwnd, s->width, s->height);
+        FILE *f = fopen(path, "wb");
+        if (!f) continue;
+        fprintf(f, "P6\n%d %d\n255\n", s->width, s->height);
+        for (int y = 0; y < s->height; y++)
+            for (int x = 0; x < s->width; x++) {
+                uint32_t p = s->bits[(size_t)y * s->stride + x];
+                unsigned char rgb[3] = { (unsigned char)(p >> 16), (unsigned char)(p >> 8), (unsigned char)p };
+                fwrite(rgb, 1, 3, f);
+            }
+        fclose(f);
+    }
+    pthread_mutex_unlock(&win_lock);
+}
+
+static void *shot_thread(void *arg)
+{
+    const char *dir = arg;
+    char trig[PATH_MAX];
+    snprintf(trig, sizeof trig, "%s/shot", dir);
+    struct stat st;
+    struct timespec last = { 0, 0 };
+    if (stat(trig, &st) == 0) last = st.st_mtim;       /* only touches after we started */
+    for (;;) {
+        char clk[PATH_MAX];
+        snprintf(clk, sizeof clk, "%s/click", dir);
+        FILE *cf = fopen(clk, "r");
+        if (cf) {                                     /* "hwnd x y": a left click, by the window's owner */
+            unsigned long long h;
+            int x, y;
+            int n = fscanf(cf, "%llx %d %d", &h, &x, &y);
+            fclose(cf);
+            if (n == 3 && wb_debug_click((uint32_t)h, x, y)) unlink(clk);
+        }
+        if (stat(trig, &st) == 0 && (st.st_mtim.tv_sec != last.tv_sec || st.st_mtim.tv_nsec != last.tv_nsec)) {
+            last = st.st_mtim;
+            shot_dump(dir);
+        }
+        struct timespec ts = { 0, 500 * 1000 * 1000 };
+        nanosleep(&ts, NULL);
+    }
+    return NULL;
+}
+
+static void shot_start(void)
+{
+    const char *dir = getenv("WB_SHOT_DIR");
+    if (!dir || !*dir) return;
+    pthread_t t;
+    if (pthread_create(&t, NULL, shot_thread, (void *)dir) == 0) pthread_detach(t);
 }

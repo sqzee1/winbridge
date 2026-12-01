@@ -31,6 +31,7 @@
 #include "wb/vkinfo.h"
 #include "wb/cryptinfo.h"
 #include "wb/audioinfo.h"
+#include "wb/shellinfo.h"
 
 #define ERROR_INVALID_HANDLE        6
 #define ERROR_INVALID_PARAMETER     87
@@ -468,6 +469,8 @@ NTSTATUS wb_NtWbUnixCall(ULONG Lib, ULONG Func, PVOID Params)
         return wb_crypto_call(Func, Params);
     case WB_UNIX_AUDIO:
         return wb_audio_call(Func, Params);
+    case WB_UNIX_SHELL:
+        return wb_shell_call(Func, Params);
     }
     return STATUS_INVALID_PARAMETER;
 }

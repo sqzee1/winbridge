@@ -15,6 +15,7 @@ EXPORTS
     SHGetMalloc
     SHGetPathFromIDListW
     SHGetStockIconInfo
+    ShellExecuteA
     ShellExecuteExW
     ShellExecuteW
     Shell_NotifyIconGetRect

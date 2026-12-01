@@ -99,7 +99,7 @@ ReadFile/WriteFile  ◄═══════════ socket direto, sem o se
 
 - **Tipos:** pipe de bytes usa `SOCK_STREAM`; pipe de mensagens usa `SOCK_SEQPACKET`, que preserva os limites de cada mensagem.
 - **Leitura parcial:** uma mensagem maior que o buffer de leitura fica guardada no handle e sai nas próximas leituras. No modo de leitura de mensagem, a leitura parcial dá `ERROR_MORE_DATA`, como no Windows.
-- **Conexão:** se o cliente conectar antes do `ConnectNamedPipe`, ele devolve `ERROR_PIPE_CONNECTED`. `DisconnectNamedPipe` troca o socketpair mantendo o mesmo número de fd.
+- **Conexão:** se o cliente conectar antes do `ConnectNamedPipe`, ele devolve `ERROR_PIPE_CONNECTED`. `DisconnectNamedPipe` troca o socketpair mantendo o mesmo número de fd. Com `OVERLAPPED`, o `ConnectNamedPipe` devolve `ERROR_IO_PENDING`, zera o evento e uma thread do host espera o cliente; na conexão ela preenche o `OVERLAPPED`, sinaliza o evento e posta na porta de completion associada (o Studio escuta assim o pipe do handler de crash).
 - **Implementados:** `WaitNamedPipe`, `PeekNamedPipe`, `SetNamedPipeHandleState`, `TransactNamedPipe` e `CallNamedPipe`.
 - **Ciclo de vida:** a instância vive enquanto o pipe server mantiver o handle aberto (ou estiver vivo). Quando a última instância fecha, o nome some.
 
@@ -128,7 +128,7 @@ O servidor ([server.c](../src/wbcore/server.c)) é uma única thread com `poll`,
 
 ## Ainda falta
 
-- I/O overlapped e IOCP nos pipes (o Chromium precisa; depende das APCs), `PIPE_NOWAIT`, quotas, impersonation, `GetNamedPipeInfo`.
+- Leitura e escrita overlapped nos pipes (só o `ConnectNamedPipe` pende; o Chromium precisa do resto), cancelar um `ConnectNamedPipe` pendente ao fechar o handle, `PIPE_NOWAIT`, quotas, impersonation, `GetNamedPipeInfo`.
 - Job objects, `OpenProcess` por PID; herança de threads, sockets, chaves de registro, portas de completion, timers e seções de imagem.
 - Notificação de mudança no registro (`RegNotifyChangeKeyValue`).
 - Seções de imagem com nome, `NtQuerySection`, `NtExtendSection`, `SEC_RESERVE` com commit parcial.

@@ -23,6 +23,7 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/wbcore/crypto.c`, `include/wb/cryptinfo.h` | cripto no host (OpenSSL por dlopen: RNG, hash, PKCS#12, TLS por memory BIOs); DLLs em `dlls/bcrypt`, `crypt32`, `secur32` (Schannel), `advapi32/crypt.c` |
 | `dlls/combase/`, `dlls/ole32/com.c`, `dlls/rpcrt4/` | WinRT base (`HSTRING`, `Ro*`), runtime COM em processo (FTM, streams entre threads, `CoCreateInstance`), UUIDs |
 | `src/wbcore/audio.c`, `include/wb/audioinfo.h` | áudio no host (`libpulse-simple` por dlopen, dispositivo nulo); DLLs em `dlls/winmm/wave.c`, `mmdevapi` (WASAPI), `msacm32`, `msdmo`, `mfplat`, `evr` |
+| `dlls/shell32/exec.c`, `src/wbcore/shellopen.c` | `ShellExecute*` (HKCR, protocolos) e URLs abertas no navegador do host |
 | `src/wbcore/window.c`, `win_*.c` | gerenciador de janelas (papel do win32k) |
 | `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType, EGL, Vulkan) |
 | `spec/vk.spec`, `dlls/vulkan-1/`, `src/wbcore/win_vk.c` | Vulkan: comandos gerados do `vk.xml` (`tools/vk_spec.py`, `tools/gen_vk.py`), WSI no host |

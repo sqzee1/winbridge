@@ -265,6 +265,7 @@ Com display, o EGL usa a plataforma Wayland sobre o próprio `wl_display` do dri
 
 ## Testes
 
+- **Captura das janelas de um processo.** Com `WB_SHOT_DIR=<pasta>`, cada `touch <pasta>/shot` faz todo processo WinBridge gravar os pixels das suas janelas top-level visíveis em `<pasta>/<pid>-win-<hwnd>-<w>x<h>.ppm`. Só o conteúdo GDI da janela entra (subsurfaces GL/Vulkan não), e nada da tela do usuário.
 - **Suíte automática.** `tests/gui_basic.c` tem 86 checks e roda dentro do `make test` com `WB_NO_DISPLAY=1`: sem display, mas com FreeType. Cobre:
   - classes e ordem das mensagens de criação
   - texto e longs da janela, filhos

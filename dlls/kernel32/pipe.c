@@ -1,7 +1,6 @@
 /* pipe.c - named pipes (\\.\pipe\name). The host side is src/wbcore/pipe.c;
  * clients open the name with an ordinary CreateFile.
- * Synchronous only for now: FILE_FLAG_OVERLAPPED is accepted but the
- * handle behaves as a blocking one.
+ * ConnectNamedPipe honors an OVERLAPPED; reads and writes still block.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "k32.h"
@@ -89,8 +88,12 @@ static NTSTATUS fsctl(HANDLE h, ULONG code, PVOID in, ULONG inlen, PVOID out, UL
 
 K32 BOOL ConnectNamedPipe(HANDLE h, LPVOID overlapped)
 {
-    (void)overlapped;           /* synchronous: returns when a client connects */
-    NTSTATUS st = fsctl(h, FSCTL_PIPE_LISTEN, NULL, 0, NULL, 0, NULL);
+    NTSTATUS st;
+    if (overlapped) {           /* pends until a client connects; event and port signal it */
+        st = k32_overlapped_fsctl(h, FSCTL_PIPE_LISTEN, overlapped);
+        if (st == STATUS_PENDING) { SetLastError(997 /* ERROR_IO_PENDING */); return FALSE; }
+    } else
+        st = fsctl(h, FSCTL_PIPE_LISTEN, NULL, 0, NULL, 0, NULL);   /* returns when a client connects */
     return NT_SUCCESS(st) ? TRUE : k32_fail(st);   /* PIPE_CONNECTED -> ERROR_PIPE_CONNECTED */
 }
 

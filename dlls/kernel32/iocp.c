@@ -41,6 +41,15 @@ BOOL k32_overlapped_io(HANDLE h, void *buf, DWORD len, LPDWORD done, void *ovp, 
     return NT_SUCCESS(st) ? TRUE : k32_fail(st);
 }
 
+/* ConnectNamedPipe & co with an OVERLAPPED (pipe.c) */
+NTSTATUS k32_overlapped_fsctl(HANDLE h, ULONG code, void *ovp)
+{
+    OVERLAPPED *ov = ovp;
+    ov->Internal = (ULONG_PTR)STATUS_PENDING;
+    ov->InternalHigh = 0;
+    return NtFsControlFile(h, ov_event(ov), NULL, ov_ctx(ov), (PIO_STATUS_BLOCK)ov, code, NULL, 0, NULL, 0);
+}
+
 K32 HANDLE CreateIoCompletionPort(HANDLE file, HANDLE existing, ULONG_PTR key, DWORD threads)
 {
     HANDLE port = existing;

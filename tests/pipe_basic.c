@@ -140,6 +140,23 @@ int start(void)
     CloseHandle(bcli);
     CloseHandle(bsrv);
 
+    /* ---- overlapped ConnectNamedPipe: pends, the event fires when a client opens ---- */
+    HANDLE osrv = CreateNamedPipeW(L"\\\\.\\pipe\\WbOverlapped", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                   PIPE_TYPE_BYTE, 1, 512, 512, 0, NULL);
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = CreateEventW(NULL, TRUE, TRUE, NULL);
+    ok = ConnectNamedPipe(osrv, &ov);
+    t_check(!ok && GetLastError() == ERROR_IO_PENDING, "overlapped ConnectNamedPipe: ERROR_IO_PENDING", GetLastError());
+    t_check(WaitForSingleObject(ov.hEvent, 0) == WAIT_TIMEOUT, "the event was reset", 0);
+    HANDLE ocli = CreateFileW(L"\\\\.\\pipe\\WbOverlapped", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    t_check(ocli != INVALID_HANDLE_VALUE, "a client opens it", GetLastError());
+    t_check(WaitForSingleObject(ov.hEvent, 5000) == WAIT_OBJECT_0, "the event fires", 0);
+    t_check(GetOverlappedResult(osrv, &ov, &got, FALSE), "GetOverlappedResult", GetLastError());
+    CloseHandle(ocli);
+    CloseHandle(osrv);
+    CloseHandle(ov.hEvent);
+
     /* ---- across processes: the child waits for the pipe, sends a ping, expects a pong ---- */
     PROCESS_INFORMATION pi;
     t_check(run_child(L"pipe", &pi), "start the pipe child", GetLastError());

@@ -1,7 +1,7 @@
 /* shell32.c - the shell pieces applications use without a shell: the
  * command line splitter, known folders (from the environment the prefix
  * sets up), a minimal path-only ITEMIDLIST, and refusals for what needs
- * a desktop shell (file associations, shell items, icons, dialogs).
+ * a desktop shell (shell items, icons, dialogs). ShellExecute is exec.c.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #define WB_MINIDLL_MAIN
@@ -16,8 +16,6 @@ IMPORT HRESULT CoGetMalloc(DWORD, void **);
 
 #define ERROR_FILE_NOT_FOUND    2
 #define ERROR_INVALID_PARAMETER 87
-#define ERROR_NO_ASSOCIATION    1155
-#define SE_ERR_NOASSOC          31
 #define FILE_ATTRIBUTE_DIRECTORY 0x10
 
 typedef struct { USHORT cb; BYTE abID[1]; } SHITEMID;
@@ -304,32 +302,6 @@ EXPORT HRESULT SHGetImageList(int list, REFIID iid, void **out)
     (void)list; (void)iid;
     if (out) *out = NULL;
     return E_NOTIMPL;
-}
-
-/* no file associations: nothing is opened */
-EXPORT HANDLE ShellExecuteW(HWND hwnd, LPCWSTR verb, LPCWSTR file, LPCWSTR params, LPCWSTR dir, int show)
-{
-    (void)hwnd; (void)verb; (void)file; (void)params; (void)dir; (void)show;
-    SetLastError(ERROR_NO_ASSOCIATION);
-    return (HANDLE)(ULONG_PTR)SE_ERR_NOASSOC;
-}
-
-typedef struct {
-    DWORD cbSize;
-    ULONG fMask;
-    HWND hwnd;
-    LPCWSTR lpVerb, lpFile, lpParameters, lpDirectory;
-    int nShow;
-    HANDLE hInstApp;
-    /* ... */
-} SHELLEXECUTEINFOW;
-
-EXPORT BOOL ShellExecuteExW(SHELLEXECUTEINFOW *info)
-{
-    if (!info || info->cbSize < sizeof *info) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
-    info->hInstApp = (HANDLE)(ULONG_PTR)SE_ERR_NOASSOC;
-    SetLastError(ERROR_NO_ASSOCIATION);
-    return FALSE;
 }
 
 /* the notification area: icons are accepted, there is no tray to show them */
