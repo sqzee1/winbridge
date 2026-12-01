@@ -268,7 +268,8 @@ Com display, o EGL usa a plataforma Wayland sobre o próprio `wl_display` do dri
 - Popup reaproveitado (menus do Qt) é movido no driver ao reaparecer: um `SetWindowPos` com a janela escondida não chegava ao Wayland e o menu abria na posição antiga.
 - Perder a conexão Wayland encerra o processo (`_exit(1)`) em vez de deixá-lo girando.
 - Injeção para testes sem display, em `WB_SHOT_DIR`: arquivo `click` (`hwnd x y`, coordenadas da superfície), `type` (`hwnd texto`, com `{enter}`, `{ctrl+enter}`…) e `<pid>-windows.txt` com as janelas. Na barra de comando do Studio, `{ctrl+enter}` executa.
-- Aberto: o Studio não termina no File > Exit (janelas somem, processo fica).
+- O File > Exit termina o Studio em ~5 s (a causa estava no áudio e na saída do processo, [audio.md](audio.md) e [processes.md](processes.md)).
+- Menus sem dono (Qt: `WS_POPUP` sem owner) só viram popup `xdg` pendurado na janela ativa. No weston headless ninguém recebe foco, então o menu File saía como top-level e o compositor o punha em qualquer lugar. O clique de depuração (`WB_SHOT_DIR`/`click`) agora ativa o top-level antes, como faz um clique real, e o menu abre sob o botão.
 
 ## Testes
 

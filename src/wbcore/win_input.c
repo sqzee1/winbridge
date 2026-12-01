@@ -309,9 +309,15 @@ NTSTATUS wb_NtUserWbTrackMouseEvent(PVOID Tme)
 int wb_debug_click(uint32_t hwnd, int x, int y)
 {
     pthread_mutex_lock(&win_lock);
-    int ours = get_win(hwnd) != NULL;
+    wwin *w = get_win(hwnd);
+    int ours = w != NULL;
+    /* a real click on a top-level gives it keyboard focus first, and with it
+       activation (ownerless menus hang from the active window); a headless
+       compositor never does */
+    int activate = w && w->drv_kind != WB_SURF_POPUP && active_hwnd != hwnd;
     pthread_mutex_unlock(&win_lock);
     if (!ours) return 0;
+    if (activate) { h_focus(hwnd, 1); usleep(100000); }
     h_pointer(hwnd, WB_PTR_ENTER, x, y, 0, 0, 0, 0);
     h_pointer(hwnd, WB_PTR_MOTION, x, y, 0, 0, 0, 0);
     usleep(100000);
