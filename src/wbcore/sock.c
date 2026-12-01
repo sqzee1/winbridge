@@ -32,11 +32,13 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
@@ -225,6 +227,31 @@ static ULONG addr_to_win(const struct sockaddr_storage *a, void *w)
     }
     memset(w, 0, 16);
     return 16;
+}
+
+/* WB_SOCK_TRACE=1: one line per datagram-socket operation, for transport bugs */
+static int sock_trace(void)
+{
+    static int t = -1;
+    if (t < 0) t = getenv("WB_SOCK_TRACE") != NULL;
+    return t;
+}
+
+static void trace_addr(const char *what, int fd, const struct sockaddr_storage *a, long r, int err)
+{
+    char host[64] = "-";
+    int port = 0;
+    if (a && a->ss_family == AF_INET) {
+        const struct sockaddr_in *i = (const struct sockaddr_in *)a;
+        inet_ntop(AF_INET, &i->sin_addr, host, sizeof host);
+        port = ntohs(i->sin_port);
+    } else if (a && a->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *i = (const struct sockaddr_in6 *)a;
+        inet_ntop(AF_INET6, &i->sin6_addr, host, sizeof host);
+        port = ntohs(i->sin6_port);
+    }
+    fprintf(stderr, "winbridge: udp fd %d %s %s:%d -> %ld%s%s\n", fd, what, host, port, r,
+            err ? " " : "", err ? strerror(err) : "");
 }
 
 /* ---- sockets and operations ---- */
@@ -526,6 +553,11 @@ static int try_recv(struct wb_sock *s, sock_op *op)
     s->ev_enabled |= (op->flags & W_MSG_OOB) ? FD_OOB : FD_READ;
 
     ssize_t r = total ? recvmsg(s->fd, &mh, fl) : 0;
+    if (s->type == 2 && sock_trace() && !(r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))) {
+        int e = r < 0 ? errno : 0;
+        trace_addr("recv", s->fd, op->addr && r >= 0 ? &from : NULL, (long)r, e);
+        errno = e;
+    }
     if (r < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
         op->st = errno == EPIPE ? STATUS_CONNECTION_RESET : errno_to_status(errno);
@@ -572,6 +604,11 @@ static int try_send(struct wb_sock *s, sock_op *op)
 
     for (;;) {
         ssize_t r = sendmsg(s->fd, &mh, fl);
+        if (s->type == 2 && sock_trace()) {
+            int e = r < 0 ? errno : 0;
+            trace_addr("send", s->fd, op->dest_len ? &op->dest : NULL, (long)r, e);
+            errno = e;
+        }
         if (r < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) { s->ev_enabled |= FD_WRITE; return 0; }
@@ -949,8 +986,10 @@ static NTSTATUS op_issue(wb_object *file, struct wb_sock *s, sock_op *op, wb_obj
                 op->st = s->connect_err ? errno_to_status(s->connect_err) : STATUS_SUCCESS;
                 connect_send(s, op);
             }
-            /* Windows: a non-blocking connect always reports WSAEWOULDBLOCK, even when done */
-            if (r && !async && (s->state & WB_AFD_STATE_NONBLOCK) && op->st == STATUS_SUCCESS) r = 0;
+            /* Windows: a non-blocking stream connect always reports WSAEWOULDBLOCK, even when
+               done; a datagram connect only sets the peer and succeeds at once */
+            if (r && !async && s->type == 1 && (s->state & WB_AFD_STATE_NONBLOCK) && op->st == STATUS_SUCCESS)
+                r = 0;
             break;
         }
     }
@@ -1271,7 +1310,9 @@ static NTSTATUS do_bind(struct wb_object *file, struct wb_sock *s, const void *i
     int r = addr_from_win(in, in_len, &a, &al);
     if (r) return r == -EFAULT ? STATUS_ACCESS_VIOLATION : WB_STATUS_WSA(WSAEAFNOSUPPORT);
     if (s->state & WB_AFD_STATE_BOUND) return STATUS_INVALID_PARAMETER;
-    if (bind(s->fd, (struct sockaddr *)&a, al) < 0) return errno_to_status(errno);
+    int br = bind(s->fd, (struct sockaddr *)&a, al);
+    if (s->type == 2 && sock_trace()) { int e = br < 0 ? errno : 0; trace_addr("bind", s->fd, &a, br, e); errno = e; }
+    if (br < 0) return errno_to_status(errno);
     s->state |= WB_AFD_STATE_BOUND;
     (void)file;
     if (out && out_len >= 16) {
@@ -1307,7 +1348,10 @@ NTSTATUS wb_NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRout
                                   ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength)
 {
     if (!IoStatusBlock) return STATUS_ACCESS_VIOLATION;
-    if (ApcRoutine) return STATUS_NOT_IMPLEMENTED;    /* no user APCs yet */
+    if (ApcRoutine) {                                 /* no user APCs yet */
+        if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge: afd ioctl %#x with an APC routine\n", (unsigned)IoControlCode);
+        return STATUS_NOT_IMPLEMENTED;
+    }
     NTSTATUS st;
     wb_object *file = wb_handle_ref(FileHandle, WB_OBJ_FILE, &st);
     if (!file) return st;
@@ -1383,6 +1427,7 @@ NTSTATUS wb_NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRout
             else if (s->state & WB_AFD_STATE_LISTENING) st = STATUS_INVALID_PARAMETER;
             else if ((s->state & WB_AFD_STATE_CONNECTED) && s->type == 1) st = STATUS_CONNECTION_ACTIVE;
             else if (s->state & WB_AFD_STATE_CONNECTING) st = WB_STATUS_WSA(WSAEALREADY);
+            else if (s->type == 2 && sock_trace() && (trace_addr("connect", s->fd, &a, 0, 0), 0)) {}
             else if (connect(s->fd, (struct sockaddr *)&a, al) == 0) {
                 if (a.ss_family == AF_UNSPEC) s->state &= ~WB_AFD_STATE_CONNECTED;
                 else connect_finished(s, 0);
@@ -1449,6 +1494,9 @@ NTSTATUS wb_NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRout
         const wb_afd_sockopt *o = InputBuffer;
         if (!o || InputBufferLength < sizeof *o || InputBufferLength - sizeof *o < o->len) { st = STATUS_ACCESS_VIOLATION; break; }
         st = set_opt(s, o->level, o->name, o + 1, o->len);
+        if (s->type == 2 && sock_trace())
+            fprintf(stderr, "winbridge: udp fd %d setsockopt %d/%d = %d -> %#x\n", s->fd, o->level, o->name,
+                    o->len >= 4 ? *(const int *)(o + 1) : -1, (unsigned)st);
         break;
     }
     case WB_AFD_GETNAME:
@@ -1542,6 +1590,10 @@ NTSTATUS wb_NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRout
         break;
     }
     pthread_mutex_unlock(&sock_lock);
+    static int debug = -1;
+    if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
+    if (debug && !NT_SUCCESS(st))
+        fprintf(stderr, "winbridge: afd ioctl %#x failed %#x\n", (unsigned)IoControlCode, (unsigned)st);
     wb_object *ev = NULL;
     if (Event) {
         NTSTATUS es;

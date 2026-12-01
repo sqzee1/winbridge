@@ -795,8 +795,11 @@ static void *event_thread(void *arg)
                 for (uint64_t i = 0; i < n && i < 8; i++) emit_key(repeat_key, 1, 1, repeat_time);
         }
     }
-    fprintf(stderr, "winbridge: lost the Wayland connection\n");
-    return NULL;
+    /* the compositor is gone (logout, crash): like ending a Windows session,
+     * the process ends here; other threads (surface flushes, Vulkan WSI)
+     * would otherwise fault on the dead display */
+    fprintf(stderr, "winbridge: lost the Wayland connection, exiting\n");
+    _exit(1);
 }
 
 static int drv_init(const wb_gui_host *h)

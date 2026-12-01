@@ -425,15 +425,17 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     if (!g) return STATUS_SUCCESS;                /* no display: windows still work, invisibly */
     if (show != was) {
         if (recreate) { g->destroy(d); d = NULL; }
-        if (show && !d) {
-            if (o.kind == WB_SURF_POPUP) { o.x = 0; o.y = 0; }
+        if (show && o.kind == WB_SURF_POPUP) {
+            o.x = 0; o.y = 0;
             pthread_mutex_lock(&win_lock);        /* the position may have moved meanwhile */
             w = get_win(h);
             wwin *pp = w ? get_win(w->pop_parent) : NULL;
-            if (w && pp && o.kind == WB_SURF_POPUP) { o.x = w->wr.left - pp->wr.left; o.y = w->wr.top - pp->wr.top; }
+            if (w && pp) { o.x = w->wr.left - pp->wr.left; o.y = w->wr.top - pp->wr.top; }
             pthread_mutex_unlock(&win_lock);
-            d = g->create(h, title, cw, chh, &o);
+            /* a reused popup was moved while hidden, which the driver did not see */
+            if (d) g->move_popup(d, o.x, o.y, cw, chh);
         }
+        if (show && !d) d = g->create(h, title, cw, chh, &o);
         if (d) g->show(d, show);
         pthread_mutex_lock(&win_lock);
         w = get_win(h);

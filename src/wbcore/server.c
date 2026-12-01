@@ -35,6 +35,7 @@
 
 #define MAX_CLIENTS   1024
 #define IDLE_EXIT_MS  3000
+#define LAZY_FLUSH_MS 2000            /* registry changes reach the disk this long after the first one */
 
 #define STATUS_OBJECT_NAME_COLLISION ((NTSTATUS)0xC0000035)
 #define STATUS_INSTANCE_NOT_AVAILABLE ((NTSTATUS)0xC00000AB)
@@ -686,12 +687,25 @@ int wb_server_main(void)
     if (listen(lfd, 64) < 0) return 1;
 
     static struct pollfd pfd[MAX_CLIENTS + 1];
+    long long flush_at = 0;
     for (;;) {
         pfd[0] = (struct pollfd){ lfd, POLLIN, 0 };
         for (size_t i = 0; i < nclients; i++) pfd[i + 1] = (struct pollfd){ clients[i].fd, POLLIN, 0 };
         size_t polled = nclients;
-        int r = poll(pfd, polled + 1, nclients ? -1 : IDLE_EXIT_MS);
+        /* like Windows' lazy flush: changes reach the disk a moment after the
+           writes stop, so a killed session keeps them (rotated login tokens) */
+        int timeout = nclients ? -1 : IDLE_EXIT_MS;
+        if (nclients && wb_registry_dirty()) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            long long now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+            if (!flush_at) flush_at = now + LAZY_FLUSH_MS;
+            if (now >= flush_at) { wb_registry_save(); flush_at = 0; continue; }
+            timeout = (int)(flush_at - now);
+        } else flush_at = 0;
+        int r = poll(pfd, polled + 1, timeout);
         if (r < 0) { if (errno == EINTR) continue; return 1; }
+        if (r == 0 && nclients) continue;              /* the flush deadline */
         if (r == 0) {
             /* idle: take one last look for a client that raced the timeout */
             accept_clients(lfd);

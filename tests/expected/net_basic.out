@@ -73,6 +73,10 @@ PASS  FD_CLOSE after the peer closes
 PASS  sendto
 PASS  recvfrom into a short buffer: WSAEMSGSIZE, truncated
 PASS  recvfrom
+PASS  non-blocking UDP connect succeeds at once
+PASS  getpeername after UDP connect
+PASS  send on a connected UDP socket
+PASS  recvfrom the connected sender
 PASS  SO_PROTOCOL_INFOW
 PASS  GetAdaptersAddresses: size first
 PASS  the loopback adapter has an address

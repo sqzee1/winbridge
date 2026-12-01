@@ -388,6 +388,19 @@ static void udp(void)
     sendto(a, "x", 1, 0, (struct sockaddr *)&sb, sizeof sb);
     r = recvfrom(b, buf, sizeof buf, 0, (struct sockaddr *)&from, &len);
     t_check(r == 1 && buf[0] == 'x', "recvfrom", (unsigned long long)r);
+    /* a datagram connect only sets the peer: it succeeds at once, even non-blocking */
+    u_long nb = 1;
+    ioctlsocket(a, FIONBIO, &nb);
+    t_check(connect(a, (struct sockaddr *)&sb, sizeof sb) == 0, "non-blocking UDP connect succeeds at once",
+            WSAGetLastError());
+    struct sockaddr_in peer;
+    len = sizeof peer;
+    t_check(getpeername(a, (struct sockaddr *)&peer, &len) == 0 && peer.sin_port == sb.sin_port,
+            "getpeername after UDP connect", WSAGetLastError());
+    t_check(send(a, "y", 1, 0) == 1, "send on a connected UDP socket", WSAGetLastError());
+    len = sizeof from;
+    r = recvfrom(b, buf, sizeof buf, 0, (struct sockaddr *)&from, &len);
+    t_check(r == 1 && buf[0] == 'y', "recvfrom the connected sender", (unsigned long long)r);
     WSAPROTOCOL_INFOW pi;
     len = sizeof pi;
     t_check(getsockopt(a, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)&pi, &len) == 0 && pi.iSocketType == SOCK_DGRAM &&

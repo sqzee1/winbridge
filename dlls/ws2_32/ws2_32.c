@@ -46,7 +46,26 @@ int ws_error(NTSTATUS st)
     }
 }
 
-int ws_set(int err) { SetLastError((DWORD)err); return SOCKET_ERROR; }
+DWORD WINAPI GetEnvironmentVariableA(const char *, char *, DWORD);
+HANDLE WINAPI GetStdHandle(DWORD);
+BOOL WINAPI WriteFile(HANDLE, const void *, DWORD, DWORD *, void *);
+int ws_set(int err)
+{
+    static int dbg = -1;
+    if (dbg < 0) { char b[4]; dbg = GetEnvironmentVariableA("WB_WS_DEBUG", b, sizeof b) > 0; }
+    if (dbg && err != WSA_IO_PENDING && err != WSAEWOULDBLOCK) {
+        char m[64]; int n = 0;
+        const char *p = "ws2_32 err ";
+        while (*p) m[n++] = *p++;
+        for (int sh = 12; sh >= 0; sh -= 4) m[n++] = "0123456789abcdef"[(err >> sh) & 15];
+        m[n++] = ' ';
+        ULONG_PTR ra = (ULONG_PTR)__builtin_return_address(0);
+        for (int sh = 44; sh >= 0; sh -= 4) m[n++] = "0123456789abcdef"[(ra >> sh) & 15];
+        m[n++] = '\n';
+        DWORD w; WriteFile(GetStdHandle((DWORD)-12), m, (DWORD)n, &w, NULL);
+    }
+    SetLastError((DWORD)err); return SOCKET_ERROR;
+}
 int ws_fail(NTSTATUS st) { return ws_set(ws_error(st)); }
 
 static int ready(void)

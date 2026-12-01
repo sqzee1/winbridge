@@ -61,7 +61,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s program.exe [args]\n", argv[0]);
         return 2;
     }
-    wb_trace = getenv("WB_TRACE") != NULL;
+    { const char *t = getenv("WB_TRACE"); wb_trace = !t ? 0 : !strcmp(t, "fail") ? 2 : 1; }
     signal(SIGPIPE, SIG_IGN);                     /* writes to closed pipes return STATUS_PIPE_BROKEN */
     if (wb_child_init() < 0) {                    /* started by CreateProcess in another WinBridge? */
         fprintf(stderr, "winbridge: bad startup data from the parent process\n");

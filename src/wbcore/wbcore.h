@@ -245,6 +245,7 @@ NTSTATUS wb_sync_share(wb_object *o);      /* unnamed event/mutant/semaphore -> 
 /* ---------------- registry (registry.c) ---------------- */
 
 void wb_registry_save(void);                /* write dirty hives (process exit, NtFlushKey) */
+int wb_registry_dirty(void);                /* some hive has unsaved changes */
 void wb_key_release(wb_object *o);
 /* the registry engine itself; runs in the wbserver (registry_client.c forwards the Nt*Key services) */
 NTSTATUS wbr_NtCreateKey(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, ULONG, PUNICODE_STRING, ULONG, PULONG);
@@ -311,7 +312,7 @@ NTSTATUS wb_crypto_call(ULONG func, void *params);
 NTSTATUS wb_audio_call(ULONG func, void *params);
 NTSTATUS wb_shell_call(ULONG func, void *params);       /* shellopen.c */
 
-extern int wb_trace;   /* WB_TRACE=1: log every gate call */
+extern int wb_trace;   /* WB_TRACE=1: log every gate call (1); WB_TRACE=fail: the failing ones (2) */
 void wb_stats_dump(void);
 
 /* process.c: KERNEL_USER_TIMES from a /proc stat file */

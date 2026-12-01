@@ -33,8 +33,9 @@ uint64_t wb_dispatch(uint32_t num, const uint64_t *regs, const uint64_t *stack)
     wb_thread_service_exit();            /* SuspendThread while inside the service: park now */
     wb_gate_regs = prev;
 
-    if (wb_trace || (s->stub && getenv("WB_STUBS"))) {
-        fprintf(stderr, "[gate] %s(", s->name);
+    /* WB_TRACE=fail: only the calls that fail (error severity) */
+    if ((wb_trace == 1 || (wb_trace == 2 && (uint32_t)st >= 0xC0000000u)) || (s->stub && getenv("WB_STUBS"))) {
+        fprintf(stderr, "[gate %04x] %s(", wb_cur_thread ? wb_cur_thread->u.thread.tid : 0, s->name);
         for (unsigned i = 0; i < s->nargs; i++)
             fprintf(stderr, "%s0x%llx", i ? ", " : "", (unsigned long long)a[i]);
         fprintf(stderr, ") = 0x%08x%s\n", (uint32_t)st, s->stub ? " [stub]" : "");

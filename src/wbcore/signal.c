@@ -19,6 +19,7 @@
 #include "teb.h"
 #include "wb/context.h"
 
+#include <dlfcn.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,7 +47,20 @@ static void write_hex(uint64_t v)
     write_str(b);
 }
 
-static __attribute__((noreturn)) void fatal(const char *what, int sig, uint64_t ip, uint64_t addr)
+/* which host library holds ip: not async-signal-safe, but the process is ending */
+static void describe(uint64_t ip)
+{
+    Dl_info di;
+    if (dladdr((void *)ip, &di) && di.dli_fname) {
+        write_str(" in ");
+        write_str(di.dli_fname);
+        write_str("+");
+        write_hex(ip - (uint64_t)(uintptr_t)di.dli_fbase);
+        if (di.dli_sname) { write_str(" ("); write_str(di.dli_sname); write_str(")"); }
+    }
+}
+
+static __attribute__((noreturn)) void fatal(const char *what, int sig, uint64_t ip, uint64_t addr, uint64_t sp)
 {
     write_str("winbridge: fatal: ");
     write_str(what);
@@ -57,6 +71,13 @@ static __attribute__((noreturn)) void fatal(const char *what, int sig, uint64_t 
     write_hex(ip);
     write_str(", address ");
     write_hex(addr);
+    describe(ip);
+    if (sp && ip < 0x10000) {                  /* a call through a null pointer: the caller is at [sp] */
+        uint64_t ret = *(const uint64_t *)(uintptr_t)sp;
+        write_str(", called from ");
+        write_hex(ret);
+        describe(ret);
+    }
     write_str("\n");
     signal(sig, SIG_DFL);
     raise(sig);
@@ -84,7 +105,7 @@ static void handler(int sig, siginfo_t *si, void *ucv)
     uint64_t ip = (uint64_t)g[REG_RIP], addr = (uint64_t)(uintptr_t)si->si_addr;
 
     if (!wb_cur_thread || !wb_ki_user_exception_dispatcher || !wb_vm_is_windows_code((void *)ip))
-        fatal("fault in WinBridge host code", sig, ip, addr);
+        fatal("fault in WinBridge host code", sig, ip, addr, (uint64_t)g[REG_RSP]);
 
     EXCEPTION_RECORD rec;
     memset(&rec, 0, sizeof rec);
@@ -118,7 +139,7 @@ static void handler(int sig, siginfo_t *si, void *ucv)
         }
         break;
     default:
-        fatal("unexpected signal", sig, ip, addr);
+        fatal("unexpected signal", sig, ip, addr, 0);
     }
 
     /* the frame goes onto the Windows stack, below the faulting rsp */
@@ -127,7 +148,7 @@ static void handler(int sig, siginfo_t *si, void *ucv)
     uint8_t *teb = wb_teb();
     uint64_t stack_limit = teb ? *(uint64_t *)(teb + TEB_STACK_LIMIT) : 0;
     if (sp < stack_limit + 0x1000)
-        fatal("stack overflow in Windows code (no room to dispatch)", sig, ip, addr);
+        fatal("stack overflow in Windows code (no room to dispatch)", sig, ip, addr, 0);
 
     WB_EXCEPTION_FRAME *f = (WB_EXCEPTION_FRAME *)sp;
     CONTEXT *c = &f->context;

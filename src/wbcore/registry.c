@@ -527,6 +527,16 @@ void wb_registry_save(void)
     pthread_mutex_unlock(&reg_lock);
 }
 
+int wb_registry_dirty(void)
+{
+    int d = 0;
+    pthread_mutex_lock(&reg_lock);
+    if (loaded)
+        for (int h = 0; h < NHIVES; h++) d |= hive_dirty[h];
+    pthread_mutex_unlock(&reg_lock);
+    return d;
+}
+
 /* ------------------------------------------------------------------ */
 /* handles                                                             */
 
