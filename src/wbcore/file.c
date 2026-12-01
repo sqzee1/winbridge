@@ -95,6 +95,7 @@ void wb_file_destroy(wb_object *o)
     free(o->u.file.mask);
     free(o->u.file.rem);
     free(o->u.file.path);
+    free(o->u.file.pname);
 }
 
 /* ------------------------------------------------------------------ */
@@ -270,15 +271,17 @@ NTSTATUS wb_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_
                          ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength)
 {
     (void)AllocationSize; (void)ShareAccess; (void)EaBuffer; (void)EaLength;
-    return create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, FileAttributes,
-                       CreateDisposition, CreateOptions);
+    return wb_handle_apply_oa(create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, FileAttributes,
+                                          CreateDisposition, CreateOptions),
+                              FileHandle, ObjectAttributes);
 }
 
 NTSTATUS wb_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                        PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions)
 {
     (void)ShareAccess;
-    return create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, 0, FILE_OPEN, OpenOptions);
+    return wb_handle_apply_oa(create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, 0, FILE_OPEN, OpenOptions),
+                              FileHandle, ObjectAttributes);
 }
 
 /* ------------------------------------------------------------------ */
@@ -393,6 +396,13 @@ NTSTATUS wb_NtFlushBuffersFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock
 
 static NTSTATUS dos_name_of(const wb_object *o, WCHAR *out, ULONG cap_chars, ULONG *chars, int with_drive)
 {
+    if (o->u.file.pname && !with_drive) {          /* named pipe: "\name", as on Windows */
+        if (o->u.file.pname_len + 1 > cap_chars) return STATUS_BUFFER_OVERFLOW;
+        out[0] = '\\';
+        memcpy(out + 1, o->u.file.pname, o->u.file.pname_len * sizeof(WCHAR));
+        *chars = o->u.file.pname_len + 1;
+        return STATUS_SUCCESS;
+    }
     char dos[PATH_MAX];
     if (!o->u.file.path || wb_unix_to_dos_path(o->u.file.path, dos, sizeof dos) < 0) return STATUS_INVALID_PARAMETER;
     int n = wb_utf8_to_utf16(with_drive ? dos : dos + 2, out, cap_chars);   /* normally without "C:" */

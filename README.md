@@ -2,7 +2,11 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 8 ✅ (pilha do Studio): 8a Vulkan, 8b DXVK, 8c rede, 8d cripto e TLS, 8e COM/WinRT mínimo, 8f áudio; próxima: fase 9 (Roblox Studio)
+## Estado: fase 9 em andamento (Roblox Studio): 9a imports ✅, 9b herança de handles ✅
+
+**Herança de handles (9b):** handles marcados como herdáveis (`bInheritHandle`, `SetHandleInformation`, `DuplicateHandle`) chegam ao filho de `CreateProcess` nos mesmos valores, todos ou só os da `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`. Arquivos e pipes passam como fds; eventos, mutexes, semáforos, seções e instâncias de named pipe passam por referência do wbserver; handles de processo passam pelo PID. Com isso o handler de crash do Studio sobe com os handles que o pai entrega. Detalhes em [docs/processes.md](docs/processes.md).
+
+**Imports do Studio (9a):** o `RobloxStudioBeta.exe` não pede mais nenhum import que falte: controle de threads, APCs, waitable timers, fibers, informação do sistema, `NtRead/WriteVirtualMemory` e o que faltava em `shlwapi`, `dbghelp`, `gdiplus`, `comctl32`, `winhttp`, `setupapi`, `shell32`, `powrprof` e `user32`.
 
 **Áudio (8f):** o som sai pelo servidor do host (`libpulse-simple` por `dlopen`: PulseAudio, PipeWire via `pipewire-pulse`, o servidor do WSLg) com `NtWbUnixCall(WB_UNIX_AUDIO)`; sem servidor, ou com `WB_AUDIO=null`, um dispositivo nulo consome no ritmo do relógio. Em cima vêm `waveOut*`/`waveIn*` no `winmm`, WASAPI no `mmdevapi` (enumerador, endpoints com ids e propriedades do Windows, `IAudioClient3` compartilhado com mix format float, render e captura guiados por evento, relógio, volumes e sessão), `CoCreateInstance` real no `ole32` (registro `InprocServer32` mais uma tabela embutida), o conversor PCM do `msacm32` e o que o Studio importa de `msdmo`, `mfplat` e `evr`, sem pipeline de mídia. O `audio_basic` (62 checks) dá saída idêntica à do Windows 11 nativo, com som e no dispositivo nulo, e o Studio não pede mais nenhum import de áudio ou mídia que falte (210 para 173 no inventário). Detalhes em [docs/audio.md](docs/audio.md).
 

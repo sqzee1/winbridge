@@ -16,10 +16,13 @@ typedef struct {
     HANDLE         StdInput;         /* NULL = inherit the parent's std stream */
     HANDLE         StdOutput;
     HANDLE         StdError;
-    ULONG          Flags;            /* WB_PROCESS_SUSPENDED */
+    ULONG          Flags;            /* WB_PROCESS_* */
+    const HANDLE  *HandleList;       /* PROC_THREAD_ATTRIBUTE_HANDLE_LIST, NULL = every inheritable handle */
+    SIZE_T         HandleCount;
 } WB_PROCESS_PARAMS;
 
 #define WB_PROCESS_SUSPENDED 0x1
+#define WB_PROCESS_INHERIT   0x2         /* bInheritHandles */
 
 #define ProcessBasicInformation 0
 

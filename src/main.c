@@ -71,6 +71,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "winbridge: cannot create the prefix at %s\n", wb_prefix_dir());
         return 1;
     }
+    wb_child_install_handles();                   /* handles inherited from the creator, at their values */
     if (wb_kuser_init() < 0) {
         fprintf(stderr, "winbridge: cannot map KUSER_SHARED_DATA at 0x7ffe0000\n");
         return 1;

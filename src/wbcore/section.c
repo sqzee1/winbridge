@@ -153,7 +153,7 @@ NTSTATUS wb_NtCreateSection(PHANDLE SectionHandle, ACCESS_MASK DesiredAccess, PO
         sec->sid = rs.id;
         ret = st;                                          /* STATUS_OBJECT_NAME_EXISTS too */
     }
-    st = publish(sec, SectionHandle);
+    st = wb_handle_apply_oa(publish(sec, SectionHandle), SectionHandle, ObjectAttributes);
     return NT_SUCCESS(st) ? ret : st;
 }
 

@@ -10,8 +10,8 @@
  * A reaper thread per child collects the exit code and signals the
  * process (and its main thread) object.
  *
- * Not yet: inheritance of arbitrary handles, OpenProcess by pid, job
- * objects, process handles across unrelated processes (wbserver).
+ * Inheritable handles go along with bInheritHandles (inherit.c).
+ * Not yet: OpenProcess by pid, job objects.
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
@@ -27,7 +27,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -57,20 +60,24 @@ int wb_child_init(void)
     if (resume_fd >= 0) fcntl(resume_fd, F_SETFD, FD_CLOEXEC);
     if (sfd < 0) return 0;
 
-    uint32_t hdr[4];                                  /* magic, cmdline chars, cwd chars, env bytes */
+    uint32_t hdr[5];                                  /* magic, cmdline chars, cwd chars, env bytes, handle bytes */
     if (pread(sfd, hdr, sizeof hdr, 0) != sizeof hdr || hdr[0] != STARTUP_MAGIC) { close(sfd); return -1; }
     static wb_startup_info info;
-    size_t cl = hdr[1], cw = hdr[2], eb = hdr[3];
+    size_t cl = hdr[1], cw = hdr[2], eb = hdr[3], hb = hdr[4];
     info.cmdline = calloc(cl + 1, sizeof(WCHAR));
     info.cwd = calloc(cw + 1, sizeof(WCHAR));
     info.env = eb ? malloc(eb) : NULL;
+    info.handles = hb ? malloc(hb) : NULL;
     off_t off = sizeof hdr;
     if (pread(sfd, info.cmdline, cl * 2, off) != (ssize_t)(cl * 2)) { close(sfd); return -1; }
     off += (off_t)(cl * 2);
     if (pread(sfd, info.cwd, cw * 2, off) != (ssize_t)(cw * 2)) { close(sfd); return -1; }
     off += (off_t)(cw * 2);
     if (eb && pread(sfd, info.env, eb, off) != (ssize_t)eb) { close(sfd); return -1; }
+    off += (off_t)eb;
+    if (hb && pread(sfd, info.handles, hb, off) != (ssize_t)hb) { close(sfd); return -1; }
     info.env_bytes = eb;
+    info.handles_bytes = hb;
     close(sfd);
     wb_startup = &info;
     return 0;
@@ -177,23 +184,34 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     close(efd);
     if (!NT_SUCCESS(st)) return st;
 
+    /* inherited handles */
+    wb_inherit_set inh;
+    memset(&inh, 0, sizeof inh);
+    if (pp->Flags & WB_PROCESS_INHERIT) {
+        st = wb_inherit_prepare(pp->HandleList, pp->HandleList ? pp->HandleCount : 0, &inh);
+        if (!NT_SUCCESS(st)) return st;
+    }
+
     /* startup block */
     int mfd = memfd_create("wbstartup", MFD_CLOEXEC);
-    if (mfd < 0) return wb_errno_to_status(errno);
-    uint32_t hdr[4] = { STARTUP_MAGIC, pp->CommandLine.Length / 2u, pp->CurrentDirectory.Length / 2u,
-                        pp->Environment ? (uint32_t)pp->EnvironmentSize : 0 };
+    if (mfd < 0) { wb_inherit_free(&inh); return wb_errno_to_status(errno); }
+    uint32_t hdr[5] = { STARTUP_MAGIC, pp->CommandLine.Length / 2u, pp->CurrentDirectory.Length / 2u,
+                        pp->Environment ? (uint32_t)pp->EnvironmentSize : 0, (uint32_t)inh.blob_len };
     if (write_all(mfd, hdr, sizeof hdr) || write_all(mfd, pp->CommandLine.Buffer, pp->CommandLine.Length) ||
         write_all(mfd, pp->CurrentDirectory.Buffer, pp->CurrentDirectory.Length) ||
-        (hdr[3] && write_all(mfd, pp->Environment, hdr[3]))) {
+        (hdr[3] && write_all(mfd, pp->Environment, hdr[3])) ||
+        (inh.blob_len && write_all(mfd, inh.blob, inh.blob_len))) {
         close(mfd);
+        wb_inherit_free(&inh);
         return STATUS_NO_MEMORY;
     }
 
     int status_pipe[2], resume_pipe[2] = { -1, -1 };
-    if (pipe2(status_pipe, O_CLOEXEC) < 0) { close(mfd); return wb_errno_to_status(errno); }
+    if (pipe2(status_pipe, O_CLOEXEC) < 0) { close(mfd); wb_inherit_free(&inh); return wb_errno_to_status(errno); }
     int suspended = (pp->Flags & WB_PROCESS_SUSPENDED) != 0;
     if (suspended && pipe2(resume_pipe, O_CLOEXEC) < 0) {
         close(mfd); close(status_pipe[0]); close(status_pipe[1]);
+        wb_inherit_free(&inh);
         return wb_errno_to_status(errno);
     }
     int std_fd[3] = { handle_fd(pp->StdInput, 0), handle_fd(pp->StdOutput, 1), handle_fd(pp->StdError, 2) };
@@ -201,7 +219,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     /* argv / envp prepared before fork (only async-signal-safe calls after it) */
     char self[PATH_MAX];
     ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
-    if (sl <= 0) { close(mfd); close(status_pipe[0]); close(status_pipe[1]); return STATUS_UNSUCCESSFUL; }
+    if (sl <= 0) { close(mfd); close(status_pipe[0]); close(status_pipe[1]); wb_inherit_free(&inh); return STATUS_UNSUCCESSFUL; }
     self[sl] = 0;
     char *argv[] = { self, exe, NULL };
     extern char **environ;
@@ -228,11 +246,18 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
         dup2(status_pipe[1], 101);
         if (suspended) dup2(resume_pipe[0], 102);
         dup2(s0, 0); dup2(s1, 1); dup2(s2, 2);         /* dup2 clears close-on-exec */
+        for (size_t i = 0; i < inh.nfds; i++) fcntl(inh.fds[i], F_SETFD, 0);   /* inherited handles (>= 103) */
         execve(self, argv, envp);
         _exit(127);
     }
     free(envp);
     close(mfd);
+    /* A child holding a handle to us may read our memory (ReadProcessMemory:
+     * crash handlers write minidumps of their parent). Yama's ptrace_scope 1
+     * only lets ancestors do that, so name this child as our ptracer. One
+     * process can name one: the last such child wins. */
+    if (pid > 0 && inh.gives_self) prctl(PR_SET_PTRACER, (unsigned long)pid, 0, 0, 0);
+    wb_inherit_free(&inh);
     close(status_pipe[1]);
     if (suspended) close(resume_pipe[0]);
     if (pid < 0) {
@@ -306,6 +331,49 @@ static wb_object *self_process(void)
     if (self) wb_obj_ref(self);
     pthread_mutex_unlock(&m);
     return self;
+}
+
+/* a process we did not create (inherited from the creator): exit seen
+ * through a pidfd; its exit code is not visible from here */
+static void *pidfd_watch(void *arg)
+{
+    wb_object *p = arg;
+    struct pollfd pf = { p->u.process.status_fd, POLLIN, 0 };
+    while (poll(&pf, 1, -1) < 0 && errno == EINTR) {}
+    pthread_mutex_lock(&wb_disp_lock);
+    p->u.process.exited = 1;
+    p->u.process.exit_code = 0;
+    wb_disp_wake_all();
+    pthread_mutex_unlock(&wb_disp_lock);
+    close(p->u.process.status_fd);
+    p->u.process.status_fd = -1;
+    wb_obj_release(p);
+    return NULL;
+}
+
+wb_object *wb_process_from_pid(int pid)
+{
+    if (pid == getpid()) return self_process();
+    wb_object *p = wb_obj_new(WB_OBJ_PROCESS);
+    if (!p) return NULL;
+    p->u.process.pid = pid;
+    p->u.process.resume_fd = -1;
+    p->u.process.status_fd = (int)syscall(SYS_pidfd_open, pid, 0);
+    if (p->u.process.status_fd < 0) { p->u.process.exited = 1; return p; }   /* already gone */
+    fcntl(p->u.process.status_fd, F_SETFD, FD_CLOEXEC);
+    wb_obj_ref(p);
+    pthread_t th;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&a, 64 * 1024);
+    if (pthread_create(&th, &a, pidfd_watch, p) != 0) {
+        close(p->u.process.status_fd);
+        p->u.process.status_fd = -1;
+        wb_obj_release(p);
+    }
+    pthread_attr_destroy(&a);
+    return p;
 }
 
 static wb_object *process_ref(HANDLE h, NTSTATUS *st)
@@ -439,7 +507,7 @@ NTSTATUS wb_NtWbCreatePipe(PHANDLE ReadHandle, PHANDLE WriteHandle, ULONG Flags)
 NTSTATUS wb_NtDuplicateObject(HANDLE SourceProcessHandle, HANDLE SourceHandle, HANDLE TargetProcessHandle,
                               PHANDLE TargetHandle, ACCESS_MASK DesiredAccess, ULONG HandleAttributes, ULONG Options)
 {
-    (void)DesiredAccess; (void)HandleAttributes;
+    (void)DesiredAccess;
     if (SourceProcessHandle != NtCurrentProcess() || (TargetHandle && TargetProcessHandle != NtCurrentProcess()))
         return STATUS_NOT_IMPLEMENTED;               /* across processes: wbserver */
     NTSTATUS st;
@@ -449,6 +517,7 @@ NTSTATUS wb_NtDuplicateObject(HANDLE SourceProcessHandle, HANDLE SourceHandle, H
     if (TargetHandle) {
         HANDLE h;
         st = wb_handle_alloc(o, &h);
+        if (NT_SUCCESS(st) && (HandleAttributes & OBJ_INHERIT)) wb_handle_set_flags(h, WB_HANDLE_INHERIT, WB_HANDLE_INHERIT);
         if (NT_SUCCESS(st)) *TargetHandle = h;
     }
     wb_obj_release(o);

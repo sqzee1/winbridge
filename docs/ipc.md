@@ -111,6 +111,15 @@ ReadFile/WriteFile  ◄═══════════ socket direto, sem o se
 | O outro lado fechou | `ERROR_BROKEN_PIPE` |
 | Nome inexistente | `ERROR_FILE_NOT_FOUND` |
 
+## Herança de handles
+
+`CreateProcess` com `bInheritHandles` passa ao filho os handles marcados como herdáveis, nos **mesmos valores**. Detalhes em [processes.md](processes.md#herança-de-handles-fase-9b). Para o servidor isso são duas operações:
+
+- `WBS_GIVE` (criador): mais uma referência do objeto fica guardada no servidor sob um token aleatório de 64 bits, escrito nos dados de início do filho.
+- `WBS_TAKE` (filho): a referência guardada passa a ser do filho. Tokens nunca reclamados (filho que morreu antes) saem do mais velho para o mais novo, até 4096.
+
+Eventos, mutexes e semáforos sem nome viram objetos do servidor sem nome (`WBS_F_ANON`) quando um filho os herda, para os dois processos verem o mesmo estado.
+
 ## Protocolo
 
 Definido em [src/wbcore/server.h](../src/wbcore/server.h). Cada mensagem tem um cabeçalho fixo e, opcionalmente, um payload e um descritor. Payloads acima de 64 KiB viajam num `memfd` anexado, até 16 MiB.
@@ -120,7 +129,7 @@ O servidor ([server.c](../src/wbcore/server.c)) é uma única thread com `poll`,
 ## Ainda falta
 
 - I/O overlapped e IOCP nos pipes (o Chromium precisa; depende das APCs), `PIPE_NOWAIT`, quotas, impersonation, `GetNamedPipeInfo`.
-- Job objects, `OpenProcess` por PID, herança de handles arbitrários.
+- Job objects, `OpenProcess` por PID; herança de threads, sockets, chaves de registro, portas de completion, timers e seções de imagem.
 - Notificação de mudança no registro (`RegNotifyChangeKeyValue`).
 - Seções de imagem com nome, `NtQuerySection`, `NtExtendSection`, `SEC_RESERVE` com commit parcial.
 - Mutex abandonado por **thread** que termina dentro de um processo vivo (hoje só por processo que morre).

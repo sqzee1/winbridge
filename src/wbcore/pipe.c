@@ -85,6 +85,12 @@ static int pipe_name(const OBJECT_ATTRIBUTES *oa, WCHAR *out, uint32_t *len)
     return 0;
 }
 
+/* the name as the caller spelled it (pipe_name upper-cases): the last len chars */
+static const WCHAR *orig_name(const OBJECT_ATTRIBUTES *oa, uint32_t len)
+{
+    return oa->ObjectName->Buffer + oa->ObjectName->Length / sizeof(WCHAR) - len;
+}
+
 int wb_pipe_is_path(const OBJECT_ATTRIBUTES *oa)
 {
     WCHAR tmp[WBS_NAME_MAX];
@@ -92,10 +98,20 @@ int wb_pipe_is_path(const OBJECT_ATTRIBUTES *oa)
     return pipe_name(oa, tmp, &len) != 0;
 }
 
-static NTSTATUS new_handle(int fd, int kind, int msg_type, int msg_read, int32_t sid, PHANDLE out)
+static NTSTATUS new_handle(int fd, int kind, int msg_type, int msg_read, int32_t sid,
+                           const WCHAR *name, uint32_t name_len, PHANDLE out)
 {
     wb_object *o = wb_obj_new(WB_OBJ_FILE);
-    if (!o) { if (fd >= 0) close(fd); if (sid > 0) wbs_close(sid); return STATUS_NO_MEMORY; }
+    WCHAR *pn = name_len ? malloc(name_len * sizeof(WCHAR)) : NULL;
+    if (!o || (name_len && !pn)) {
+        free(o); free(pn);
+        if (fd >= 0) close(fd);
+        if (sid > 0) wbs_close(sid);
+        return STATUS_NO_MEMORY;
+    }
+    if (pn) memcpy(pn, name, name_len * sizeof(WCHAR));
+    o->u.file.pname = pn;
+    o->u.file.pname_len = name_len;
     o->u.file.fd = fd;
     o->u.file.owns_fd = fd >= 0;
     o->u.file.is_pipe = 1;
@@ -116,7 +132,7 @@ NTSTATUS wb_pipe_open(PHANDLE out, const OBJECT_ATTRIBUTES *oa, PIO_STATUS_BLOCK
     if (r < 0) return STATUS_OBJECT_NAME_INVALID;
     NTSTATUS st;
     if (rq.name_len == 0) {
-        st = new_handle(-1, NP_ROOT, 0, 0, 0, out);          /* \??\pipe\ itself: for FSCTL_PIPE_WAIT */
+        st = new_handle(-1, NP_ROOT, 0, 0, 0, NULL, 0, out);          /* \??\pipe\ itself: for FSCTL_PIPE_WAIT */
     } else {
         wbs_rsp rs;
         int fd = -1;
@@ -125,7 +141,7 @@ NTSTATUS wb_pipe_open(PHANDLE out, const OBJECT_ATTRIBUTES *oa, PIO_STATUS_BLOCK
         if (!NT_SUCCESS(st)) return st;
         if (fd < 0) return STATUS_UNSUCCESSFUL;
         /* clients start in byte read mode (SetNamedPipeHandleState changes it) */
-        st = new_handle(fd, NP_CLIENT, (rs.value & WBS_PIPE_MESSAGE) != 0, 0, 0, out);
+        st = new_handle(fd, NP_CLIENT, (rs.value & WBS_PIPE_MESSAGE) != 0, 0, 0, orig_name(oa, rq.name_len), rq.name_len, out);
     }
     if (NT_SUCCESS(st)) { iosb->u.Status = STATUS_SUCCESS; iosb->Information = FILE_OPENED; }
     return st;
@@ -155,7 +171,9 @@ NTSTATUS wb_NtCreateNamedPipeFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJE
     NTSTATUS st = wbs_call(&rq, -1, &rs, &fd);
     if (!NT_SUCCESS(st)) return st;
     if (fd < 0) { wbs_close(rs.id); return STATUS_UNSUCCESSFUL; }
-    st = new_handle(fd, NP_SERVER, NamedPipeType == FILE_PIPE_MESSAGE_TYPE, ReadMode == FILE_PIPE_MESSAGE_MODE, rs.id, FileHandle);
+    st = new_handle(fd, NP_SERVER, NamedPipeType == FILE_PIPE_MESSAGE_TYPE, ReadMode == FILE_PIPE_MESSAGE_MODE, rs.id,
+                    orig_name(ObjectAttributes, rq.name_len), rq.name_len, FileHandle);
+    wb_handle_apply_oa(st, FileHandle, ObjectAttributes);
     if (NT_SUCCESS(st)) { IoStatusBlock->u.Status = STATUS_SUCCESS; IoStatusBlock->Information = FILE_CREATED; }
     return st;
 }

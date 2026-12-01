@@ -140,10 +140,56 @@ static int ends_with_i(const WCHAR *s, const char *ext)
     return 1;
 }
 
+/* ---------------- process/thread attribute lists ---------------- */
+
+#define HANDLE_FLAG_INHERIT              0x1
+#define HANDLE_FLAG_PROTECT_FROM_CLOSE   0x2
+#ifndef ERROR_GEN_FAILURE
+#define ERROR_GEN_FAILURE                31
+#endif
+#define EXTENDED_STARTUPINFO_PRESENT     0x00080000
+#define PROC_THREAD_ATTRIBUTE_HANDLE_LIST 0x00020002
+
+typedef struct {
+    DWORD max, count;
+    struct { DWORD_PTR attr; PVOID value; SIZE_T size; } e[1];
+} attr_list;
+
+K32 BOOL InitializeProcThreadAttributeList(void *list, DWORD count, DWORD flags, SIZE_T *size)
+{
+    if (flags || !size) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    SIZE_T need = sizeof(attr_list) + (count ? count - 1 : 0) * sizeof(((attr_list *)0)->e[0]);
+    if (!list || *size < need) { *size = need; SetLastError(ERROR_INSUFFICIENT_BUFFER); return FALSE; }
+    attr_list *al = list;
+    al->max = count;
+    al->count = 0;
+    return TRUE;
+}
+
+K32 BOOL UpdateProcThreadAttribute(void *list, DWORD flags, DWORD_PTR attr, PVOID value, SIZE_T size,
+                                   PVOID prev, SIZE_T *retsize)
+{
+    (void)prev; (void)retsize;
+    attr_list *al = list;
+    if (!al || flags) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    DWORD i;
+    for (i = 0; i < al->count && al->e[i].attr != attr; i++) {}
+    if (i == al->count) {
+        if (al->count == al->max) { SetLastError(ERROR_GEN_FAILURE); return FALSE; }
+        al->count++;
+    }
+    al->e[i].attr = attr;           /* attributes we do not act on are kept and ignored */
+    al->e[i].value = value;
+    al->e[i].size = size;
+    return TRUE;
+}
+
+K32 void DeleteProcThreadAttributeList(void *list) { (void)list; }
+
 K32 BOOL CreateProcessW(LPCWSTR app, LPWSTR cmdline, LPSECURITY_ATTRIBUTES psa, LPSECURITY_ATTRIBUTES tsa,
                         BOOL inherit, DWORD flags, LPVOID env, LPCWSTR cwd, LPVOID si, PROCESS_INFORMATION *pi)
 {
-    (void)psa; (void)tsa; (void)inherit;
+    (void)psa; (void)tsa;
     WCHAR name[MAXP], exe[MAXP];
     const WCHAR *args = NULL;                         /* command line after the program name */
 
@@ -219,6 +265,18 @@ K32 BOOL CreateProcessW(LPCWSTR app, LPWSTR cmdline, LPSECURITY_ATTRIBUTES psa, 
         pp.StdError  = *(HANDLE *)((uint8_t *)si + 0x60);
     }
     if (flags & CREATE_SUSPENDED) pp.Flags |= WB_PROCESS_SUSPENDED;
+    if (inherit) {
+        pp.Flags |= WB_PROCESS_INHERIT;
+        /* STARTUPINFOEX: PROC_THREAD_ATTRIBUTE_HANDLE_LIST limits what is inherited */
+        if (si && (flags & EXTENDED_STARTUPINFO_PRESENT) && *(DWORD *)si >= 0x70) {
+            const attr_list *al = *(attr_list *const *)((uint8_t *)si + 0x68);
+            for (DWORD i = 0; al && i < al->count; i++)
+                if (al->e[i].attr == PROC_THREAD_ATTRIBUTE_HANDLE_LIST) {
+                    pp.HandleList = al->e[i].value;
+                    pp.HandleCount = al->e[i].size / sizeof(HANDLE);
+                }
+        }
+    }
 
     HANDLE hp = NULL, ht = NULL;
     CLIENT_ID cid;
@@ -271,11 +329,18 @@ K32 DWORD GetProcessId(HANDLE h)
 
 /* ---------------- pipes / handles ---------------- */
 
+K32 BOOL SetHandleInformation(HANDLE h, DWORD mask, DWORD flags);
+
 K32 BOOL CreatePipe(PHANDLE rd, PHANDLE wr, LPSECURITY_ATTRIBUTES sa, DWORD size)
 {
-    (void)sa; (void)size;
+    (void)size;
     NTSTATUS st = NtWbCreatePipe(rd, wr, 0);
-    return NT_SUCCESS(st) ? TRUE : k32_fail(st);
+    if (!NT_SUCCESS(st)) return k32_fail(st);
+    if (sa && sa->bInheritHandle) {
+        SetHandleInformation(*rd, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        SetHandleInformation(*wr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    }
+    return TRUE;
 }
 
 K32 BOOL DuplicateHandle(HANDLE src_proc, HANDLE src, HANDLE dst_proc, PHANDLE dst, DWORD access, BOOL inherit, DWORD options)
@@ -284,5 +349,23 @@ K32 BOOL DuplicateHandle(HANDLE src_proc, HANDLE src, HANDLE dst_proc, PHANDLE d
     return NT_SUCCESS(st) ? TRUE : k32_fail(st);
 }
 
-K32 BOOL SetHandleInformation(HANDLE h, DWORD mask, DWORD flags) { (void)h; (void)mask; (void)flags; return TRUE; }
-K32 BOOL GetHandleInformation(HANDLE h, LPDWORD flags) { (void)h; if (flags) *flags = 0; return TRUE; }
+/* ObjectHandleFlagInformation: { BOOLEAN Inherit, ProtectFromClose } */
+K32 BOOL GetHandleInformation(HANDLE h, LPDWORD flags)
+{
+    BOOLEAN f[2];
+    NTSTATUS st = NtQueryObject(h, 4, f, sizeof f, NULL);
+    if (!NT_SUCCESS(st)) return k32_fail(st);
+    if (flags) *flags = (f[0] ? HANDLE_FLAG_INHERIT : 0) | (f[1] ? HANDLE_FLAG_PROTECT_FROM_CLOSE : 0);
+    return TRUE;
+}
+
+K32 BOOL SetHandleInformation(HANDLE h, DWORD mask, DWORD flags)
+{
+    BOOLEAN f[2];
+    NTSTATUS st = NtQueryObject(h, 4, f, sizeof f, NULL);
+    if (!NT_SUCCESS(st)) return k32_fail(st);
+    if (mask & HANDLE_FLAG_INHERIT) f[0] = (flags & HANDLE_FLAG_INHERIT) != 0;
+    if (mask & HANDLE_FLAG_PROTECT_FROM_CLOSE) f[1] = (flags & HANDLE_FLAG_PROTECT_FROM_CLOSE) != 0;
+    st = NtSetInformationObject(h, 4, f, sizeof f);
+    return NT_SUCCESS(st) ? TRUE : k32_fail(st);
+}

@@ -54,13 +54,15 @@ typedef struct {
     WCHAR            *wide;     /* converted A name, freed by name_done */
 } k32_name;
 
-/* NULL: unnamed object */
+/* NULL: unnamed object that is not inherited */
 static POBJECT_ATTRIBUTES name_init(k32_name *n, LPCWSTR name, BOOL inherit, ULONG attrs)
 {
-    if (!name || !*name) return NULL;
-    RtlInitUnicodeString(&n->us, name);
+    int unnamed = !name || !*name;
+    if (unnamed && !inherit) return NULL;
     memset(&n->oa, 0, sizeof n->oa);
     n->oa.Length = sizeof n->oa;
+    if (unnamed) { n->oa.Attributes = OBJ_INHERIT; return &n->oa; }
+    RtlInitUnicodeString(&n->us, name);
     n->oa.ObjectName = &n->us;
     n->oa.Attributes = attrs | (inherit ? OBJ_INHERIT : 0);
     return &n->oa;
@@ -132,7 +134,7 @@ K32 HANDLE OpenEventW(DWORD access, BOOL inherit, LPCWSTR name)
 {
     k32_name n = { 0 };
     POBJECT_ATTRIBUTES oa = name_init(&n, name, inherit, 0);
-    if (!oa) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if (!oa || !oa->ObjectName) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     HANDLE h = NULL;
     NTSTATUS st = NtOpenEvent(&h, access, oa);
     return opened(st, h);
@@ -199,7 +201,7 @@ K32 HANDLE OpenMutexW(DWORD access, BOOL inherit, LPCWSTR name)
 {
     k32_name n = { 0 };
     POBJECT_ATTRIBUTES oa = name_init(&n, name, inherit, 0);
-    if (!oa) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if (!oa || !oa->ObjectName) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     HANDLE h = NULL;
     NTSTATUS st = NtOpenMutant(&h, access, oa);
     return opened(st, h);
@@ -251,7 +253,7 @@ K32 HANDLE OpenSemaphoreW(DWORD access, BOOL inherit, LPCWSTR name)
 {
     k32_name n = { 0 };
     POBJECT_ATTRIBUTES oa = name_init(&n, name, inherit, 0);
-    if (!oa) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if (!oa || !oa->ObjectName) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     HANDLE h = NULL;
     NTSTATUS st = NtOpenSemaphore(&h, access, oa);
     return opened(st, h);
@@ -307,7 +309,7 @@ K32 HANDLE OpenFileMappingW(DWORD access, BOOL inherit, LPCWSTR name)
 {
     k32_name n = { 0 };
     POBJECT_ATTRIBUTES oa = name_init(&n, name, inherit, 0);
-    if (!oa) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
+    if (!oa || !oa->ObjectName) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
     HANDLE h = NULL;
     NTSTATUS st = NtOpenSection(&h, access, oa);
     return opened(st, h);

@@ -18,7 +18,13 @@ Inventário: `tools/missing_imports.py -d <exe/dlls>` (lê os `.def` de `dlls/` 
 | `shell32` | `CommandLineToArgvW` com as regras do CRT; known folders e CSIDL a partir do ambiente do prefixo (com criação); PIDL próprio que só guarda o caminho; `ShellExecute*` = sem associação (31); tray aceita ícones, não mostra |
 | `shcore` | DPI por monitor sobre o `NtUserWbDpi` do host (7c-4, [gui.md](../gui.md)) |
 | `d3d11`, `dxgi` | placeholders que falham (`E_FAIL`), usados só quando o submódulo do DXVK não está presente ([direct3d.md](../direct3d.md)) |
-| `setupapi` | conjunto de dispositivos sempre vazio (8b): `SetupDiGetClassDevs` dá um handle, a enumeração dá `ERROR_NO_MORE_ITEMS` |
+| `setupapi` | conjunto de dispositivos sempre vazio (8b): `SetupDiGetClassDevs` dá um handle, a enumeração dá `ERROR_NO_MORE_ITEMS`; config manager só com o devnode raiz `HTREE\ROOT\0` (9a) |
+| `powrprof` | `CallNtPowerInformation` (9a): MHz por CPU do registro, ligado na tomada, estado de execução |
+| `shlwapi` | `Path*` mais usados e `AssocQueryString` = sem associação (9a) |
+| `dbghelp` | símbolos só pelos exports (`SymFromAddr`), info de módulo dos headers PE, `StackWalk64` x64 do processo atual pelo unwinder; sem PDB nem linhas (9a) |
+| `gdiplus` | startup, `Graphics` de um HDC, canetas, linhas e retângulos sobre o gdi32 (9a) |
+| `comctl32` | `InitCommonControls(Ex)` e subclassing (`SetWindowSubclass` e família, ordinais 410–413); sem controles (9a) |
+| `winhttp` | handles, opções, timeouts e `WinHttpCrackUrl`; enviar falha com `ERROR_WINHTTP_CANNOT_CONNECT` até haver pilha HTTP (9a) |
 
 Também na 7c-1, em DLLs existentes: kernel32 `misc.c` (FormatMessage, GetLogicalProcessorInformationEx, volumes, fusos, GetFileInformationByHandleEx…), `locks.c`, `threadpool.c`, `locale.c`; advapi32 `security.c` (SIDs, token de um usuário de integridade média, `SystemFunction036`); gdi32 `fonts.c` (enumeração de famílias pelo host via `NtGdiWbFontList`, glifos, pixel formats); user32 `extra.c` (layout US, caret, touch, notificações).
 

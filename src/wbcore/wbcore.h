@@ -78,6 +78,8 @@ struct wb_object {
             /* named pipes (pipe.c) */
             int    npipe;              /* 1 server end, 2 client end, 3 \??\pipe\ itself */
             int    msg_type, msg_read, connected;
+            WCHAR *pname;              /* pipe name (as created or opened, no prefix) for FileNameInformation */
+            uint32_t pname_len;        /* chars */
             char  *rem;                /* rest of a message longer than the last read */
             size_t rem_len, rem_off;
             /* sockets (sock.c): files opened on \Device\Afd */
@@ -126,6 +128,14 @@ void       wb_obj_release(wb_object *o);
 /* Handle table. Handles are multiples of 4, like on Windows. */
 NTSTATUS   wb_handle_alloc(wb_object *o, HANDLE *out);           /* takes its own ref */
 wb_object *wb_handle_ref(HANDLE h, wb_obj_type want, NTSTATUS *st); /* want=0: any type */
+/* per-handle flags (HANDLE_FLAG_INHERIT, HANDLE_FLAG_PROTECT_FROM_CLOSE) */
+#define WB_HANDLE_INHERIT 0x1
+#define WB_HANDLE_PROTECT 0x2
+NTSTATUS   wb_handle_alloc_at(wb_object *o, HANDLE h, ULONG flags);   /* inherited: same value as in the parent */
+NTSTATUS   wb_handle_get_flags(HANDLE h, ULONG *flags);
+NTSTATUS   wb_handle_set_flags(HANDLE h, ULONG mask, ULONG flags);
+NTSTATUS   wb_handle_apply_oa(NTSTATUS st, const HANDLE *h, const OBJECT_ATTRIBUTES *oa); /* OBJ_INHERIT; returns st */
+size_t     wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_object ***os);
 
 /* ---------------- dispatcher (waits) ---------------- */
 
@@ -208,6 +218,8 @@ typedef struct {
     WCHAR  *cwd;
     WCHAR  *env;
     size_t  env_bytes;
+    void   *handles;          /* inherited handle records (inherit.c), installed by wb_child_install_handles */
+    size_t  handles_bytes;
 } wb_startup_info;
 
 extern wb_startup_info *wb_startup;        /* NULL: started from the Linux shell */
@@ -215,6 +227,20 @@ int  wb_child_init(void);                  /* read WB_STARTUP_FD & co, if any */
 void wb_child_wait_resume(void);           /* CREATE_SUSPENDED: block until resumed */
 void wb_child_report_exit(int code);       /* full 32-bit exit code to the parent */
 NTSTATUS wb_resume_remote(wb_object *thread);
+
+/* handle inheritance (inherit.c) */
+typedef struct {
+    int    *fds;              /* parent-side copies (close-on-exec cleared in the child) */
+    size_t  nfds;
+    void   *blob;             /* records for the startup memfd */
+    size_t  blob_len;
+    int     gives_self;       /* a handle to the creator itself goes along */
+} wb_inherit_set;
+NTSTATUS wb_inherit_prepare(const HANDLE *list, size_t nlist, wb_inherit_set *set);
+void     wb_inherit_free(wb_inherit_set *set);
+void     wb_child_install_handles(void);   /* after wb_prefix_init: needs the wbserver */
+wb_object *wb_process_from_pid(int pid);  /* a process object for an unrelated pid (process.c) */
+NTSTATUS wb_sync_share(wb_object *o);      /* unnamed event/mutant/semaphore -> wbserver (sync.c) */
 
 /* ---------------- registry (registry.c) ---------------- */
 

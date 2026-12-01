@@ -1,0 +1,36 @@
+PASS  inheritable unnamed event
+PASS  GetHandleInformation: HANDLE_FLAG_INHERIT
+PASS  a semaphore without SECURITY_ATTRIBUTES is not
+PASS  SetHandleInformation
+PASS  now it is
+PASS  CreatePipe with inheritable ends
+PASS  the read end stays here
+PASS  inheritable named pipe instance
+PASS  DuplicateHandle of the process, inheritable
+PASS  HANDLE_FLAG_PROTECT_FROM_CLOSE
+PASS  CloseHandle of a protected handle fails
+PASS  and works once the flag is cleared
+PASS  CreateProcess with bInheritHandles
+PASS  child: the event handle is valid
+PASS  child: and still inheritable
+PASS  child: the event is not signaled yet
+PASS  child: SetEvent
+PASS  child: ReleaseSemaphore by 2
+PASS  child: writes into the inherited pipe
+PASS  child: the named pipe instance knows its name
+PASS  child: the parent process is alive
+PASS  child: GetProcessId of the parent handle
+PASS  child exit code
+PASS  the child's SetEvent is seen here
+PASS  the semaphore count is 2
+PASS  the child's bytes arrive
+PASS  InitializeProcThreadAttributeList size query
+PASS  InitializeProcThreadAttributeList
+PASS  UpdateProcThreadAttribute(HANDLE_LIST)
+PASS  CreateProcess with a handle list
+PASS  child 2: the listed pipe end is there
+PASS  child 2: writes to it
+PASS  child 2: the event was not listed
+PASS  second child exit code
+PASS  its bytes arrive
+inherit: all passed

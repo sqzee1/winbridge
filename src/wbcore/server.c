@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/un.h>
@@ -213,8 +214,9 @@ static void reply_object(sobj *o, int32_t id, wbs_rsp *rs, int *fd_out)
 
 static void do_create(client *c, const wbs_req *rq, int fd_in, wbs_rsp *rs, int *fd_out)
 {
-    if (rq->name_len == 0 || rq->name_len > WBS_NAME_MAX) { rs->status = STATUS_OBJECT_NAME_INVALID; return; }
-    int32_t id = find_name(rq->name, rq->name_len);
+    int anon = (rq->flags & WBS_F_ANON) != 0;
+    if ((!anon && rq->name_len == 0) || rq->name_len > WBS_NAME_MAX) { rs->status = STATUS_OBJECT_NAME_INVALID; return; }
+    int32_t id = anon ? 0 : find_name(rq->name, rq->name_len);
     if (id) {
         sobj *o = objs[id];
         if (o->type != (int)rq->type)        { rs->status = STATUS_OBJECT_TYPE_MISMATCH; return; }
@@ -230,8 +232,8 @@ static void do_create(client *c, const wbs_req *rq, int fd_in, wbs_rsp *rs, int 
     if (!o) { rs->status = STATUS_NO_MEMORY; return; }
     o->type = (int)rq->type;
     o->fd = -1;
-    o->name_len = rq->name_len;
-    memcpy(o->name, rq->name, rq->name_len * sizeof(WCHAR));
+    o->name_len = anon ? 0 : rq->name_len;
+    memcpy(o->name, rq->name, o->name_len * sizeof(WCHAR));
     switch (rq->type) {
     case WBS_EVENT:
         o->manual = rq->a != 0;
@@ -276,6 +278,53 @@ static int has_ref(const client *c, int32_t id)
 {
     for (size_t i = 0; i < c->n; i++) if (c->ids[i] == id) return 1;
     return 0;
+}
+
+/* ---- inheritance: a reference handed from one process to another ----
+ * The creator takes a reference with WBS_GIVE and writes the token in the
+ * child's startup data; the child claims it with WBS_TAKE. Tokens of
+ * children that never claim them are dropped oldest first. */
+
+#define ESCROW_MAX 4096
+static struct { uint64_t token; int32_t id; } escrow[ESCROW_MAX];
+static size_t nescrow;
+
+static void do_give(client *c, const wbs_req *rq, wbs_rsp *rs)
+{
+    int32_t id = rq->ids[0];
+    if (!get(id) || !has_ref(c, id)) { rs->status = STATUS_INVALID_HANDLE; return; }
+    if (nescrow == ESCROW_MAX) {
+        obj_unref(escrow[0].id);
+        memmove(escrow, escrow + 1, (ESCROW_MAX - 1) * sizeof escrow[0]);
+        nescrow--;
+    }
+    uint64_t t;
+    if (getrandom(&t, sizeof t, 0) != sizeof t) { rs->status = STATUS_UNSUCCESSFUL; return; }
+    t |= 1;
+    objs[id]->refs++;
+    escrow[nescrow].token = t;
+    escrow[nescrow].id = id;
+    nescrow++;
+    rs->value = (int64_t)t;
+}
+
+static void do_take(client *c, const wbs_req *rq, wbs_rsp *rs, int *fd_out)
+{
+    for (size_t i = 0; i < nescrow; i++) {
+        if (escrow[i].token != (uint64_t)rq->a) continue;
+        int32_t id = escrow[i].id;
+        if (add_ref(c, id) < 0) { rs->status = STATUS_NO_MEMORY; return; }
+        objs[id]->refs--;                          /* the escrow reference became the client's */
+        memmove(escrow + i, escrow + i + 1, (nescrow - i - 1) * sizeof escrow[0]);
+        nescrow--;
+        sobj *o = objs[id];
+        rs->id = id;
+        rs->index = o->type;
+        if (o->type == WBS_SECTION) reply_object(o, id, rs, fd_out);
+        else if (o->type == WBS_PIPE) rs->value = o->pipe_flags;
+        return;
+    }
+    rs->status = STATUS_INVALID_HANDLE;
 }
 
 /* ---- registry: the hives live here; registry.c runs in this process ---- */
@@ -531,6 +580,12 @@ static void handle(client *c, const wbs_req *rq, int fd_in, const void *payload,
     case WBS_PIPE_OPEN:
     case WBS_PIPE_PEEK:
         pipe_open(rq, rs, fd_out, close_out);
+        break;
+    case WBS_GIVE:
+        do_give(c, rq, rs);
+        break;
+    case WBS_TAKE:
+        do_take(c, rq, rs, fd_out);
         break;
     case WBS_PIPE_LISTEN:
     case WBS_PIPE_DISCONNECT: {

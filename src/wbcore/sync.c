@@ -354,6 +354,7 @@ static NTSTATUS named_object(int open, uint32_t wtype, wb_obj_type otype, const 
     if (!o) { wbs_close(rs.id); return STATUS_NO_MEMORY; }
     o->sid = rs.id;
     NTSTATUS hs = create_and_publish(o, out);      /* failure: the release closes the id */
+    wb_handle_apply_oa(hs, out, oa);
     return NT_SUCCESS(hs) ? st : hs;
 }
 
@@ -395,7 +396,7 @@ NTSTATUS wb_NtCreateEvent(PHANDLE EventHandle, ACCESS_MASK DesiredAccess,
     if (!o) return STATUS_NO_MEMORY;
     o->u.event.manual = EventType == NotificationEvent;
     o->u.event.signaled = InitialState != 0;
-    return create_and_publish(o, EventHandle);
+    return wb_handle_apply_oa(create_and_publish(o, EventHandle), EventHandle, ObjectAttributes);
 }
 
 NTSTATUS wb_NtOpenEvent(PHANDLE EventHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
@@ -443,7 +444,7 @@ NTSTATUS wb_NtCreateMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess,
         o->u.mutant.owner = wb_cur_thread;
         o->u.mutant.recursion = 1;
     }
-    return create_and_publish(o, MutantHandle);
+    return wb_handle_apply_oa(create_and_publish(o, MutantHandle), MutantHandle, ObjectAttributes);
 }
 
 NTSTATUS wb_NtOpenMutant(PHANDLE MutantHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
@@ -494,7 +495,7 @@ NTSTATUS wb_NtCreateSemaphore(PHANDLE SemaphoreHandle, ACCESS_MASK DesiredAccess
     if (!o) return STATUS_NO_MEMORY;
     o->u.sem.count = InitialCount;
     o->u.sem.max = MaximumCount;
-    return create_and_publish(o, SemaphoreHandle);
+    return wb_handle_apply_oa(create_and_publish(o, SemaphoreHandle), SemaphoreHandle, ObjectAttributes);
 }
 
 NTSTATUS wb_NtOpenSemaphore(PHANDLE SemaphoreHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes)
@@ -607,4 +608,45 @@ NTSTATUS wb_NtSignalAndWaitForSingleObject(HANDLE SignalHandle, HANDLE WaitHandl
     if (st == STATUS_OBJECT_TYPE_MISMATCH) st = wb_NtReleaseSemaphore(SignalHandle, 1, NULL);
     if (!NT_SUCCESS(st)) return st;
     return wb_NtWaitForSingleObject(WaitHandle, Alertable, Timeout);
+}
+
+/* ---- inheritance: an unnamed object a child inherits moves to the wbserver ----
+ * From then on both processes see one state. A thread of this process
+ * already asleep on the local state is not moved: it wakes on the next
+ * local change only (objects are normally inherited right after they
+ * are created). */
+NTSTATUS wb_sync_share(wb_object *o)
+{
+    wbs_req rq;
+    wbs_rsp rs;
+    memset(&rq, 0, sizeof rq);
+    rq.op = WBS_CREATE;
+    rq.flags = WBS_F_ANON;
+    rq.tid = cur_tid();
+    pthread_mutex_lock(&wb_disp_lock);
+    if (o->sid > 0) { pthread_mutex_unlock(&wb_disp_lock); return STATUS_SUCCESS; }
+    switch (o->type) {
+    case WB_OBJ_EVENT:
+        rq.type = WBS_EVENT;
+        rq.a = o->u.event.manual;
+        rq.b = o->u.event.signaled;
+        break;
+    case WB_OBJ_MUTANT:
+        rq.type = WBS_MUTANT;
+        rq.a = o->u.mutant.owner != NULL;
+        if (o->u.mutant.owner) rq.tid = o->u.mutant.owner->u.thread.tid;
+        break;
+    case WB_OBJ_SEMAPHORE:
+        rq.type = WBS_SEMAPHORE;
+        rq.a = o->u.sem.count;
+        rq.b = o->u.sem.max;
+        break;
+    default:
+        pthread_mutex_unlock(&wb_disp_lock);
+        return STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    NTSTATUS st = wbs_call(&rq, -1, &rs, NULL);
+    if (NT_SUCCESS(st)) o->sid = rs.id;
+    pthread_mutex_unlock(&wb_disp_lock);
+    return st;
 }

@@ -33,6 +33,9 @@ EXPORTS
     SearchPathA
     SearchPathW
     SetHandleInformation
+    InitializeProcThreadAttributeList
+    UpdateProcThreadAttribute
+    DeleteProcThreadAttributeList
 
     ; ---- process / thread ----
     GetStartupInfoA

@@ -16,7 +16,8 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/wbcore/object.c`, `sync.c`, `thread.c`, `teb.c` | handles, objetos, espera, threads com TEB em GS |
 | `src/wbcore/memory.c`, `section.c` | memória virtual (VAD), sections (memfd para nomeadas) |
 | `src/wbcore/file.c`, `path.c`, `prefix.c`, `pipe.c` | arquivos, tradução de caminhos (case-insensitive, dosdevices), prefixo, pipes |
-| `src/wbcore/process.c`, `signal.c`, `kuser.c` | processos, sinais → SEH, `KUSER_SHARED_DATA` |
+| `src/wbcore/process.c`, `inherit.c`, `signal.c`, `kuser.c` | processos, herança de handles, sinais → SEH, `KUSER_SHARED_DATA` |
+| `src/wbcore/thread_ctl.c`, `timer.c`, `sysinfo.c` | suspender/contexto/APCs, waitable timers, informação do sistema; fibers e toolhelp em `dlls/kernel32/thread_ext.c` |
 | `src/wbcore/registry*.c`, `server*.c` | registro e wbserver (objetos nomeados entre processos via SCM_RIGHTS) |
 | `src/wbcore/sock.c`, `iocp.c`, `netinfo.c`, `include/wb/afd.h` | sockets (`\Device\Afd` + ioctls privados, reactor epoll), portas de completion, info de rede do host; DLLs em `dlls/ws2_32`, `iphlpapi`, `dnsapi`, `mswsock` |
 | `src/wbcore/crypto.c`, `include/wb/cryptinfo.h` | cripto no host (OpenSSL por dlopen: RNG, hash, PKCS#12, TLS por memory BIOs); DLLs em `dlls/bcrypt`, `crypt32`, `secur32` (Schannel), `advapi32/crypt.c` |
@@ -26,6 +27,7 @@ Responda em pt-BR. Estado atual e próxima fase: topo do [README.md](README.md) 
 | `src/gui/` | driver Wayland `winbridge-gui.so` (xdg_toplevel, wl_shm, xkb, FreeType, EGL, Vulkan) |
 | `spec/vk.spec`, `dlls/vulkan-1/`, `src/wbcore/win_vk.c` | Vulkan: comandos gerados do `vk.xml` (`tools/vk_spec.py`, `tools/gen_vk.py`), WSI no host |
 | `third_party/dxvk` | submódulo DXVK 3.2: d3d11/dxgi/d3d10core/d3d9/d3d8, compilado sem patches pelo Makefile (`DXVK_SRC`, `DXVK_BUILD`, `DXVK_JOBS`) |
+| `dlls/advapi32/acl.c` | ACLs, descritores de segurança, SDDL |
 | `dlls/<nome>/` | DLLs PE reais compiladas com mingw. O `<nome>.def` é a lista de exports (linhas `X = ntdll.Y` são forwarders) |
 | `include/wb/` | tipos e structs compartilhados entre host e DLLs (`nttypes.h`, `wintypes.h`, `pe.h`, `context.h`…) |
 | `spec/ntsvc.spec` | **fonte única** dos serviços Nt*; `tools/gen_ntsvc.py` gera stubs do ntdll e a tabela do wbcore |

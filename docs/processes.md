@@ -47,6 +47,25 @@ Teste: `thread_ext` (122 linhas, saída gravada no Windows nativo).
 - `SIGPIPE` é ignorado: escrever num pipe sem leitor dá `STATUS_PIPE_BROKEN`.
 - `DuplicateHandle` funciona dentro do mesmo processo, inclusive com `DUPLICATE_CLOSE_SOURCE` e com os pseudo-handles.
 
+## Herança de handles (fase 9b)
+
+Cada entrada da tabela de handles tem as flags `HANDLE_FLAG_INHERIT` e `HANDLE_FLAG_PROTECT_FROM_CLOSE` (`NtQueryObject`/`NtSetInformationObject` com `ObjectHandleFlagInformation`). A herança vem de `OBJ_INHERIT` (`SECURITY_ATTRIBUTES.bInheritHandle` nos `Create*`, `CreatePipe`, `CreateNamedPipe`, `CreateFile`), de `DuplicateHandle(..., bInheritHandle=TRUE)` ou de `SetHandleInformation`.
+
+Com `bInheritHandles`, o filho recebe todos os handles herdáveis, ou só os herdáveis da `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` (`STARTUPINFOEX`), nos mesmos valores. O criador escreve um registro por handle no memfd de início, depois do ambiente ([inherit.c](../src/wbcore/inherit.c)); o filho os instala antes de criar qualquer outro handle.
+
+| Objeto | Como passa |
+|---|---|
+| Arquivo, diretório, pipe anônimo, ponta de named pipe, seção sem nome | cópia do fd em número ≥ 103, sem close-on-exec só para o `exec` |
+| Evento, mutex, semáforo, seção com nome, instância de named pipe | referência do wbserver por token (`WBS_GIVE`/`WBS_TAKE`, [ipc.md](ipc.md#herança-de-handles)) |
+| Evento, mutex, semáforo sem nome | vira objeto anônimo do wbserver, depois como acima |
+| Processo | o PID; o filho acompanha o fim por `pidfd` (o código de saída não é visível de lá) |
+
+Um filho que herda um handle do próprio criador pode precisar ler a memória dele (o handler do Crashpad escreve o minidump do pai com `ReadProcessMemory`). Com o Yama em `ptrace_scope=1` só ancestrais leem a memória de um processo, então o criador nomeia esse filho com `prctl(PR_SET_PTRACER)`. Só o último filho nessa situação fica nomeado.
+
+Uma thread que já dormia no estado local de um objeto promovido ao wbserver só acorda na próxima mudança local. Na prática objetos herdados são criados logo antes do `CreateProcess`. Threads, sockets, chaves de registro, portas de completion, timers e seções de imagem ainda não passam (o filho vê um handle inválido). `FileNameInformation` de um named pipe devolve `\nome`, como no Windows; o Crashpad usa isso para criar as instâncias seguintes.
+
+Teste: `inherit` (evento, semáforo, pipe anônimo, instância de named pipe e handle do processo pai; segundo filho só com a lista).
+
 ## msvcrt
 
 - `system(cmd)` roda `cmd.exe /c cmd` e espera o fim.
@@ -70,5 +89,5 @@ Ainda não suportados: `for /f`, o `^` além do próximo caractere, `start`, `as
 
 ## Ainda falta
 
-- Herança de handles arbitrários (só os std passam), `OpenProcess` por PID e job objects. Objetos com nome, registro e named pipes já são compartilhados pelo wbserver ([ipc.md](ipc.md)).
+- Herança de threads, sockets, chaves de registro, portas de completion e timers; `OpenProcess` por PID e job objects. Objetos com nome, registro e named pipes já são compartilhados pelo wbserver ([ipc.md](ipc.md)).
 - `NtTerminateProcess(NULL)` ("todas as threads menos esta") e matar outra thread do mesmo processo.

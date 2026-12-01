@@ -19,7 +19,7 @@
 
 #include "wb/nttypes.h"
 
-#define WBS_VERSION      2
+#define WBS_VERSION      3
 #define WBS_MAX_OBJECTS  16384          /* ids 1..MAX-1; one futex word each */
 #define WBS_MAX_WAIT     64
 #define WBS_NAME_MAX     260
@@ -49,6 +49,8 @@ enum wbs_op {
     WBS_PIPE_DISCONNECT,/* ids[0] -> (+fd: our new end) */
     WBS_PIPE_CLOSE,     /* ids[0] */
     WBS_PIPE_PEEK,      /* name -> index = 1 if an instance is free, status NOT_FOUND if no such pipe */
+    WBS_GIVE,           /* ids[0] -> value = token: one more reference kept for another process (inheritance) */
+    WBS_TAKE,           /* a = token -> id, type, value/value2 (+fd for sections): that reference becomes ours */
 };
 
 /* CREATE parameters:
@@ -73,6 +75,7 @@ typedef struct {
 #define WBS_F_OPEN_IF   0x1       /* create: open an existing object (STATUS_OBJECT_NAME_EXISTS) */
 #define WBS_F_WAIT_ALL  0x2
 #define WBS_F_PAYLOAD_FD 0x4      /* the payload is in the attached memfd */
+#define WBS_F_ANON      0x8       /* create: an unnamed object (shared by inheritance only) */
 
 /* registry services (WBS_REG type) */
 enum wbs_reg { WBR_CREATE = 1, WBR_OPEN, WBR_DELETE, WBR_SET_VALUE, WBR_QUERY_VALUE, WBR_DELETE_VALUE,

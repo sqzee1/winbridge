@@ -3,6 +3,7 @@
  */
 #include "wbcore.h"
 #include "server.h"
+#include "wb/fileinfo.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 
 static pthread_mutex_t table_lock = PTHREAD_MUTEX_INITIALIZER;
 static wb_object **table;
+static uint8_t *hflags;              /* WB_HANDLE_INHERIT, WB_HANDLE_PROTECT per entry */
 static uint32_t table_cap;
 static uint32_t free_hint;
 
@@ -75,26 +77,115 @@ static uint32_t handle_to_index(HANDLE h)
     return (uint32_t)(v / 4 - 1);
 }
 
+/* grow the table to hold index i (table_lock held) */
+static int grow(uint32_t i)
+{
+    if (i < table_cap) return 0;
+    uint32_t ncap = table_cap ? table_cap : 64;
+    while (ncap <= i) ncap *= 2;
+    if (ncap > HANDLE_MAX) return -1;
+    wb_object **n = realloc(table, ncap * sizeof *n);
+    if (!n) return -1;
+    table = n;
+    uint8_t *f = realloc(hflags, ncap);
+    if (!f) return -1;                      /* the table stays valid, only bigger */
+    hflags = f;
+    memset(table + table_cap, 0, (ncap - table_cap) * sizeof *table);
+    memset(hflags + table_cap, 0, ncap - table_cap);
+    table_cap = ncap;
+    return 0;
+}
+
 NTSTATUS wb_handle_alloc(wb_object *o, HANDLE *out)
 {
     pthread_mutex_lock(&table_lock);
     uint32_t i;
     for (i = free_hint; i < table_cap && table[i]; i++) {}
-    if (i == table_cap) {
-        uint32_t ncap = table_cap ? table_cap * 2 : 64;
-        if (ncap > HANDLE_MAX) { pthread_mutex_unlock(&table_lock); return STATUS_NO_MEMORY; }
-        wb_object **n = realloc(table, ncap * sizeof *n);
-        if (!n) { pthread_mutex_unlock(&table_lock); return STATUS_NO_MEMORY; }
-        memset(n + table_cap, 0, (ncap - table_cap) * sizeof *n);
-        table = n;
-        table_cap = ncap;
-    }
+    if (grow(i) < 0) { pthread_mutex_unlock(&table_lock); return STATUS_NO_MEMORY; }
     wb_obj_ref(o);
     table[i] = o;
+    hflags[i] = 0;
     free_hint = i + 1;
     pthread_mutex_unlock(&table_lock);
     *out = (HANDLE)(uintptr_t)((i + 1) * 4);
     return STATUS_SUCCESS;
+}
+
+/* an inherited handle keeps its value in the child */
+NTSTATUS wb_handle_alloc_at(wb_object *o, HANDLE h, ULONG flags)
+{
+    uint32_t i = handle_to_index(h);
+    if (i == UINT32_MAX) return STATUS_INVALID_HANDLE;
+    pthread_mutex_lock(&table_lock);
+    if (grow(i) < 0) { pthread_mutex_unlock(&table_lock); return STATUS_NO_MEMORY; }
+    if (table[i]) { pthread_mutex_unlock(&table_lock); return STATUS_OBJECT_NAME_COLLISION; }
+    wb_obj_ref(o);
+    table[i] = o;
+    hflags[i] = (uint8_t)flags;
+    pthread_mutex_unlock(&table_lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS wb_handle_get_flags(HANDLE h, ULONG *flags)
+{
+    uint32_t i = handle_to_index(h);
+    NTSTATUS st = STATUS_INVALID_HANDLE;
+    pthread_mutex_lock(&table_lock);
+    if (i < table_cap && table[i]) { *flags = hflags[i]; st = STATUS_SUCCESS; }
+    pthread_mutex_unlock(&table_lock);
+    return st;
+}
+
+NTSTATUS wb_handle_set_flags(HANDLE h, ULONG mask, ULONG flags)
+{
+    uint32_t i = handle_to_index(h);
+    NTSTATUS st = STATUS_INVALID_HANDLE;
+    pthread_mutex_lock(&table_lock);
+    if (i < table_cap && table[i]) {
+        mask &= WB_HANDLE_INHERIT | WB_HANDLE_PROTECT;
+        hflags[i] = (uint8_t)((hflags[i] & ~mask) | (flags & mask));
+        st = STATUS_SUCCESS;
+    }
+    pthread_mutex_unlock(&table_lock);
+    return st;
+}
+
+/* OBJ_INHERIT of a create/open call: mark the new handle */
+NTSTATUS wb_handle_apply_oa(NTSTATUS st, const HANDLE *h, const OBJECT_ATTRIBUTES *oa)
+{
+    if (NT_SUCCESS(st) && h && oa && (oa->Attributes & OBJ_INHERIT))
+        wb_handle_set_flags(*h, WB_HANDLE_INHERIT, WB_HANDLE_INHERIT);
+    return st;
+}
+
+/* the handles a child gets: every inheritable one, or the inheritable
+ * ones among list[] (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). Each returned
+ * object carries a reference; the caller frees both arrays. */
+size_t wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_object ***os)
+{
+    *hs = NULL;
+    *os = NULL;
+    pthread_mutex_lock(&table_lock);
+    size_t n = 0, cap = list ? nlist : table_cap;
+    HANDLE *h = cap ? malloc(cap * sizeof *h) : NULL;
+    wb_object **o = cap ? malloc(cap * sizeof *o) : NULL;
+    if (cap && (!h || !o)) { pthread_mutex_unlock(&table_lock); free(h); free(o); return 0; }
+    for (size_t k = 0; k < cap; k++) {
+        uint32_t i = list ? handle_to_index(list[k]) : (uint32_t)k;
+        if (i >= table_cap || !table[i] || !(hflags[i] & WB_HANDLE_INHERIT)) continue;
+        HANDLE v = (HANDLE)(uintptr_t)((i + 1) * 4);
+        size_t d;
+        for (d = 0; d < n && h[d] != v; d++) {}
+        if (d < n) continue;                       /* listed twice */
+        h[n] = v;
+        o[n] = table[i];
+        wb_obj_ref(table[i]);
+        n++;
+    }
+    pthread_mutex_unlock(&table_lock);
+    *hs = h;
+    *os = o;
+    return n;
 }
 
 wb_object *wb_handle_ref(HANDLE h, wb_obj_type want, NTSTATUS *st)
@@ -135,6 +226,10 @@ NTSTATUS wb_NtClose(HANDLE Handle)
         pthread_mutex_unlock(&table_lock);
         return STATUS_INVALID_HANDLE;
     }
+    if (hflags[i] & WB_HANDLE_PROTECT) {
+        pthread_mutex_unlock(&table_lock);
+        return STATUS_HANDLE_NOT_CLOSABLE;
+    }
     wb_object *o = table[i];
     table[i] = NULL;
     if (i < free_hint) free_hint = i;
@@ -142,4 +237,53 @@ NTSTATUS wb_NtClose(HANDLE Handle)
 
     wb_obj_release(o);
     return STATUS_SUCCESS;
+}
+
+/* ---------------- NtQueryObject / NtSetInformationObject ---------------- */
+
+#define ObjectBasicInformation      0
+#define ObjectHandleFlagInformation 4
+
+NTSTATUS wb_NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID ObjectInformation,
+                          ULONG ObjectInformationLength, PULONG ReturnLength)
+{
+    ULONG flags = 0;
+    NTSTATUS st = STATUS_SUCCESS;
+    if (Handle != NtCurrentProcess() && Handle != NtCurrentThread()) st = wb_handle_get_flags(Handle, &flags);
+    if (!NT_SUCCESS(st)) return st;
+    ULONG need;
+    switch (ObjectInformationClass) {
+    case ObjectBasicInformation: {                   /* OBJECT_BASIC_INFORMATION */
+        need = 56;
+        if (ReturnLength) *ReturnLength = need;
+        if (ObjectInformationLength < need) return STATUS_INFO_LENGTH_MISMATCH;
+        memset(ObjectInformation, 0, need);
+        ULONG *b = ObjectInformation;
+        b[0] = ((flags & WB_HANDLE_INHERIT) ? OBJ_INHERIT : 0) | ((flags & WB_HANDLE_PROTECT) ? 1 : 0);
+        b[1] = 0x1F0FFF;                             /* GrantedAccess: all */
+        b[2] = 1;                                    /* HandleCount */
+        b[3] = 1;                                    /* PointerCount */
+        return STATUS_SUCCESS;
+    }
+    case ObjectHandleFlagInformation:                /* { BOOLEAN Inherit, ProtectFromClose } */
+        need = 2;
+        if (ReturnLength) *ReturnLength = need;
+        if (ObjectInformationLength < need) return STATUS_INFO_LENGTH_MISMATCH;
+        ((BOOLEAN *)ObjectInformation)[0] = (flags & WB_HANDLE_INHERIT) != 0;
+        ((BOOLEAN *)ObjectInformation)[1] = (flags & WB_HANDLE_PROTECT) != 0;
+        return STATUS_SUCCESS;
+    default:
+        return STATUS_INVALID_INFO_CLASS;
+    }
+}
+
+NTSTATUS wb_NtSetInformationObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID ObjectInformation,
+                                   ULONG ObjectInformationLength)
+{
+    if (ObjectInformationClass != ObjectHandleFlagInformation) return STATUS_INVALID_INFO_CLASS;
+    if (ObjectInformationLength < 2) return STATUS_INFO_LENGTH_MISMATCH;
+    if (Handle == NtCurrentProcess() || Handle == NtCurrentThread()) return STATUS_SUCCESS;
+    const BOOLEAN *b = ObjectInformation;
+    return wb_handle_set_flags(Handle, WB_HANDLE_INHERIT | WB_HANDLE_PROTECT,
+                               (b[0] ? WB_HANDLE_INHERIT : 0) | (b[1] ? WB_HANDLE_PROTECT : 0));
 }
