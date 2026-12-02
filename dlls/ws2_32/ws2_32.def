@@ -89,3 +89,7 @@ EXPORTS
     getnameinfo
     inet_ntop
     inet_pton
+    WSALookupServiceBeginW
+    WSALookupServiceNextW
+    WSALookupServiceEnd
+    WSASetServiceW

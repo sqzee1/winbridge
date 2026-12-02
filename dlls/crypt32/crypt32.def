@@ -49,3 +49,11 @@ EXPORTS
     PFXImportCertStore
     PFXIsPFXBlob
     PFXVerifyPassword
+    CertGetCertificateChain
+    CertFreeCertificateChain
+    CertFindChainInStore
+    CryptAcquireCertificatePrivateKey
+    CryptMsgClose
+    CryptMsgGetParam
+    CryptQueryObject
+    CryptVerifyCertificateSignatureEx

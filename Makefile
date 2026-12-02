@@ -17,7 +17,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/teb.c src/wbcore/file.c src/wbcore/memory.c src/wbcore/path.c \
              src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/inherit.c src/wbcore/shellopen.c src/wbcore/server.c src/wbcore/server_client.c \
-             src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/window.c \
+             src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/job.c src/wbcore/window.c \
              src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
              src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c \
              src/wbcore/win_vk.c src/wbcore/iocp.c src/wbcore/sock.c src/wbcore/netinfo.c src/wbcore/crypto.c src/wbcore/audio.c \
@@ -67,7 +67,8 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/vk_basic.exe $(BUILD)/tests/d3d11_basic.exe $(BUILD)/tests/net_basic.exe \
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
              $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe \
-             $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe $(BUILD)/tests/winhttp_basic.exe
+             $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe $(BUILD)/tests/winhttp_basic.exe \
+             $(BUILD)/tests/job_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -131,7 +132,7 @@ $(BUILD)/host/%.o: %.S
 WL_PROTO := /usr/share/wayland-protocols
 GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
             $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c
-GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/egl.c src/gui/vulkan.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
+GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/dwrite.c src/gui/egl.c src/gui/vulkan.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
 GUI_PKGS := wayland-client wayland-egl wayland-cursor xkbcommon freetype2 fontconfig
 
 $(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
@@ -259,7 +260,7 @@ $(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 # ---- small DLLs (phase 7c): one directory each, sources + <name>.def
 SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore setupapi
 SIMPLE_DLLS += mswsock iphlpapi dnsapi wininet
-SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32
+SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32 cfgmgr32
 SIMPLE_DLLS += combase rpcrt4
 SIMPLE_DLLS += mmdevapi msacm32 msdmo mfplat evr
 SIMPLE_DLLS += powrprof shlwapi dbghelp gdiplus comctl32 winhttp
@@ -433,7 +434,7 @@ $(BUILD)/tests/thread_ext.exe: tests/thread_ext.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
 
-$(BUILD)/tests/inherit.exe $(BUILD)/tests/exit_threads.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libkernel32.a
+$(BUILD)/tests/inherit.exe $(BUILD)/tests/exit_threads.exe $(BUILD)/tests/job_basic.exe: $(BUILD)/tests/%.exe: tests/%.c $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libkernel32.a
 

@@ -858,3 +858,34 @@ PVOID RtlPcToFileHeader(PVOID pc, PVOID *base)
     *base = NT_SUCCESS(LdrFindEntryForAddress(pc, &e)) ? e->DllBase : NULL;
     return *base;
 }
+
+/* LdrLockLoaderLock / LdrUnlockLoaderLock: the loader lock taken from
+ * outside. Flag 0x2 (LDR_LOCK_LOADER_LOCK_FLAG_TRY_ONLY) reports through
+ * *Disposition (1 = acquired, 2 = busy); the cookie is checked on unlock. */
+#define LDR_LOCK_TRY_ONLY 0x2
+#define LDR_LOCK_COOKIE   0x57420000UL
+
+NTSTATUS LdrLockLoaderLock(ULONG Flags, PULONG Disposition, PULONG_PTR Cookie)
+{
+    if (Disposition) *Disposition = 0;
+    if (Cookie) *Cookie = 0;
+    if (Flags & LDR_LOCK_TRY_ONLY) {
+        if (!Disposition) return STATUS_INVALID_PARAMETER;
+        if (!RtlTryEnterCriticalSection(&wb_loader_lock)) { *Disposition = 2; return STATUS_SUCCESS; }
+        *Disposition = 1;
+    } else {
+        RtlEnterCriticalSection(&wb_loader_lock);
+        if (Disposition) *Disposition = 1;
+    }
+    if (Cookie) *Cookie = LDR_LOCK_COOKIE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS LdrUnlockLoaderLock(ULONG Flags, ULONG_PTR Cookie)
+{
+    (void)Flags;
+    if (Cookie && Cookie != LDR_LOCK_COOKIE) return STATUS_INVALID_PARAMETER;
+    if (!Cookie) return STATUS_SUCCESS;
+    RtlLeaveCriticalSection(&wb_loader_lock);
+    return STATUS_SUCCESS;
+}

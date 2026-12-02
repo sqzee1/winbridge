@@ -13,6 +13,8 @@ EXPORTS
     LdrFindEntryForAddress
     LdrGetDllHandle
     LdrFindResource_U
+    LdrLockLoaderLock
+    LdrUnlockLoaderLock
     LdrAccessResource
     LdrGetProcedureAddress
     LdrLoadDll

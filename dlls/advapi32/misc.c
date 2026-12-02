@@ -109,3 +109,26 @@ ADV BOOL ReportEventA(HANDLE h, WORD type, WORD category, DWORD id, PVOID sid, W
     (void)type; (void)category; (void)id; (void)sid; (void)nstrings; (void)size; (void)strings; (void)data;
     return eventlog_ok(h);
 }
+
+/* ---- ETW providers: registration works, nobody ever listens ---- */
+
+typedef uint64_t REGHANDLE;
+
+ADV ULONG EventRegister(const void *guid, void *cb, void *ctx, REGHANDLE *h)
+{
+    (void)guid; (void)cb; (void)ctx;
+    static uint64_t next = 1;
+    *h = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+
+ADV ULONG   EventUnregister(REGHANDLE h) { (void)h; return 0; }
+ADV BOOLEAN EventEnabled(REGHANDLE h, const void *desc) { (void)h; (void)desc; return 0; }
+ADV BOOLEAN EventProviderEnabled(REGHANDLE h, uint8_t level, ULONGLONG kw) { (void)h; (void)level; (void)kw; return 0; }
+ADV ULONG   EventWrite(REGHANDLE h, const void *desc, ULONG n, void *data) { (void)h; (void)desc; (void)n; (void)data; return 0; }
+ADV ULONG   EventWriteTransfer(REGHANDLE h, const void *desc, const void *act, const void *rel, ULONG n, void *data)
+{
+    (void)h; (void)desc; (void)act; (void)rel; (void)n; (void)data;
+    return 0;
+}
+ADV ULONG   EventSetInformation(REGHANDLE h, int cls, void *info, ULONG len) { (void)h; (void)cls; (void)info; (void)len; return 0; }

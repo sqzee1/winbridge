@@ -893,3 +893,30 @@ EXPORT struct protoent *getprotobynumber(int num)
     SetLastError(WSANO_DATA);
     return NULL;
 }
+
+/* ---- name service registration and lookup (WSALookupService*): no
+ * namespace provider is installed, as on a Windows box with none ---- */
+
+#define WSASERVICE_NOT_FOUND 10108
+#define WSA_E_NO_MORE        10110
+
+int WSALookupServiceBeginW(void *restrictions, DWORD flags, HANDLE *lookup)
+{
+    (void)restrictions; (void)flags;
+    if (lookup) *lookup = NULL;
+    return ws_set(WSASERVICE_NOT_FOUND);
+}
+
+int WSALookupServiceNextW(HANDLE lookup, DWORD flags, DWORD *len, void *results)
+{
+    (void)lookup; (void)flags; (void)len; (void)results;
+    return ws_set(WSA_E_NO_MORE);
+}
+
+int WSALookupServiceEnd(HANDLE lookup) { (void)lookup; return 0; }
+
+int WSASetServiceW(void *info, int op, DWORD flags)
+{
+    (void)info; (void)op; (void)flags;
+    return ws_set(WSASERVICE_NOT_FOUND);
+}

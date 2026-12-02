@@ -32,6 +32,7 @@
 #include "wb/cryptinfo.h"
 #include "wb/audioinfo.h"
 #include "wb/shellinfo.h"
+#include "wb/dwriteinfo.h"
 
 #define ERROR_INVALID_HANDLE        6
 #define ERROR_INVALID_PARAMETER     87
@@ -471,6 +472,9 @@ NTSTATUS wb_NtWbUnixCall(ULONG Lib, ULONG Func, PVOID Params)
         return wb_audio_call(Func, Params);
     case WB_UNIX_SHELL:
         return wb_shell_call(Func, Params);
+    case WB_UNIX_DWRITE:
+        d = gui_driver();
+        return d && d->unix_call(WB_UNIX_DWRITE, Func, Params) == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     }
     return STATUS_INVALID_PARAMETER;
 }

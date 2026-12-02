@@ -278,6 +278,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     t->u.thread.started = 1;
     t->u.thread.suspend_count = suspended ? 1 : 0;
 
+    wb_job_on_child(p, 0);
     wb_obj_ref(p);                                    /* for the reaper */
     pthread_t th;
     pthread_attr_t a;
@@ -376,7 +377,7 @@ wb_object *wb_process_from_pid(int pid)
     return p;
 }
 
-static wb_object *process_ref(HANDLE h, NTSTATUS *st)
+wb_object *wb_process_ref(HANDLE h, NTSTATUS *st)
 {
     if (h == NtCurrentProcess()) {
         wb_object *o = self_process();
@@ -436,7 +437,7 @@ NTSTATUS wb_NtQueryInformationProcess(HANDLE ProcessHandle, ULONG ProcessInforma
     if (ProcessInformationClass == 4 /* ProcessTimes */) {
         if (ProcessInformationLength != 32) return STATUS_INFO_LENGTH_MISMATCH;
         NTSTATUS st;
-        wb_object *p = process_ref(ProcessHandle, &st);
+        wb_object *p = wb_process_ref(ProcessHandle, &st);
         if (!p) return st;
         int64_t t[4];
         st = process_times(p->u.process.pid, t);
@@ -449,7 +450,7 @@ NTSTATUS wb_NtQueryInformationProcess(HANDLE ProcessHandle, ULONG ProcessInforma
     if (ProcessInformationClass != ProcessBasicInformation) return STATUS_NOT_IMPLEMENTED;
     if (ProcessInformationLength != sizeof(PROCESS_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
     NTSTATUS st;
-    wb_object *p = process_ref(ProcessHandle, &st);
+    wb_object *p = wb_process_ref(ProcessHandle, &st);
     if (!p) return st;
     PROCESS_BASIC_INFORMATION pbi;
     memset(&pbi, 0, sizeof pbi);
@@ -471,7 +472,7 @@ NTSTATUS wb_NtQueryInformationProcess(HANDLE ProcessHandle, ULONG ProcessInforma
 NTSTATUS wb_terminate_other(HANDLE h, NTSTATUS code)
 {
     NTSTATUS st;
-    wb_object *p = process_ref(h, &st);
+    wb_object *p = wb_process_ref(h, &st);
     if (!p) return st;
     if (p->u.process.self) { wb_obj_release(p); wb_process_exit(code); }
     pthread_mutex_lock(&wb_disp_lock);
@@ -538,7 +539,7 @@ static NTSTATUS vm_copy(HANDLE h, PVOID remote, PVOID local, SIZE_T len, PSIZE_T
     NTSTATUS st;
     if (done) *done = 0;
     if (!len) return STATUS_SUCCESS;
-    wb_object *p = process_ref(h, &st);
+    wb_object *p = wb_process_ref(h, &st);
     if (!p) return st;
     pid_t pid = p->u.process.self ? getpid() : p->u.process.pid;
     int gone = !p->u.process.self && p->u.process.exited;

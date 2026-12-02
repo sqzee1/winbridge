@@ -25,6 +25,8 @@
 #define _GNU_SOURCE
 #include "gui.h"
 #include "wb/glinfo.h"
+#include "wb/dwriteinfo.h"
+int wb_dwrite_call(uint32_t func, void *params);   /* dwrite.c */
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -390,6 +392,7 @@ int wb_gui_unix_call(uint32_t lib, uint32_t func, void *params)
     case WB_UNIX_EGL: return egl_call(func, params);
     case WB_UNIX_VK:
     case WB_UNIX_VKDRV: return wb_vk_unix_call(lib, func, params);   /* vulkan.c */
+    case WB_UNIX_DWRITE: return wb_dwrite_call(func, params);   /* dwrite.c */
     }
     return -1;
 }

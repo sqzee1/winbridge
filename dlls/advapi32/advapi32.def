@@ -134,3 +134,10 @@ SystemFunction036
     DeregisterEventSource
     ReportEventA
     ReportEventW
+    EventRegister
+    EventUnregister
+    EventEnabled
+    EventProviderEnabled
+    EventWrite
+    EventWriteTransfer
+    EventSetInformation

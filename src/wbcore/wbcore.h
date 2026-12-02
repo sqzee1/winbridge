@@ -25,6 +25,7 @@ typedef enum {
     WB_OBJ_PROCESS,
     WB_OBJ_IOCP,
     WB_OBJ_TIMER,
+    WB_OBJ_JOB,
 } wb_obj_type;
 
 struct wb_sock;
@@ -123,6 +124,7 @@ struct wb_object {
             int      status_fd, resume_fd;
         } process;
         wb_thread_state thread;
+        struct wb_job *job;                    /* job.c */
     } u;
 };
 
@@ -247,6 +249,9 @@ NTSTATUS wb_inherit_prepare(const HANDLE *list, size_t nlist, wb_inherit_set *se
 void     wb_inherit_free(wb_inherit_set *set);
 void     wb_child_install_handles(void);   /* after wb_prefix_init: needs the wbserver */
 wb_object *wb_process_from_pid(int pid);  /* a process object for an unrelated pid (process.c) */
+wb_object *wb_process_ref(HANDLE h, NTSTATUS *st);   /* process handle or NtCurrentProcess() (process.c) */
+void       wb_job_destroy(wb_object *o);                 /* job.c */
+void       wb_job_on_child(wb_object *p, int breakaway);
 NTSTATUS wb_sync_share(wb_object *o);      /* unnamed event/mutant/semaphore -> wbserver (sync.c) */
 
 /* ---------------- registry (registry.c) ---------------- */

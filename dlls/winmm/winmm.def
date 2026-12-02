@@ -39,3 +39,21 @@ EXPORTS
     waveOutSetVolume
     waveOutUnprepareHeader
     waveOutWrite
+    midiInGetNumDevs
+    midiOutGetNumDevs
+    midiInGetDevCapsW
+    midiOutGetDevCapsW
+    midiInOpen
+    midiOutOpen
+    midiInClose
+    midiInStart
+    midiInReset
+    midiInAddBuffer
+    midiInPrepareHeader
+    midiInUnprepareHeader
+    midiOutClose
+    midiOutReset
+    midiOutShortMsg
+    midiOutLongMsg
+    midiOutPrepareHeader
+    midiOutUnprepareHeader

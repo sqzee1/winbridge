@@ -1,0 +1,23 @@
+PASS  CreateJobObjectW
+PASS  set KILL_ON_JOB_CLOSE
+PASS  limits read back
+PASS  short buffer is refused
+PASS  this process is not in it
+PASS  CreateProcess
+PASS  AssignProcessToJobObject
+PASS  the child is in the job
+PASS  process id list
+PASS  accounting: 1 total, 1 active
+PASS  the child keeps running
+PASS  close the last job handle
+PASS  the child was killed with the job
+PASS  second child assigned
+PASS  TerminateJobObject
+PASS  it ends
+PASS  with the job's exit code
+PASS  accounting: 0 active, 1 terminated
+PASS  assign the current process
+PASS  IsProcessInJob(NULL): in a job
+PASS  create a child
+PASS  the child joined the job
+job_basic: all passed

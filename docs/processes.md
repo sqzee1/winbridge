@@ -95,7 +95,11 @@ Teste: `inherit` (evento, semáforo, pipe anônimo, instância de named pipe e h
 
 Ainda não suportados: `for /f`, o `^` além do próximo caractere, `start`, `assoc`/`ftype`, a reavaliação de `!VAR!` em cada iteração de `for`, e `dir` com datas.
 
+## Job objects (fase 10)
+
+O `src/wbcore/job.c` guarda no job referências aos objetos de processo. `AssignProcessToJobObject` põe um processo; se é o atual, os filhos que ele cria depois entram no mesmo job sozinhos (`wb_job_on_child` no `NtWbCreateProcess`). Os limites (`Basic`, `Extended`, restrições de UI) são guardados e devolvidos; o único que age é `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: ao fechar o último handle, os membros vivos levam `SIGKILL`. `TerminateJobObject` mata todos com o código pedido; a contabilidade básica conta total, ativos e terminados (tempos ficam 0), e `JobObjectBasicProcessIdList` lista os pids vivos. Limites: o job vive só no processo que o criou (nome aceito mas não compartilhado pelo wbserver, `OpenJobObject` não acha), um filho num job não passa o job para os netos, e nada é postado na porta de completion associada. Teste: `job_basic`.
+
 ## Ainda falta
 
-- Herança de threads, sockets, chaves de registro, portas de completion e timers; `OpenProcess` por PID e job objects. Objetos com nome, registro e named pipes já são compartilhados pelo wbserver ([ipc.md](ipc.md)).
+- Herança de threads, sockets, chaves de registro, portas de completion e timers; `OpenProcess` por PID; jobs com nome entre processos e mensagens de job na porta de completion. Objetos com nome, registro e named pipes já são compartilhados pelo wbserver ([ipc.md](ipc.md)).
 - `NtTerminateProcess(NULL)` ("todas as threads menos esta") e matar outra thread do mesmo processo.

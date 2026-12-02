@@ -1,0 +1,12 @@
+; cfgmgr32.dll exports (WinBridge phase 10)
+LIBRARY cfgmgr32.dll
+EXPORTS
+    CM_Locate_DevNodeW
+    CM_Get_Child
+    CM_Get_Sibling
+    CM_Get_DevNode_Status
+    CM_Get_Device_IDW
+    CM_Get_Device_ID_List_SizeW
+    CM_Get_Device_ID_ListW
+    CM_Get_DevNode_Registry_PropertyW
+    CM_Open_DevNode_Key
