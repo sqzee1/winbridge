@@ -57,6 +57,10 @@ typedef struct {
     uint8_t     has_vertical;
     uint8_t     is_sfnt;
     uint8_t     is_cff;
+    uint16_t    weight;      /* OS/2 usWeightClass */
+    uint8_t     style;       /* 0 normal, 1 oblique, 2 italic */
+    uint8_t     stretch;     /* OS/2 usWidthClass */
+    char        family[64], style_name[64], postscript[64];   /* UTF-8 */
 } wb_dw_face;
 
 typedef struct {

@@ -68,7 +68,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
              $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe \
              $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe $(BUILD)/tests/winhttp_basic.exe \
-             $(BUILD)/tests/job_basic.exe
+             $(BUILD)/tests/job_basic.exe $(BUILD)/tests/dwrite_basic.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -260,7 +260,7 @@ $(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 # ---- small DLLs (phase 7c): one directory each, sources + <name>.def
 SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore setupapi
 SIMPLE_DLLS += mswsock iphlpapi dnsapi wininet
-SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32 cfgmgr32
+SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32 cfgmgr32 dwrite
 SIMPLE_DLLS += combase rpcrt4
 SIMPLE_DLLS += mmdevapi msacm32 msdmo mfplat evr
 SIMPLE_DLLS += powrprof shlwapi dbghelp gdiplus comctl32 winhttp
@@ -569,3 +569,7 @@ $(BUILD)/bench/wbbench.exe: tools/bench/wbbench.c $(LIB)/libshell32.a $(LIB)/lib
 
 bench: all $(BUILD)/bench/wbbench.exe
 	@WB_NO_DISPLAY=1 WB_PREFIX=$(abspath $(BUILD))/prefix ./$(BUILD)/winbridge $(BUILD)/bench/wbbench.exe $(BENCH_FILTER)
+
+$(BUILD)/tests/dwrite_basic.exe: tests/dwrite_basic.c $(LIB)/libdwrite.a $(LIB)/libkernel32.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libdwrite.a $(LIB)/libkernel32.a

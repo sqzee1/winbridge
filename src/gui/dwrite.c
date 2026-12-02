@@ -130,6 +130,14 @@ static void face_metrics(FT_Face f, wb_dw_face *o)
     o->is_sfnt = FT_IS_SFNT(f) ? 1 : 0;
     const char *fmt = FT_Get_Font_Format(f);
     o->is_cff = fmt && !strcmp(fmt, "CFF") ? 1 : 0;
+    o->weight = os2 && os2->version != 0xFFFF && os2->usWeightClass ? os2->usWeightClass : (f->style_flags & FT_STYLE_FLAG_BOLD ? 700 : 400);
+    o->stretch = (uint8_t)(os2 && os2->version != 0xFFFF && os2->usWidthClass >= 1 && os2->usWidthClass <= 9 ? os2->usWidthClass : 5);
+    o->style = (f->style_flags & FT_STYLE_FLAG_ITALIC) ? 2 : 0;
+    if (o->style && f->style_name && (strstr(f->style_name, "Oblique") || strstr(f->style_name, "Slanted"))) o->style = 1;
+    snprintf(o->family, sizeof o->family, "%s", f->family_name ? f->family_name : "");
+    snprintf(o->style_name, sizeof o->style_name, "%s", f->style_name ? f->style_name : "Regular");
+    const char *ps = FT_Get_Postscript_Name(f);
+    snprintf(o->postscript, sizeof o->postscript, "%s", ps ? ps : "");
 }
 
 static int do_open(wb_dw_face *p)

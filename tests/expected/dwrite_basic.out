@@ -1,0 +1,39 @@
+PASS  DWriteCreateFactory (shared)
+PASS  QueryInterface IDWriteFactory2
+PASS  system font collection
+PASS  it has families
+PASS  family names
+PASS  FindFamilyName finds it again
+PASS  an unknown family is not found
+PASS  GetGdiInterop
+PASS  CreateFontFromLOGFONT(Arial)
+PASS  ConvertFontToLOGFONT
+PASS  the font's family
+PASS  GetFirstMatchingFont
+PASS  a bold match is bold (real or simulated)
+PASS  HasCharacter('A')
+PASS  informational string: full name
+PASS  CreateFontFace
+PASS  font metrics
+PASS  glyph count
+PASS  GetGlyphIndices
+PASS  GetDesignGlyphMetrics
+PASS  TryGetFontTable(cmap)
+PASS  a missing table
+PASS  GetGlyphRunOutline
+PASS  CreateGlyphRunAnalysis
+PASS  ClearType texture bounds around the baseline
+PASS  no aliased texture in a ClearType run
+PASS  the texture has ink
+PASS  grayscale analysis fills the 1x1 texture
+PASS  GetSystemFontFallback
+PASS  MapCharacters maps Latin text in one run
+PASS  a local file loader
+PASS  GetFilePathFromKey gives a DOS path
+PASS  CreateFontFileReference
+PASS  Analyze: a supported font file
+PASS  CreateFontFace from the file
+PASS  same glyphs
+PASS  GetFontFromFontFace finds it in the system collection
+PASS  a missing file is refused
+dwrite_basic: all passed

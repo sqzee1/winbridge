@@ -190,7 +190,7 @@ A 7c roda o Qt 5.15 que vem com o Studio, sem toolchain MSVC: os testes em C cha
   - **`BeginDeferWindowPos`/`DeferWindowPos`/`EndDeferWindowPos`**, usados pelo Qtitan.
 - **No uxtheme:** `GetThemeBackgroundRegion`, `GetThemePropertyOrigin`, `GetThemeTransitionDuration` e o ordinal 47 (`DrawThemeBackgroundEx`). Os temas seguem inativos (`IsThemeActive` = FALSE), então o estilo Vista do Qt desenha como o estilo clássico.
 - **Referência.** A saída esperada de `qt_core` e `qt_hello` foi gravada rodando o mesmo `.exe` no Windows nativo, com `WBTEST_STUDIO` apontando para a pasta do Studio.
-- **Falta.** O Qt tenta carregar o `dwrite.dll` e, como ele não existe, cai no motor de fontes GDI. O DirectWrite fica para depois.
+- **DirectWrite.** Na 7c o Qt não achava o `dwrite.dll` e caía no motor de fontes GDI. Desde a fase 10 o `dwrite.dll` existe (ver "DirectWrite (fase 10)" abaixo).
 
 ### 7c-4: DPI
 
@@ -270,6 +270,18 @@ Com display, o EGL usa a plataforma Wayland sobre o próprio `wl_display` do dri
 - Injeção para testes sem display, em `WB_SHOT_DIR`: arquivo `click` (`hwnd x y`, coordenadas da superfície), `type` (`hwnd texto`, com `{enter}`, `{ctrl+enter}`…) e `<pid>-windows.txt` com as janelas. Na barra de comando do Studio, `{ctrl+enter}` executa.
 - O File > Exit termina o Studio em ~5 s (a causa estava no áudio e na saída do processo, [audio.md](audio.md) e [processes.md](processes.md)).
 - Menus sem dono (Qt: `WS_POPUP` sem owner) só viram popup `xdg` pendurado na janela ativa. No weston headless ninguém recebe foco, então o menu File saía como top-level e o compositor o punha em qualquer lugar. O clique de depuração (`WB_SHOT_DIR`/`click`) agora ativa o top-level antes, como faz um clique real, e o menu abre sob o botão.
+
+## DirectWrite (fase 10)
+
+O `dlls/dwrite/dwrite.c` implementa o que Skia e Chromium usam: `IDWriteFactory`, `1` e `2`, coleção do sistema, coleções e loaders próprios do programa, `IDWriteFontFace`, parâmetros de renderização, `IDWriteGlyphRunAnalysis`, fallback do sistema (`IDWriteFontFallback`) e interop GDI (`LOGFONT` <-> fonte). Text layout, text format e o analisador de texto não existem (o Chromium molda com HarfBuzz e desenha com Skia): devolvem `E_NOTIMPL`.
+
+- **Coleção do sistema.** Vem do fontconfig pelo host (`NtWbUnixCall`, lib `WB_UNIX_DWRITE`, `include/wb/dwriteinfo.h`, `src/gui/dwrite.c`): família, estilo, peso, largura e o caminho unix, que a DLL abre como `Z:minho`. Só fontes escaláveis TrueType/CFF.
+- **Faces.** A DLL tem os bytes do arquivo (mapeado pelo loader local, ou um fragmento único do stream de um loader do programa) e passa o ponteiro para o host, que abre uma face FreeType sobre essa memória. Índices de glifo, métricas em unidades de design, contornos (quadráticas viram cúbicas para o `ID2D1SimplifiedGeometrySink`) e bitmaps de cobertura vêm do host; `TryGetFontTable` lê o diretório sfnt na própria DLL.
+- **Glyph run analysis.** Cada glifo é renderizado no host (FreeType, tamanho em pixels e matriz 2x2) e composto num buffer 8 bits. A textura `CLEARTYPE_3x1` repete o cinza nos três canais; com `DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE` ou modo aliased a textura é a `ALIASED_1x1`. Os parâmetros padrão têm nível ClearType 0.
+- **Correspondência e simulações.** Estilo, depois largura, depois peso; negrito pedido sem face negrita vira simulação bold (`FT_GlyphSlot_Embolden`), itálico sem face itálica vira oblíquo.
+- **Fallback.** O fontconfig escolhe a fonte que tem o caractere (`FcFontSort` com charset); o trecho mapeado cresce enquanto a mesma fonte cobre o texto.
+- **Interop GDI.** `CreateFontFromLOGFONT` procura a família; se não existe (Arial, Segoe UI…) pede ao fontconfig a mais próxima.
+- **Teste.** `dwrite_basic` (38 checks, sem nomes de fonte na saída porque dependem do host).
 
 ## Testes
 

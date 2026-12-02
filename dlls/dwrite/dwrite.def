@@ -1,0 +1,4 @@
+; dwrite.dll exports (WinBridge phase 10)
+LIBRARY dwrite.dll
+EXPORTS
+    DWriteCreateFactory
