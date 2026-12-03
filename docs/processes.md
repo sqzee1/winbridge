@@ -54,6 +54,10 @@ Teste: `exit_threads` (saída escrita à mão, ainda não conferida no Windows n
 - `CreatePipe` vira `pipe2`. Ler um pipe cujo escritor fechou dá `ERROR_BROKEN_PIPE`, como no Windows. O `msvcrt` trata isso como fim de arquivo.
 - `SIGPIPE` é ignorado: escrever num pipe sem leitor dá `STATUS_PIPE_BROKEN`.
 - `DuplicateHandle` funciona dentro do mesmo processo, inclusive com `DUPLICATE_CLOSE_SOURCE` e com os pseudo-handles.
+- **Entre processos (fase 10):** para dentro e para fora de um filho, por um socket de controle por filho (`WB_CTL_FD`, `SCM_RIGHTS`; [src/wbcore/inherit.c](../src/wbcore/inherit.c)). Uma thread do host no filho atende. Seções lembram se o handle pode mapear para escrita (`WB_HANDLE_NOWRITE`): o Chromium confere memória compartilhada só de leitura pedindo `FILE_MAP_WRITE` e esperando recusa.
+- **Acesso concedido:** `NtQueryObject` devolve o acesso real do handle (arquivo pelo modo de abertura, seção conforme `NOWRITE`), não um valor fixo. O Chromium faz `CHECK` nisso.
+- **Modo síncrono:** cada handle de arquivo sabe se foi aberto com `FILE_SYNCHRONOUS_IO_*` (o `CreateFileW`/`CreateNamedPipeW` sem `FILE_FLAG_OVERLAPPED`, e todo `CreatePipe`) e responde isso em `FileModeInformation`. O libuv escolhe por aí entre leitura overlapped e a thread de leitura bloqueante; com a resposta errada, a thread de UI do VS Code travava num `ReadFile`.
+- **Pipe anônimo:** `PeekNamedPipe` conta os bytes (`FIONREAD`, sem copiar dados) e dá `ERROR_BROKEN_PIPE` quando o escritor sumiu; leitura de zero bytes espera dados, como no Windows. É assim que o libuv lê o stdout de um filho.
 
 ## Herança de handles (fase 9b)
 

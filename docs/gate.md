@@ -35,6 +35,9 @@ call [IAT NtWriteFile] ───────►  NtWriteFile:                   
 
 ## Depuração
 
-- `WB_TRACE=1`: loga cada chamada com os argumentos e o status de retorno.
+- `WB_TRACE=1`: loga cada chamada com os argumentos e o status de retorno, numa linha `[gate TID SS.mmm] Nome(args) = status "nome do objeto"` escrita de uma vez (processos e threads não se misturam no meio da linha).
+- `WB_TRACE=fail`: só as chamadas com status de erro. `WB_TRACE=main`: só a thread principal, com uma linha `> Nome(...)` antes de cada chamada (mostra onde ela parou).
+- `WB_TRACE_ONLY=<texto>`: rastreia só os filhos cuja linha de comando contém o texto (`gpu-process`, `NodeService`…); `@first`, só o primeiro processo.
+- Com `WB_DEBUG`, um `SIGPWR` mandado a uma thread (`tgkill`) imprime se ela está num serviço, os argumentos e os endereços de retorno Windows da pilha como `dll+offset` (nome tirado do diretório de exports, varredura limitada pelo `StackLimit`/`StackBase` do TEB). Serve para achar onde um processo multiprocesso travou sem depurador.
 - `WB_STUBS=1`: loga chamadas a serviços ainda não implementados e, ao sair, mostra o ranking das mais chamadas.
 - `WB_DEBUG=1`: mostra onde cada imagem PE foi mapeada.

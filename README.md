@@ -2,7 +2,18 @@
 
 Camada de compatibilidade Windows nativa para Linux, escrita em C e Assembly. Não usa Wine nem Proton e roda inteira em user space.
 
-## Estado: fase 9 concluída (Roblox Studio): 9a imports ✅, 9b herança de handles ✅, 9c editor, save, play-test e login ✅
+## Estado: fase 10 concluída (VS Code); fase 9 concluída (Roblox Studio)
+
+**VS Code (fase 10):** o `Code.exe --no-sandbox` (Electron 42, Chromium 148) abre o workbench, mostra a janela com o processo de GPU separado, abre editores, aceita teclado e mouse e destaca sintaxe. O que entrou:
+- **Processos:** job objects ([docs/processes.md](docs/processes.md)), `DuplicateHandle` para dentro e para fora de outro processo por um socket de controle, seções que lembram se podem mapear para escrita, acesso concedido real em `NtQueryObject`, `NtSuspendProcess`/`NtResumeProcess` como stub (Crashpad).
+- **Pipes:** leitura e escrita overlapped em named pipes por um reactor `epoll` (o Mojo e o libuv vivem disso), cancelamento, handles síncronos que dizem que são síncronos (`FileModeInformation`), `PeekNamedPipe` e leitura de zero bytes em pipe anônimo ([docs/ipc.md](docs/ipc.md)).
+- **Janelas entre processos:** cada processo com display ganha um slot de HWND no wbserver, os pixels de um top-level ficam num memfd publicado, e o processo de GPU do Chromium pinta a janela do browser com `GetDC`/`BitBlt` como no Windows. `CreateDIBSection` usa a seção do chamador ([docs/gui.md](docs/gui.md)).
+- **DirectWrite** sobre FreeType e fontconfig, ANGLE sobre D3D11 (DXVK), TLS estático de DLL carregada tarde em todas as threads, API sets por prefixo, cache dos hashes de certificado no `crypt32`, scancodes em `MapVirtualKey` (o Chromium monta `KeyboardEvent.code` com eles).
+- **Depuração:** `WB_TRACE=fail|main`, `WB_TRACE_ONLY`, pilha Windows por `SIGPWR` ([docs/gate.md](docs/gate.md)).
+
+Limites: o Chromium cai para composição por software (swap chain DXGI/Vulkan num HWND de outro processo não existe); o AgentHost (agentes do Copilot) ainda loga `read ENOTCONN` de um socket IPv6 que nunca conectou, e o `inno_updater` dá `spawn EFTYPE`.
+
+### Fase 9 (Roblox Studio): 9a imports ✅, 9b herança de handles ✅, 9c editor, save, play-test e login ✅
 
 **Studio de ponta a ponta (9c):** o Roblox Studio abre, faz login (QR ou navegador externo por `ShellExecute` com o protocolo `roblox-studio-auth:` registrado no host por `tools/register-url-protocol.sh`), edita um place pela barra de comando, salva um `.rbxl` local, reabre pela linha de comando e roda o play-test com cliente e servidor ligados por UDP em loopback e o personagem aparecendo. Correções que isso exigiu: `connect` não bloqueante de datagrama volta 0 na hora, como no Windows (só stream dá `WSAEWOULDBLOCK`); popup reaproveitado é reposicionado ao reaparecer (menus abriam no lugar errado); o wbserver grava o registro 2 s depois de qualquer mudança, para o refresh token rotacionado do `Cred*` não se perder num `kill`; `cmd start` e um `reg.exe` próprio. O File > Exit termina o processo: o áudio nunca mais espera o servidor Pulse (o do WSLg às vezes para de consumir) e o `ExitProcess` para as outras threads antes dos detach das DLLs, como o Windows. Pendências fechadas depois: mutex local abandonado quando a thread dona sai, captura Pulse sem bloquear e `winhttp` com HTTP/1.1, HTTPS (Schannel), redirects e modo assíncrono (`winhttp_basic`). O crash do lavapipe com defrag de memória do DXVK não se reproduziu mais (place salvo aberto 5 min sem `dxvk.enableMemoryDefrag = False`); o workaround fica documentado em [docs/direct3d.md](docs/direct3d.md). Detalhes em [docs/network.md](docs/network.md), [docs/gui.md](docs/gui.md) e [docs/registry.md](docs/registry.md).
 
