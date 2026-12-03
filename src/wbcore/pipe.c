@@ -120,6 +120,7 @@ static NTSTATUS new_handle(int fd, int kind, int msg_type, int msg_read, int32_t
     o->u.file.fd = fd;
     o->u.file.owns_fd = fd >= 0;
     o->u.file.is_pipe = 1;
+    o->u.file.sync_io = 1;
     o->u.file.npipe = kind;
     o->u.file.msg_type = msg_type;
     o->u.file.msg_read = msg_read;
@@ -158,7 +159,7 @@ NTSTATUS wb_NtCreateNamedPipeFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJE
                                   ULONG MaximumInstances, ULONG InboundQuota, ULONG OutboundQuota,
                                   PLARGE_INTEGER DefaultTimeout)
 {
-    (void)DesiredAccess; (void)ShareAccess; (void)CreateOptions; (void)CompletionMode;
+    (void)DesiredAccess; (void)ShareAccess; (void)CompletionMode;
     (void)InboundQuota; (void)OutboundQuota; (void)DefaultTimeout;
     if (!FileHandle || !IoStatusBlock) return STATUS_ACCESS_VIOLATION;
     if (ReadMode == FILE_PIPE_MESSAGE_MODE && NamedPipeType != FILE_PIPE_MESSAGE_TYPE) return STATUS_INVALID_PARAMETER;
@@ -178,6 +179,11 @@ NTSTATUS wb_NtCreateNamedPipeFile(PHANDLE FileHandle, ULONG DesiredAccess, POBJE
     if (fd < 0) { wbs_close(rs.id); return STATUS_UNSUCCESSFUL; }
     st = new_handle(fd, NP_SERVER, NamedPipeType == FILE_PIPE_MESSAGE_TYPE, ReadMode == FILE_PIPE_MESSAGE_MODE, rs.id,
                     orig_name(ObjectAttributes, rq.name_len), rq.name_len, FileHandle);
+    if (NT_SUCCESS(st) && !(CreateOptions & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT))) {
+        NTSTATUS s;
+        wb_object *o = wb_handle_ref(*FileHandle, WB_OBJ_FILE, &s);
+        if (o) { o->u.file.sync_io = 0; wb_obj_release(o); }      /* FILE_FLAG_OVERLAPPED */
+    }
     wb_handle_apply_oa(st, FileHandle, ObjectAttributes);
     if (NT_SUCCESS(st)) { IoStatusBlock->u.Status = STATUS_SUCCESS; IoStatusBlock->Information = FILE_CREATED; }
     return st;

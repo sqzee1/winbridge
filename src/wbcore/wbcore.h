@@ -72,6 +72,7 @@ struct wb_object {
             int   is_pipe;
             int   append;          /* FILE_APPEND_DATA without FILE_WRITE_DATA */
             int   delete_on_close;
+            int   sync_io;         /* opened with FILE_SYNCHRONOUS_IO_*: I/O never pends */
             /* directory enumeration (NtQueryDirectoryFile) */
             char **names;
             size_t nnames, pos;

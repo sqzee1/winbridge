@@ -205,6 +205,7 @@ _Static_assert(sizeof(RTL_CRITICAL_SECTION) == 40, "RTL_CRITICAL_SECTION");
 #define FILE_SHARE_READ       0x1
 #define FILE_OPEN             1
 #define FILE_OPENED           1
+#define FILE_SYNCHRONOUS_IO_ALERT    0x10
 #define FILE_SYNCHRONOUS_IO_NONALERT 0x20
 #define FILE_NON_DIRECTORY_FILE      0x40
 #define SECTION_ALL_ACCESS    0x000F001F

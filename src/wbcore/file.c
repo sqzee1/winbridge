@@ -57,6 +57,7 @@ static wb_object *new_file(int fd, int owns, const char *path)
     o->u.file.fd = fd;
     o->u.file.owns_fd = owns;
     o->u.file.path = path ? strdup(path) : NULL;
+    o->u.file.sync_io = 1;                  /* std streams, CreatePipe: synchronous, as on Windows */
     struct stat st;
     if (fstat(fd, &st) == 0) {
         o->u.file.is_dir = S_ISDIR(st.st_mode);
@@ -266,22 +267,32 @@ static NTSTATUS create_file(PHANDLE out, ACCESS_MASK access, POBJECT_ATTRIBUTES 
     return STATUS_SUCCESS;
 }
 
+/* FileModeInformation and overlapped I/O follow the open options */
+static NTSTATUS set_sync(NTSTATUS st, HANDLE h, ULONG options)
+{
+    if (!NT_SUCCESS(st)) return st;
+    NTSTATUS s;
+    wb_object *o = wb_handle_ref(h, WB_OBJ_FILE, &s);
+    if (o) { o->u.file.sync_io = (options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT)) != 0; wb_obj_release(o); }
+    return st;
+}
+
 NTSTATUS wb_NtCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                          PIO_STATUS_BLOCK IoStatusBlock, PLARGE_INTEGER AllocationSize, ULONG FileAttributes,
                          ULONG ShareAccess, ULONG CreateDisposition, ULONG CreateOptions, PVOID EaBuffer, ULONG EaLength)
 {
     (void)AllocationSize; (void)ShareAccess; (void)EaBuffer; (void)EaLength;
-    return wb_handle_apply_oa(create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, FileAttributes,
-                                          CreateDisposition, CreateOptions),
-                              FileHandle, ObjectAttributes);
+    NTSTATUS st = create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, FileAttributes,
+                              CreateDisposition, CreateOptions);
+    return wb_handle_apply_oa(set_sync(st, FileHandle ? *FileHandle : NULL, CreateOptions), FileHandle, ObjectAttributes);
 }
 
 NTSTATUS wb_NtOpenFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJECT_ATTRIBUTES ObjectAttributes,
                        PIO_STATUS_BLOCK IoStatusBlock, ULONG ShareAccess, ULONG OpenOptions)
 {
     (void)ShareAccess;
-    return wb_handle_apply_oa(create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, 0, FILE_OPEN, OpenOptions),
-                              FileHandle, ObjectAttributes);
+    NTSTATUS st = create_file(FileHandle, DesiredAccess, ObjectAttributes, IoStatusBlock, 0, FILE_OPEN, OpenOptions);
+    return wb_handle_apply_oa(set_sync(st, FileHandle ? *FileHandle : NULL, OpenOptions), FileHandle, ObjectAttributes);
 }
 
 /* ------------------------------------------------------------------ */
@@ -320,7 +331,7 @@ static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PVOID apc_ctx, PIO_ST
     st = io_event(event, &ev);
     if (!NT_SUCCESS(st)) { wb_obj_release(o); return st; }
     if (o->u.file.npipe) {                            /* named pipe: pipe.c */
-        if (event || apc_ctx) {                       /* overlapped: may pend */
+        if (!o->u.file.sync_io) {                     /* overlapped handle: may pend */
             st = wb_pipe_io_async(o, ev, apc_ctx, iosb, buf, len, is_write);
             if (ev) wb_obj_release(ev);
             wb_obj_release(o);
@@ -494,7 +505,8 @@ NTSTATUS wb_NtQueryInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusB
     case 17:                                        /* FileAlignmentInformation: byte aligned */
         need = 4;
         if (Length < need) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
-        *(ULONG *)FileInformation = FileInformationClass == 8 ? 0x1F01FF : 0;
+        *(ULONG *)FileInformation = FileInformationClass == 8 ? 0x1F01FF :
+                                    FileInformationClass == 16 && o->u.file.sync_io ? FILE_SYNCHRONOUS_IO_NONALERT : 0;
         break;
     case 18: {                                      /* FileAllInformation */
         uint8_t *p = FileInformation;

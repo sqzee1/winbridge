@@ -8,6 +8,7 @@
 #define PIPE_ACCESS_INBOUND            0x1
 #define PIPE_ACCESS_OUTBOUND           0x2
 #define FILE_FLAG_FIRST_PIPE_INSTANCE  0x00080000
+#define FILE_FLAG_OVERLAPPED           0x40000000
 #define PIPE_NOWAIT                    0x1
 #define PIPE_READMODE_MESSAGE          0x2
 #define PIPE_TYPE_MESSAGE              0x4
@@ -55,7 +56,7 @@ K32 HANDLE CreateNamedPipeW(LPCWSTR name, DWORD open_mode, DWORD pipe_mode, DWOR
     HANDLE h = NULL;
     NTSTATUS st = NtCreateNamedPipeFile(&h, access, &oa, &iosb, FILE_SHARE_READ | 0x2 /* FILE_SHARE_WRITE */,
                                         (open_mode & FILE_FLAG_FIRST_PIPE_INSTANCE) ? 2 /* FILE_CREATE */ : 3 /* FILE_OPEN_IF */,
-                                        FILE_SYNCHRONOUS_IO_NONALERT,
+                                        (open_mode & FILE_FLAG_OVERLAPPED) ? 0 : FILE_SYNCHRONOUS_IO_NONALERT,
                                         (pipe_mode & PIPE_TYPE_MESSAGE) ? 1 : 0,
                                         (pipe_mode & PIPE_READMODE_MESSAGE) ? 1 : 0,
                                         (pipe_mode & PIPE_NOWAIT) ? 1 : 0,
