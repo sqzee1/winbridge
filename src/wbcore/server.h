@@ -19,7 +19,7 @@
 
 #include "wb/nttypes.h"
 
-#define WBS_VERSION      3
+#define WBS_VERSION      4
 #define WBS_MAX_OBJECTS  16384          /* ids 1..MAX-1; one futex word each */
 #define WBS_MAX_WAIT     64
 #define WBS_NAME_MAX     260
@@ -51,7 +51,14 @@ enum wbs_op {
     WBS_PIPE_PEEK,      /* name -> index = 1 if an instance is free, status NOT_FOUND if no such pipe */
     WBS_GIVE,           /* ids[0] -> value = token: one more reference kept for another process (inheritance) */
     WBS_TAKE,           /* a = token -> id, type, value/value2 (+fd for sections): that reference becomes ours */
+    /* windows shared with other processes (win_remote.c) */
+    WBS_WIN_SLOT,       /* -> value = this client's HWND slot (1..WBS_WIN_SLOTS-1) */
+    WBS_WIN_PUBLISH,    /* a = HWND, +fd = memfd of the top-level's pixels (replaces an earlier one) */
+    WBS_WIN_REMOVE,     /* a = HWND */
+    WBS_WIN_QUERY,      /* a = HWND -> +fd = its pixels memfd; STATUS_INVALID_HANDLE if not published */
+    WBS_WIN_NOTIFY,     /* +fd: register this client's eventfd; no fd: a = HWND -> +fd = its owner's eventfd */
 };
+#define WBS_WIN_SLOTS 65536
 
 /* CREATE parameters:
  *   event:     a = manual reset, b = initially signaled

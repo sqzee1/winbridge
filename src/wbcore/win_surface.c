@@ -8,7 +8,9 @@
 #define _GNU_SOURCE
 #include "win_private.h"
 
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void shot_start(void);
 
@@ -24,15 +26,31 @@ int surface_resize(wwin *w, int cw, int ch)
     }
     if (s->bits && s->width == cw && s->height == ch) return 0;
     size_t size = (size_t)cw * ch * 4;
-    uint32_t *bits = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (bits == MAP_FAILED) return -1;
+    /* top-levels of a process with an HWND slot: in a memfd other processes can map */
+    int fd = win_slot && !(w->style & WS_CHILD) ? memfd_create("wb-window", MFD_CLOEXEC) : -1;
+    size_t total = fd >= 0 ? WB_SHARED_HDR + size : size;
+    if (fd >= 0 && ftruncate(fd, (off_t)total) < 0) { close(fd); fd = -1; total = size; }
+    void *base = mmap(NULL, total, PROT_READ | PROT_WRITE, fd >= 0 ? MAP_SHARED : MAP_PRIVATE | MAP_ANONYMOUS, fd, 0);
+    if (base == MAP_FAILED) { if (fd >= 0) close(fd); return -1; }
+    struct wb_shared_hdr *hdr = fd >= 0 ? base : NULL;
+    uint32_t *bits = hdr ? (uint32_t *)((char *)base + WB_SHARED_HDR) : base;
     for (size_t i = 0; i < (size_t)cw * ch; i++) bits[i] = 0xFFFFFFFF;
     if (s->bits) {
         int cpw = s->width < cw ? s->width : cw, cph = s->height < ch ? s->height : ch;
         for (int y = 0; y < cph; y++) memcpy(bits + (size_t)y * cw, s->bits + (size_t)y * s->stride, (size_t)cpw * 4);
         if (w->old_bits) munmap(w->old_bits, w->old_size);    /* two resizes ago: nobody draws there now */
-        w->old_bits = s->bits;
+        w->old_bits = w->bits_base;
         w->old_size = w->bits_size;
+        if (w->shared) w->shared->stale = 1;
+    }
+    w->bits_base = base;
+    w->bits_size = total;
+    w->shared = hdr;
+    if (hdr) {
+        hdr->magic = WB_SHARED_MAGIC;
+        hdr->width = cw;
+        hdr->height = ch;
+        hdr->stride = cw;
     }
     s->bits = bits;
     s->width = cw;
@@ -42,7 +60,11 @@ int surface_resize(wwin *w, int cw, int ch)
     s->generation++;
     s->layout = &win_layout;
     layout_changed();
-    w->bits_size = size;
+    if (hdr) {
+        share_sync_style(w);
+        win_publish(w, fd);
+        close(fd);
+    }
     return 0;
 }
 
@@ -188,7 +210,7 @@ NTSTATUS wb_NtUserGetSurface(HANDLE Window, PVOID Info)
     if (!si) return STATUS_ACCESS_VIOLATION;
     pthread_mutex_lock(&win_lock);
     wwin *w = get_win((uint64_t)Window);
-    if (!w) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
+    if (!w) { pthread_mutex_unlock(&win_lock); return remote_get_surface((uint64_t)Window, si); }
     wwin *top = top_of(w);
     memset(si, 0, sizeof *si);
     if (top && top->surf) {
@@ -221,7 +243,7 @@ NTSTATUS wb_NtUserFlushSurface(HANDLE Window)
     wwin *w = top_of(get_win((uint64_t)Window));
     if (w) have = take_present(w, &j);
     pthread_mutex_unlock(&win_lock);
-    if (!w) return STATUS_INVALID_HANDLE;
+    if (!w) return remote_flush((uint64_t)Window);
     if (have) do_present(&j);
     return STATUS_SUCCESS;
 }
@@ -337,4 +359,26 @@ static void shot_start(void)
     if (!dir || !*dir) return;
     pthread_t t;
     if (pthread_create(&t, NULL, shot_thread, (void *)dir) == 0) pthread_detach(t);
+}
+
+/* present what other processes drew into our shared top-levels (win_remote.c) */
+void share_present_pending(void)
+{
+    present_job jobs[16];
+    int n = 0;
+    pthread_mutex_lock(&win_lock);
+    for (int i = 1; i < win_hi && n < 16; i++) {
+        wwin *w = windows[i];
+        struct wb_shared_hdr *h = w && w->used ? w->shared : NULL;
+        if (!h || !__atomic_load_n(&h->pending, __ATOMIC_ACQUIRE)) continue;
+        while (__atomic_exchange_n(&h->lock, 1, __ATOMIC_ACQUIRE)) {}
+        wb_rect d = h->dirty;
+        h->dirty = (wb_rect){ 0, 0, 0, 0 };
+        h->pending = 0;
+        __atomic_store_n(&h->lock, 0, __ATOMIC_RELEASE);
+        rect_union(&w->surf->dirty, &d);
+        if (take_present(w, &jobs[n])) n++;
+    }
+    pthread_mutex_unlock(&win_lock);
+    for (int i = 0; i < n; i++) do_present(&jobs[i]);
 }

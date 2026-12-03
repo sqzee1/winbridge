@@ -65,8 +65,8 @@ wininfo *win_info(HWND hwnd)
 {
     uintptr_t v = (uintptr_t)hwnd;
     if (v <= WB_HWND_DESKTOP || ((v - WB_HWND_DESKTOP) & 3)) return NULL;
-    uintptr_t i = (v - WB_HWND_DESKTOP) / 4;
-    return i < MAX_WINDOWS ? &wins[i] : NULL;
+    uintptr_t i = ((v - WB_HWND_DESKTOP) / 4) % MAX_WINDOWS;  /* the slot bits name the owning process */
+    return !wins[i].hwnd || wins[i].hwnd == v ? &wins[i] : NULL;
 }
 
 int win_valid(HWND hwnd)

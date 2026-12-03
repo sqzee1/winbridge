@@ -120,6 +120,14 @@ ReadFile/WriteFile  ◄═══════════ socket direto, sem o se
 
 Eventos, mutexes e semáforos sem nome viram objetos do servidor sem nome (`WBS_F_ANON`) quando um filho os herda, para os dois processos verem o mesmo estado.
 
+## Janelas
+
+- `WBS_WIN_SLOT`: o slot de HWND do cliente (1..65535), livre de novo quando ele desconecta.
+- `WBS_WIN_PUBLISH` / `WBS_WIN_REMOVE` / `WBS_WIN_QUERY`: memfd dos pixels de um top-level, por HWND.
+- `WBS_WIN_NOTIFY`: com fd, registra o eventfd do cliente; sem fd, devolve o eventfd do dono de um HWND.
+
+Detalhes em [gui.md](gui.md#janelas-de-outro-processo-fase-10).
+
 ## Protocolo
 
 Definido em [src/wbcore/server.h](../src/wbcore/server.h). Cada mensagem tem um cabeçalho fixo e, opcionalmente, um payload e um descritor. Payloads acima de 64 KiB viajam num `memfd` anexado, até 16 MiB.

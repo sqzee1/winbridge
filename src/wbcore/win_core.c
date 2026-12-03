@@ -95,8 +95,8 @@ uint32_t now_ms(void)
 wwin *get_win(uint64_t h)
 {
     if (h < WB_HWND_DESKTOP + 4 || (h - WB_HWND_DESKTOP) % 4) return NULL;
-    uint64_t i = (h - WB_HWND_DESKTOP) / 4;
-    return i < MAX_WINDOWS && windows[i] && windows[i]->used ? windows[i] : NULL;
+    uint64_t i = ((h - WB_HWND_DESKTOP) / 4) % MAX_WINDOWS;     /* the slot bits name the owning process */
+    return windows[i] && windows[i]->used && windows[i]->hwnd == h ? windows[i] : NULL;
 }
 
 wwin *top_of(wwin *w)

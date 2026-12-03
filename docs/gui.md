@@ -283,6 +283,17 @@ O `dlls/dwrite/dwrite.c` implementa o que Skia e Chromium usam: `IDWriteFactory`
 - **Interop GDI.** `CreateFontFromLOGFONT` procura a família; se não existe (Arial, Segoe UI…) pede ao fontconfig a mais próxima.
 - **Teste.** `dwrite_basic` (38 checks, sem nomes de fonte na saída porque dependem do host).
 
+## Janelas de outro processo (fase 10)
+
+O Chromium desenha os quadros no processo de GPU: recebe o HWND do browser por IPC e pinta com `GetDC`/`BitBlt`/`ReleaseDC` (`SoftwareOutputDeviceWinDirect`, com `--disable-gpu`). No Windows funciona porque o win32k é um só para a sessão. Aqui cada processo tem as suas janelas, então o dono publica os top-levels no wbserver (`src/wbcore/win_remote.c`):
+
+- **Slot de HWND.** Todo processo com display pede um slot ao wbserver (`WBS_WIN_SLOT`) na primeira `CreateWindowEx`. O HWND carrega o slot: `WB_HWND_DESKTOP + 4 * (slot * MAX_WINDOWS + índice)`. Um HWND com slot que não é o nosso é de outro processo. Sem display (`WB_NO_DISPLAY`, testes) ou com `WB_NO_WIN_SHARE=1` o slot é 0 e os HWNDs ficam como antes.
+- **Pixels.** Os bits de um top-level ficam num memfd: uma página de cabeçalho (`struct wb_shared_hdr`: tamanho, estilo, retângulo sujo, `stale`) e depois os pixels. O memfd é publicado sob o HWND (`WBS_WIN_PUBLISH`). Um resize publica outro e marca o cabeçalho antigo como `stale`; o `DestroyWindow` retira (`WBS_WIN_REMOVE`).
+- **Desenho.** O outro processo mapeia o memfd (`WBS_WIN_QUERY`) e ganha um `wb_surface` próprio sobre ele, então o gdi32 desenha como numa janela sua. O `ReleaseDC` (`NtUserFlushSurface`) junta o retângulo sujo ao cabeçalho e escreve no eventfd do dono (`WBS_WIN_NOTIFY`); uma thread do dono apresenta.
+- **`GetWindowLong`** de um HWND alheio responde estilo e estilo estendido (o Chromium testa `WS_EX_LAYERED`); o resto dá 0.
+- **`CreateDIBSection` com seção.** Os bits são uma view da seção do chamador (offset alinhado a 64K), como no Windows. O Chromium desenha pela sua própria view do mesmo shared memory.
+- **Limites.** Só o caminho de software. Mensagens, retângulos, `SetParent` e swap chains (DXGI, Vulkan, EGL) numa janela de outro processo não existem: o VS Code roda com `--disable-gpu` (ou `"disable-hardware-acceleration": true` no `argv.json`).
+
 ## Testes
 
 - **Captura das janelas de um processo.** Com `WB_SHOT_DIR=<pasta>`, cada `touch <pasta>/shot` faz todo processo WinBridge gravar os pixels das suas janelas top-level visíveis em `<pasta>/<pid>-win-<hwnd>-<w>x<h>.ppm`. Só o conteúdo GDI da janela entra (subsurfaces GL/Vulkan não), e nada da tela do usuário.

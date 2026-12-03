@@ -18,7 +18,7 @@ HOST_SRCS := src/main.c src/loader/image.c \
              src/wbcore/section.c src/wbcore/signal.c src/wbcore/prefix.c src/wbcore/kuser.c \
              src/wbcore/registry.c src/wbcore/process.c src/wbcore/inherit.c src/wbcore/shellopen.c src/wbcore/server.c src/wbcore/server_client.c \
              src/wbcore/registry_client.c src/wbcore/pipe.c src/wbcore/job.c src/wbcore/window.c \
-             src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_input.c \
+             src/wbcore/win_core.c src/wbcore/win_surface.c src/wbcore/win_remote.c src/wbcore/win_input.c \
              src/wbcore/win_message.c src/wbcore/win_state.c src/wbcore/win_dpi.c src/wbcore/win_gl.c \
              src/wbcore/win_vk.c src/wbcore/iocp.c src/wbcore/sock.c src/wbcore/netinfo.c src/wbcore/crypto.c src/wbcore/audio.c \
              src/wbcore/timer.c src/wbcore/thread_ctl.c src/wbcore/sysinfo.c

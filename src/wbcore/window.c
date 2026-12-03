@@ -120,6 +120,7 @@ NTSTATUS wb_NtUserCreateWindowEx(PVOID CreateStruct, PHANDLE Window, PVOID WndPr
 {
     w_createstruct *cs = CreateStruct;
     if (!cs || !Window || !WndProc) return STATUS_ACCESS_VIOLATION;
+    win_share_init();
     pthread_mutex_lock(&win_lock);
     NTSTATUS st = STATUS_SUCCESS;
     wclass *c = find_class(cs->lpszClass);
@@ -147,7 +148,7 @@ NTSTATUS wb_NtUserCreateWindowEx(PVOID CreateStruct, PHANDLE Window, PVOID WndPr
     cs->x = x; cs->y = y; cs->cx = cx; cs->cy = cy;
 
     w->used = 1;
-    w->hwnd = WB_HWND_DESKTOP + (uint32_t)i * 4;
+    w->hwnd = WB_HWND_DESKTOP + ((uint32_t)i + win_slot * MAX_WINDOWS) * 4;
     w->cls = c;
     w->wndproc = c->wndproc;
     w->style = (uint32_t)cs->style;
@@ -204,6 +205,7 @@ NTSTATUS wb_NtUserDestroyWindow(HANDLE Window)
     /* a visible child leaves a hole in its parent */
     wwin *p = is_child(w) && w->visible ? get_win(w->parent) : NULL;
     if (p) invalidate(p, &w->wr, 1);
+    win_unpublish(w);
     w->used = 0;
     free(w->text);
     free(w->extra);
@@ -222,6 +224,12 @@ NTSTATUS wb_NtUserGetWindowLong(HANDLE Window, LONG Index, PVOID Value)
     wwin *w = get_win((uint64_t)Window);
     NTSTATUS st = STATUS_SUCCESS;
     uint64_t v = 0;
+    if (!w) {
+        pthread_mutex_unlock(&win_lock);
+        st = remote_window_long((uint64_t)Window, Index, &v);
+        if (NT_SUCCESS(st)) memcpy(Value, &v, 8);
+        return st;
+    }
     if (!w) st = STATUS_INVALID_HANDLE;
     else if (Index >= 0) {
         if (Index + 8 > w->cls->wnd_extra && !(Index + 4 <= w->cls->wnd_extra)) st = STATUS_INVALID_PARAMETER;
@@ -301,6 +309,7 @@ NTSTATUS wb_NtUserSetWindowLong(HANDLE Window, LONG Index, ULONG_PTR NewValue, P
         case GWLP_HWNDPARENT: old = w->owner; w->owner = (uint32_t)NewValue; break;
         default:             st = STATUS_INVALID_PARAMETER;
         }
+        share_sync_style(w);
     }
     pthread_mutex_unlock(&win_lock);
     if (NT_SUCCESS(st) && OldValue) memcpy(OldValue, &old, 8);

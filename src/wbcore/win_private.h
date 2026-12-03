@@ -189,8 +189,10 @@ typedef struct {
     wb_rect   update;              /* client coords */
     /* top-level pixels */
     wb_surface *surf;
-    uint32_t  *old_bits;
+    void      *old_bits;           /* mapping of the bits before the last resize */
     size_t     old_size, bits_size;
+    void      *bits_base;          /* mapping of the current bits (shared: the header page first) */
+    struct wb_shared_hdr *shared;  /* published to the wbserver: other processes may draw here */
     void      *drv;                /* driver surface */
     int        drv_shown;
     int        drv_kind;           /* WB_SURF_* it was created as */
@@ -336,6 +338,33 @@ int post_to(queue *q, uint64_t hwnd, uint32_t msg, uint64_t wp, uint64_t lp);
 int post_win(wwin *w, uint32_t msg, uint64_t wp, uint64_t lp);
 void send_notify(wwin *w, uint32_t msg, uint64_t wp, uint64_t lp);
 int surface_resize(wwin *w, int cw, int ch);
+
+/* win_remote.c: top-level pixels shared with other processes.
+ * Each process with a display gets an HWND slot from the wbserver, so HWNDs
+ * are unique across processes: hwnd = WB_HWND_DESKTOP + 4 * (slot * MAX_WINDOWS + index).
+ * A top-level's pixels live in a memfd (header page, then the bits) published
+ * to the wbserver; another process (Chromium's GPU process) maps it, draws
+ * through a window DC and signals the owner's eventfd, whose thread presents. */
+#define WB_SHARED_HDR   4096
+#define WB_SHARED_MAGIC 0x57425357u     /* "WSBW" */
+struct wb_shared_hdr {
+    uint32_t magic;
+    volatile uint32_t stale;           /* owner resized or destroyed the window: query again */
+    volatile uint32_t lock;            /* spinlock for dirty/pending */
+    volatile uint32_t pending;         /* other processes drew; the owner has not presented yet */
+    int32_t  width, height, stride;
+    volatile uint32_t style, exstyle;
+    wb_rect  dirty;                    /* drawn by other processes */
+};
+extern uint32_t win_slot;              /* 0: not shared (no display, or no wbserver) */
+void win_share_init(void);             /* call without win_lock */
+void win_publish(wwin *w, int fd);     /* win_lock held */
+void win_unpublish(wwin *w);           /* win_lock held */
+void share_sync_style(wwin *w);        /* win_lock held */
+void share_present_pending(void);      /* call without win_lock */
+NTSTATUS remote_get_surface(uint64_t hwnd, wb_surface_info *si);
+NTSTATUS remote_flush(uint64_t hwnd);
+NTSTATUS remote_window_long(uint64_t hwnd, LONG index, uint64_t *v);
 void flush_thread(uint32_t tid);
 uint64_t mk_flags(void);
 extern const wb_gui_host host_callbacks;

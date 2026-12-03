@@ -67,7 +67,18 @@ typedef struct {
     size_t   n, cap;
     HANDLE  *keys;         /* registry keys opened in the server for this client */
     size_t   nkeys, capkeys;
+    uint32_t slot;         /* HWND slot, 0 = none yet */
+    int      notify_fd;    /* eventfd: other processes drew into one of our windows */
 } client;
+
+/* a top-level window whose pixels other processes may draw into */
+typedef struct {
+    uint64_t hwnd;
+    uint32_t serial;       /* owner */
+    int      fd;
+} swin;
+static swin *swins;
+static size_t nswins, capswins;
 
 static sobj *objs[WBS_MAX_OBJECTS];
 static uint32_t *gens;
@@ -521,6 +532,8 @@ static void pipe_open(const wbs_req *rq, wbs_rsp *rs, int *fd_out, int *close_ou
                         : STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
+static void do_win(client *c, const wbs_req *rq, int fd_in, wbs_rsp *rs, int *fd_out);
+
 static void handle(client *c, const wbs_req *rq, int fd_in, const void *payload, uint32_t plen,
                    wbs_rsp *rs, int *fd_out, int *close_out, void **out, uint32_t *out_len)
 {
@@ -588,6 +601,9 @@ static void handle(client *c, const wbs_req *rq, int fd_in, const void *payload,
     case WBS_TAKE:
         do_take(c, rq, rs, fd_out);
         break;
+    case WBS_WIN_SLOT: case WBS_WIN_PUBLISH: case WBS_WIN_REMOVE: case WBS_WIN_QUERY: case WBS_WIN_NOTIFY:
+        do_win(c, rq, fd_in, rs, fd_out);
+        break;
     case WBS_PIPE_LISTEN:
     case WBS_PIPE_DISCONNECT: {
         sobj *p = get(rq->ids[0]);
@@ -609,9 +625,82 @@ static void handle(client *c, const wbs_req *rq, int fd_in, const void *payload,
     }
 }
 
+static swin *find_win(uint64_t hwnd)
+{
+    for (size_t i = 0; i < nswins; i++) if (swins[i].hwnd == hwnd) return &swins[i];
+    return NULL;
+}
+
+static void drop_win(size_t i)
+{
+    close(swins[i].fd);
+    swins[i] = swins[--nswins];
+}
+
+static void do_win(client *c, const wbs_req *rq, int fd_in, wbs_rsp *rs, int *fd_out)
+{
+    swin *w = rq->op == WBS_WIN_SLOT ? NULL : find_win((uint64_t)rq->a);
+    switch (rq->op) {
+    case WBS_WIN_SLOT:
+        if (!c->slot) {
+            for (uint32_t s = 1; s < WBS_WIN_SLOTS && !c->slot; s++) {
+                size_t k = 0;
+                while (k < nclients && clients[k].slot != s) k++;
+                if (k == nclients) c->slot = s;
+            }
+        }
+        if (!c->slot) rs->status = STATUS_NO_MEMORY;
+        rs->value = c->slot;
+        break;
+    case WBS_WIN_PUBLISH:
+        if (fd_in < 0) { rs->status = STATUS_INVALID_PARAMETER; break; }
+        if (w && w->serial != c->serial) { rs->status = STATUS_ACCESS_DENIED; break; }
+        if (!w) {
+            if (nswins == capswins) {
+                size_t nc = capswins ? capswins * 2 : 16;
+                swin *n = realloc(swins, nc * sizeof *n);
+                if (!n) { rs->status = STATUS_NO_MEMORY; break; }
+                swins = n;
+                capswins = nc;
+            }
+            w = &swins[nswins++];
+            w->hwnd = (uint64_t)rq->a;
+            w->serial = c->serial;
+        } else {
+            close(w->fd);
+        }
+        w->fd = dup(fd_in);
+        if (w->fd < 0) { swins[w - swins] = swins[--nswins]; rs->status = STATUS_NO_MEMORY; }
+        break;
+    case WBS_WIN_REMOVE:
+        if (w && w->serial == c->serial) drop_win((size_t)(w - swins));
+        break;
+    case WBS_WIN_QUERY:
+        if (!w) { rs->status = STATUS_INVALID_HANDLE; break; }
+        *fd_out = w->fd;
+        break;
+    case WBS_WIN_NOTIFY:
+        if (fd_in >= 0) {
+            if (c->notify_fd >= 0) close(c->notify_fd);
+            c->notify_fd = dup(fd_in);
+            break;
+        }
+        rs->status = STATUS_INVALID_HANDLE;
+        if (!w) break;
+        for (size_t k = 0; k < nclients; k++)
+            if (clients[k].serial == w->serial && clients[k].notify_fd >= 0) {
+                *fd_out = clients[k].notify_fd;
+                rs->status = STATUS_SUCCESS;
+            }
+        break;
+    }
+}
+
 static void client_gone(size_t idx)
 {
     client *c = &clients[idx];
+    for (size_t i = nswins; i-- > 0;) if (swins[i].serial == c->serial) drop_win(i);
+    if (c->notify_fd >= 0) close(c->notify_fd);
     for (int32_t i = 1; i < WBS_MAX_OBJECTS; i++) {
         sobj *o = objs[i];
         if (o && o->type == WBS_MUTANT && o->owner == c->serial) {
@@ -660,7 +749,7 @@ static void accept_clients(int lfd)
         int fd = accept4(lfd, NULL, NULL, SOCK_CLOEXEC);
         if (fd < 0) return;                        /* EAGAIN: listen socket is non-blocking */
         if (nclients == MAX_CLIENTS) { close(fd); continue; }
-        clients[nclients++] = (client){ .fd = fd, .serial = next_serial++ };
+        clients[nclients++] = (client){ .fd = fd, .serial = next_serial++, .notify_fd = -1 };
     }
 }
 
