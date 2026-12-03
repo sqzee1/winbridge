@@ -514,7 +514,8 @@ GDI BOOL DeleteObject(HGDIOBJ h)
     if (o->type == OBJ_BITMAP) {
         if (o->selected) return FALSE;                 /* selected in a DC: Windows refuses */
         if (o->u.bitmap.owns) {
-            if (o->u.bitmap.dib) { PVOID b = o->u.bitmap.bits; SIZE_T s = 0; NtFreeVirtualMemory(NtCurrentProcess(), &b, &s, MEM_RELEASE); }
+            if (o->u.bitmap.view) NtUnmapViewOfSection(NtCurrentProcess(), o->u.bitmap.view);
+            else if (o->u.bitmap.dib) { PVOID b = o->u.bitmap.bits; SIZE_T s = 0; NtFreeVirtualMemory(NtCurrentProcess(), &b, &s, MEM_RELEASE); }
             else gdi_free(o->u.bitmap.bits);
         }
     }

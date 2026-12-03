@@ -74,7 +74,7 @@ struct gdiobj {
         struct { UINT style; int width; COLORREF color; } pen;
         struct { UINT style; COLORREF color; } brush;
         struct { LOGFONTW lf; wb_font_req req; int have_metrics; wb_font_metrics m; } font;
-        struct { int w, h, bpp, stride_bytes; void *bits; int owns; int dib; int bottomup; } bitmap;   /* bottomup: row 0 is last in memory */
+        struct { int w, h, bpp, stride_bytes; void *bits; int owns; int dib; int bottomup; void *view; } bitmap;   /* bottomup: row 0 is last in memory; view: mapped section */
         struct { int n; RECT *r; } rgn;          /* y-x banded rectangles (heap); n = 0: empty */
         struct {
             int      memory;

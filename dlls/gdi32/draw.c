@@ -567,7 +567,7 @@ GDI HBITMAP CreateCompatibleBitmap(HDC hdc, int w, int h)
 
 GDI HBITMAP CreateDIBSection(HDC hdc, const BITMAPINFO *bmi, UINT usage, void **bits, HANDLE section, DWORD offset)
 {
-    (void)hdc; (void)usage; (void)section; (void)offset;
+    (void)hdc; (void)usage;
     if (bits) *bits = NULL;
     if (!bmi) { SetLastError(87); return NULL; }
     const BITMAPINFOHEADER *bh = &bmi->bmiHeader;
@@ -577,6 +577,28 @@ GDI HBITMAP CreateDIBSection(HDC hdc, const BITMAPINFO *bmi, UINT usage, void **
     if (!o) return NULL;
     SIZE_T size = (SIZE_T)o->u.bitmap.stride_bytes * h;
     PVOID mem = NULL;
+    if (section) {
+        /* the pixels live in the caller's section (Chromium's software output draws
+         * through its own view of it): map a view at the 64K-aligned offset below */
+        if (offset & 3) { gdi_free(o); SetLastError(87); return NULL; }
+        LARGE_INTEGER off;
+        off.QuadPart = offset & ~0xFFFFu;
+        SIZE_T delta = offset & 0xFFFFu, view = size + delta;
+        if (!NT_SUCCESS(NtMapViewOfSection(section, NtCurrentProcess(), &mem, 0, 0, &off, &view, 1 /* ViewShare */, 0, PAGE_READWRITE))) {
+            gdi_free(o);
+            SetLastError(8);
+            return NULL;
+        }
+        o->u.bitmap.view = mem;
+        o->u.bitmap.bits = (uint8_t *)mem + delta;
+        o->u.bitmap.owns = 1;
+        o->u.bitmap.dib = 1;
+        o->u.bitmap.bottomup = bh->biHeight > 0;
+        HANDLE r = gdi_alloc(o);
+        if (!r) { NtUnmapViewOfSection(NtCurrentProcess(), mem); gdi_free(o); return NULL; }
+        if (bits) *bits = o->u.bitmap.bits;
+        return r;
+    }
     if (!NT_SUCCESS(NtAllocateVirtualMemory(NtCurrentProcess(), &mem, 0, &size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE))) {
         gdi_free(o);
         SetLastError(8);
