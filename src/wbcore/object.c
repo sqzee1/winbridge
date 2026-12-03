@@ -5,6 +5,7 @@
 #include "server.h"
 #include "wb/fileinfo.h"
 
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -246,6 +247,12 @@ NTSTATUS wb_NtClose(HANDLE Handle)
     if (i < free_hint) free_hint = i;
     pthread_mutex_unlock(&table_lock);
 
+    /* the last handle of a pipe goes: its pending I/O is cancelled (each
+     * operation holds a reference, which would keep the pipe open) */
+    if (o->type == WB_OBJ_FILE && o->u.file.npipe) {
+        int pending = wb_pipe_pending(o);
+        if (pending && atomic_load(&o->refs) <= 1 + pending) wb_pipe_cancel(o, NULL);
+    }
     wb_obj_release(o);
     return STATUS_SUCCESS;
 }
@@ -254,6 +261,46 @@ NTSTATUS wb_NtClose(HANDLE Handle)
 
 #define ObjectBasicInformation      0
 #define ObjectHandleFlagInformation 4
+
+/* GrantedAccess as far as the object shows it: a file opened for reading
+ * only has no write rights (Chromium checks the font files it hands to a
+ * renderer), a section handle without SECTION_MAP_WRITE neither */
+static ULONG granted_access(HANDLE h, ULONG flags)
+{
+    if (h == NtCurrentProcess()) return 0x1FFFFF;            /* PROCESS_ALL_ACCESS */
+    if (h == NtCurrentThread()) return 0x1FFFFF;             /* THREAD_ALL_ACCESS */
+    NTSTATUS st;
+    wb_object *o = wb_handle_ref(h, 0, &st);
+    if (!o) return 0;
+    ULONG a;
+    switch (o->type) {
+    case WB_OBJ_FILE: {
+        int fl = o->u.file.fd >= 0 ? fcntl(o->u.file.fd, F_GETFL) : -1;
+        int acc = fl < 0 ? O_RDWR : (fl & O_ACCMODE);
+        a = acc == O_RDONLY ? 0x1200A9                       /* FILE_GENERIC_READ | FILE_GENERIC_EXECUTE */
+          : acc == O_WRONLY ? 0x120116                       /* FILE_GENERIC_WRITE */
+          : 0x1F01FF;                                        /* FILE_ALL_ACCESS */
+#ifdef O_PATH
+        if (fl >= 0 && (fl & O_PATH)) a = 0x100080;          /* SYNCHRONIZE | FILE_READ_ATTRIBUTES */
+#endif
+        break;
+    }
+    case WB_OBJ_SECTION:
+        a = (flags & WB_HANDLE_NOWRITE) ? 0x000D : 0xF001F;   /* QUERY|MAP_READ|MAP_EXECUTE : SECTION_ALL_ACCESS */
+        break;
+    case WB_OBJ_EVENT: case WB_OBJ_MUTANT: case WB_OBJ_SEMAPHORE: case WB_OBJ_TIMER:
+        a = 0x1F0003;
+        break;
+    case WB_OBJ_KEY:
+        a = 0xF003F;                                         /* KEY_ALL_ACCESS */
+        break;
+    default:
+        a = 0x1FFFFF;
+        break;
+    }
+    wb_obj_release(o);
+    return a;
+}
 
 NTSTATUS wb_NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID ObjectInformation,
                           ULONG ObjectInformationLength, PULONG ReturnLength)
@@ -271,7 +318,7 @@ NTSTATUS wb_NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID Obj
         memset(ObjectInformation, 0, need);
         ULONG *b = ObjectInformation;
         b[0] = ((flags & WB_HANDLE_INHERIT) ? OBJ_INHERIT : 0) | ((flags & WB_HANDLE_PROTECT) ? 1 : 0);
-        b[1] = 0x1F0FFF;                             /* GrantedAccess: all */
+        b[1] = granted_access(Handle, flags);
         b[2] = 1;                                    /* HandleCount */
         b[3] = 1;                                    /* PointerCount */
         return STATUS_SUCCESS;

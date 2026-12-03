@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
 
 int wb_trace;
 __thread const uint64_t *wb_gate_regs;
@@ -28,6 +31,16 @@ uint64_t wb_dispatch(uint32_t num, const uint64_t *regs, const uint64_t *stack)
 
     if (s->stub) atomic_fetch_add(&stub_calls[num], 1);
 
+    /* WB_TRACE=main: the main thread of each process only, announced before
+     * the call too (a call that never returns still shows) */
+    int main_thread = wb_trace == 3 && syscall(SYS_gettid) == getpid();
+    if (main_thread) {
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        fprintf(stderr, "[main %d %ld.%03ld] > %s(0x%llx, 0x%llx)\n", getpid(), (long)ts.tv_sec % 100,
+                ts.tv_nsec / 1000000, s->name, (unsigned long long)regs[0], (unsigned long long)regs[1]);
+    }
+
     const uint64_t *prev = wb_gate_regs;
     wb_gate_regs = regs;
     NTSTATUS st = s->fn(a);
@@ -35,25 +48,32 @@ uint64_t wb_dispatch(uint32_t num, const uint64_t *regs, const uint64_t *stack)
     wb_gate_regs = prev;
 
     /* WB_TRACE=fail: only the calls that fail (error severity) */
-    if ((wb_trace == 1 || (wb_trace == 2 && (uint32_t)st >= 0xC0000000u)) || (s->stub && getenv("WB_STUBS"))) {
-        fprintf(stderr, "[gate %04x] %s(", wb_cur_thread ? wb_cur_thread->u.thread.tid : 0, s->name);
+    if ((wb_trace == 1 || main_thread || (wb_trace == 2 && (uint32_t)st >= 0xC0000000u)) || (s->stub && getenv("WB_STUBS"))) {
+        /* one write per line, so threads do not interleave; seconds.ms first */
+        char line[1024];
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        int n = snprintf(line, sizeof line, "[gate %04x %ld.%03ld] %s(", wb_cur_thread ? wb_cur_thread->u.thread.tid : 0,
+                         (long)ts.tv_sec % 100, ts.tv_nsec / 1000000, s->name);
         for (unsigned i = 0; i < s->nargs; i++)
-            fprintf(stderr, "%s0x%llx", i ? ", " : "", (unsigned long long)a[i]);
-        fprintf(stderr, ") = 0x%08x%s", (uint32_t)st, s->stub ? " [stub]" : "");
+            n += snprintf(line + n, sizeof line - (size_t)n, "%s0x%llx", i ? ", " : "", (unsigned long long)a[i]);
+        n += snprintf(line + n, sizeof line - (size_t)n, ") = 0x%08x%s", (uint32_t)st, s->stub ? " [stub]" : "");
         /* the object name of open/create calls (OBJECT_ATTRIBUTES is arg 2, or 0 for the attribute queries) */
         int oa = !strncmp(s->name, "NtOpen", 6) || !strncmp(s->name, "NtCreate", 8) ? 2 :
                  !strncmp(s->name, "NtQuery", 7) && strstr(s->name, "AttributesFile") ? 0 : -1;
         if (oa >= 0 && (unsigned)oa < s->nargs && a[oa]) {
             const OBJECT_ATTRIBUTES *attr = (const OBJECT_ATTRIBUTES *)a[oa];
-            const UNICODE_STRING *n = attr->Length >= sizeof *attr ? attr->ObjectName : NULL;
-            if (n && n->Buffer) {
-                fputs(" \"", stderr);
-                for (unsigned i = 0; i < n->Length / 2 && i < 200; i++)
-                    fputc(n->Buffer[i] < 0x80 ? (char)n->Buffer[i] : '?', stderr);
-                fputc('"', stderr);
+            const UNICODE_STRING *u = attr->Length >= sizeof *attr ? attr->ObjectName : NULL;
+            if (u && u->Buffer) {
+                line[n++] = ' ';
+                line[n++] = '"';
+                for (unsigned i = 0; i < u->Length / 2 && i < 200; i++)
+                    line[n++] = u->Buffer[i] < 0x80 ? (char)u->Buffer[i] : '?';
+                line[n++] = '"';
             }
         }
-        fputc('\n', stderr);
+        line[n++] = '\n';
+        if (write(2, line, (size_t)n) < 0) {}
     }
     return (uint32_t)st;
 }

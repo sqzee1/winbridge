@@ -18,7 +18,9 @@
  * out by the next reads; in message read mode the partial read returns
  * STATUS_BUFFER_OVERFLOW (ERROR_MORE_DATA), like Windows.
  *
- * Not yet: overlapped I/O and completion ports, PIPE_NOWAIT, quotas,
+ * Overlapped reads and writes pend and complete from a reactor thread.
+ *
+ * Not yet: PIPE_NOWAIT, quotas,
  * impersonation, FSCTL_PIPE_TRANSCEIVE (kernel32 writes then reads).
  *
  * SPDX-License-Identifier: LGPL-2.1-or-later
@@ -35,6 +37,8 @@
 #include <linux/futex.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -204,29 +208,48 @@ static NTSTATUS check_connected(wb_object *o)
     return STATUS_SUCCESS;
 }
 
-NTSTATUS wb_pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *done)
+/* nonblock: what would wait returns STATUS_PENDING instead (a write keeps
+ * what already went out in *done; the caller resumes from there) */
+static NTSTATUS pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *done, int nonblock)
 {
-    *done = 0;
     if (o->u.file.npipe == NP_ROOT) return STATUS_INVALID_DEVICE_REQUEST;
     NTSTATUS st = check_connected(o);
     if (!NT_SUCCESS(st)) return st;
     int fd = o->u.file.fd;
+    int nb = nonblock ? MSG_DONTWAIT : 0;
 
     if (is_write) {
-        size_t off = 0;
+        size_t off = *done;
         do {
-            ssize_t n = send(fd, (char *)buf + off, len - off, MSG_NOSIGNAL);
-            if (n < 0) { if (errno == EINTR) continue; return wb_errno_to_status(errno); }
+            ssize_t n = send(fd, (char *)buf + off, len - off, MSG_NOSIGNAL | nb);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                *done = off;
+                if (nonblock && (errno == EAGAIN || errno == EWOULDBLOCK)) return STATUS_PENDING;
+                return wb_errno_to_status(errno);
+            }
             off += (size_t)n;
         } while (off < len && !o->u.file.msg_type);   /* a message goes out whole */
         *done = off;
         return STATUS_SUCCESS;
     }
+    *done = 0;
+
+    /* a zero-byte read waits for data and takes none (libuv's "zero read"
+     * on overlapped pipes); a message left over from a longer one counts */
+    if (!len) {
+        if (o->u.file.rem) return STATUS_SUCCESS;
+        char c;
+        ssize_t n;
+        while ((n = recv(fd, &c, 1, MSG_PEEK | nb)) < 0 && errno == EINTR) {}
+        if (n < 0) return nonblock && (errno == EAGAIN || errno == EWOULDBLOCK) ? STATUS_PENDING : wb_errno_to_status(errno);
+        return n == 0 ? STATUS_PIPE_BROKEN : STATUS_SUCCESS;
+    }
 
     if (!o->u.file.msg_type) {
         ssize_t n;
-        while ((n = recv(fd, buf, len, 0)) < 0 && errno == EINTR) {}
-        if (n < 0) return wb_errno_to_status(errno);
+        while ((n = recv(fd, buf, len, nb)) < 0 && errno == EINTR) {}
+        if (n < 0) return nonblock && (errno == EAGAIN || errno == EWOULDBLOCK) ? STATUS_PENDING : wb_errno_to_status(errno);
         if (n == 0) return STATUS_PIPE_BROKEN;
         *done = (size_t)n;
         return STATUS_SUCCESS;
@@ -234,18 +257,19 @@ NTSTATUS wb_pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *d
 
     if (!o->u.file.rem) {
         ssize_t sz;
-        while ((sz = recv(fd, NULL, 0, MSG_PEEK | MSG_TRUNC)) < 0 && errno == EINTR) {}
+        while ((sz = recv(fd, NULL, 0, MSG_PEEK | MSG_TRUNC | nb)) < 0 && errno == EINTR) {}
+        if (sz < 0 && nonblock && (errno == EAGAIN || errno == EWOULDBLOCK)) return STATUS_PENDING;
         if (sz < 0) return wb_errno_to_status(errno);
         if (sz == 0) return STATUS_PIPE_BROKEN;        /* peer closed (empty messages are not supported) */
         if ((size_t)sz <= len) {
-            ssize_t n = recv(fd, buf, len, 0);
+            ssize_t n = recv(fd, buf, len, nb);
             if (n < 0) return wb_errno_to_status(errno);
             *done = (size_t)n;
             return STATUS_SUCCESS;
         }
         char *m = malloc((size_t)sz);
         if (!m) return STATUS_NO_MEMORY;
-        ssize_t n = recv(fd, m, (size_t)sz, 0);
+        ssize_t n = recv(fd, m, (size_t)sz, nb);
         if (n < 0) { free(m); return wb_errno_to_status(errno); }
         o->u.file.rem = m;
         o->u.file.rem_len = (size_t)n;
@@ -262,12 +286,193 @@ NTSTATUS wb_pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *d
     return STATUS_SUCCESS;
 }
 
+NTSTATUS wb_pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *done)
+{
+    *done = 0;
+    return pipe_io(o, buf, len, is_write, done, 0);
+}
+
+/* ---- overlapped reads and writes ----
+ *
+ * An I/O on a handle used with an event or a completion context (kernel32
+ * passes the OVERLAPPED) never waits: what cannot finish now returns
+ * STATUS_PENDING and joins the list below. One reactor thread per process
+ * watches a dup of the socket for each pending operation (EPOLLONESHOT),
+ * finishes it without blocking and completes it like Windows does: IO
+ * status block, event, completion port. Chromium's Mojo channels issue
+ * one pending read per pipe on one I/O thread, so a read that blocked
+ * there stalled every other channel of the process. */
+
+#define STATUS_CANCELLED_P ((NTSTATUS)0xC0000120)
+#define STATUS_NOT_FOUND_P ((NTSTATUS)0xC0000225)
+
+typedef struct pipe_op {
+    struct pipe_op  *next;
+    wb_object       *file, *event;
+    PVOID            apc_ctx;
+    IO_STATUS_BLOCK *iosb;
+    char            *buf;
+    size_t           len, done;
+    int              is_write;
+    int              fd;                /* dup of the pipe's socket, registered in op_epfd */
+    NTSTATUS         result;
+} pipe_op;
+
+static pthread_mutex_t op_lock = PTHREAD_MUTEX_INITIALIZER;
+static pipe_op *ops;
+static int op_epfd = -1;
+static pthread_once_t op_once = PTHREAD_ONCE_INIT;
+
+static void finish(pipe_op *op, NTSTATUS st)
+{
+    if (op->fd >= 0) { epoll_ctl(op_epfd, EPOLL_CTL_DEL, op->fd, NULL); close(op->fd); }
+    wb_io_complete(op->file, op->iosb, op->event, op->apc_ctx, st, op->done, 0);
+    if (op->event) wb_obj_release(op->event);
+    wb_obj_release(op->file);
+    free(op);
+}
+
+static int arm(pipe_op *op, int mod)
+{
+    struct epoll_event ev = { .events = (op->is_write ? EPOLLOUT : EPOLLIN) | EPOLLRDHUP | EPOLLONESHOT,
+                              .data.ptr = op };
+    return epoll_ctl(op_epfd, mod ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, op->fd, &ev);
+}
+
+/* the next waiting operation of a file and kind starts watching (op_lock held) */
+static void arm_next(wb_object *o, int is_write)
+{
+    for (pipe_op *p = ops; p; p = p->next)
+        if (p->file == o && p->is_write == is_write) { arm(p, 1); return; }
+}
+
+static void *op_reactor(void *arg)
+{
+    (void)arg;
+    struct epoll_event evs[32];
+    for (;;) {
+        int n = epoll_wait(op_epfd, evs, 32, -1);
+        if (n < 0) { if (errno == EINTR) continue; return NULL; }
+        for (int i = 0; i < n; i++) {
+            pipe_op *done = NULL;
+            pthread_mutex_lock(&op_lock);
+            pipe_op **pp = &ops;
+            while (*pp && *pp != evs[i].data.ptr) pp = &(*pp)->next;
+            pipe_op *op = *pp;                       /* NULL: cancelled meanwhile */
+            if (op) {
+                NTSTATUS st = pipe_io(op->file, op->buf, op->len, op->is_write, &op->done, 1);
+                if (st == STATUS_PENDING && arm(op, 1) == 0) op = NULL;     /* not yet: wait again */
+                else {
+                    *pp = op->next;
+                    op->result = st == STATUS_PENDING ? STATUS_PIPE_BROKEN : st;
+                    done = op;
+                    arm_next(op->file, op->is_write);
+                }
+            }
+            pthread_mutex_unlock(&op_lock);
+            if (done) finish(done, done->result);
+        }
+    }
+}
+
+static void op_start(void)
+{
+    op_epfd = epoll_create1(EPOLL_CLOEXEC);
+    if (op_epfd < 0) return;
+    pthread_t t;
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    sigset_t all, old;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &old);    /* host thread: no Windows signals */
+    if (pthread_create(&t, &a, op_reactor, NULL) != 0) { close(op_epfd); op_epfd = -1; }
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    pthread_attr_destroy(&a);
+}
+
+NTSTATUS wb_pipe_io_async(wb_object *o, wb_object *event, PVOID apc_ctx, IO_STATUS_BLOCK *iosb,
+                          void *buf, size_t len, int is_write)
+{
+    size_t done = 0;
+    pthread_mutex_lock(&op_lock);
+    /* behind an operation of the same kind already waiting: queue, keep the order */
+    int behind = 0;
+    for (pipe_op *p = ops; p; p = p->next) if (p->file == o && p->is_write == is_write) behind = 1;
+    NTSTATUS st = behind ? STATUS_PENDING : pipe_io(o, buf, len, is_write, &done, 1);
+    if (st != STATUS_PENDING) {
+        pthread_mutex_unlock(&op_lock);
+        wb_io_complete(o, iosb, event, apc_ctx, st, done, 1);
+        return st;
+    }
+    pthread_once(&op_once, op_start);
+    pipe_op *op = calloc(1, sizeof *op);
+    if (!op || op_epfd < 0 || (op->fd = fcntl(o->u.file.fd, F_DUPFD_CLOEXEC, 0)) < 0) {
+        pthread_mutex_unlock(&op_lock);
+        free(op);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    wb_obj_ref(o);
+    if (event) wb_obj_ref(event);
+    op->file = o;
+    op->event = event;
+    op->apc_ctx = apc_ctx;
+    op->iosb = iosb;
+    op->buf = buf;
+    op->len = len;
+    op->done = done;
+    op->is_write = is_write;
+    pipe_op **tail = &ops;                         /* at the end: the order of issue */
+    while (*tail) tail = &(*tail)->next;
+    *tail = op;
+    iosb->u.Status = STATUS_PENDING;
+    iosb->Information = 0;
+    if (!behind) arm(op, 0);
+    else {                                         /* armed once the one ahead finishes */
+        struct epoll_event ev = { .events = 0, .data.ptr = op };
+        epoll_ctl(op_epfd, EPOLL_CTL_ADD, op->fd, &ev);
+    }
+    pthread_mutex_unlock(&op_lock);
+    return STATUS_PENDING;
+}
+
+/* CancelIo(Ex), a closed last handle, a disconnect: which = NULL for all */
+NTSTATUS wb_pipe_cancel(wb_object *o, PIO_STATUS_BLOCK which)
+{
+    pipe_op *gone = NULL;
+    pthread_mutex_lock(&op_lock);
+    for (pipe_op **pp = &ops; *pp;) {
+        pipe_op *op = *pp;
+        if (op->file == o && (!which || op->iosb == which)) { *pp = op->next; op->next = gone; gone = op; }
+        else pp = &op->next;
+    }
+    if (which) { arm_next(o, 0); arm_next(o, 1); }   /* one ahead of the rest may have gone */
+    pthread_mutex_unlock(&op_lock);
+    int found = gone != NULL;
+    while (gone) { pipe_op *n = gone->next; finish(gone, STATUS_CANCELLED_P); gone = n; }
+    return found ? STATUS_SUCCESS : STATUS_NOT_FOUND_P;
+}
+
+/* how many operations of this file are pending (for NtClose) */
+int wb_pipe_pending(wb_object *o)
+{
+    int n = 0;
+    pthread_mutex_lock(&op_lock);
+    for (pipe_op *p = ops; p; p = p->next) n += p->file == o;
+    pthread_mutex_unlock(&op_lock);
+    return n;
+}
+
 NTSTATUS wb_pipe_set_info(wb_object *o, const void *info, ULONG len, ULONG cls)
 {
-    if (cls != FilePipeInformation_ || !o->u.file.npipe || o->u.file.npipe == NP_ROOT) return STATUS_INVALID_PARAMETER;
+    if (cls != FilePipeInformation_) return STATUS_INVALID_PARAMETER;
     if (len < 8) return STATUS_INFO_LENGTH_MISMATCH;
     ULONG mode;
     memcpy(&mode, info, 4);                           /* FILE_PIPE_INFORMATION { ReadMode, CompletionMode } */
+    /* anonymous pipes (CreatePipe: a Unix pipe) are byte-mode named pipes on
+     * Windows: libuv sets PIPE_READMODE_BYTE | PIPE_WAIT on them */
+    if (!o->u.file.npipe && o->u.file.is_pipe) return mode == FILE_PIPE_MESSAGE_MODE ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+    if (!o->u.file.npipe || o->u.file.npipe == NP_ROOT) return STATUS_INVALID_PARAMETER;
     if (mode == FILE_PIPE_MESSAGE_MODE && !o->u.file.msg_type) return STATUS_INVALID_PARAMETER;
     o->u.file.msg_read = mode == FILE_PIPE_MESSAGE_MODE;
     return STATUS_SUCCESS;
@@ -341,6 +546,7 @@ static NTSTATUS disconnect_pipe(wb_object *o)
 {
     wbs_req rq;
     wbs_rsp rs;
+    wb_pipe_cancel(o, NULL);                     /* its I/O was on the old connection */
     memset(&rq, 0, sizeof rq);
     rq.op = WBS_PIPE_DISCONNECT;
     rq.ids[0] = o->sid;

@@ -320,6 +320,12 @@ static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PVOID apc_ctx, PIO_ST
     st = io_event(event, &ev);
     if (!NT_SUCCESS(st)) { wb_obj_release(o); return st; }
     if (o->u.file.npipe) {                            /* named pipe: pipe.c */
+        if (event || apc_ctx) {                       /* overlapped: may pend */
+            st = wb_pipe_io_async(o, ev, apc_ctx, iosb, buf, len, is_write);
+            if (ev) wb_obj_release(ev);
+            wb_obj_release(o);
+            return st;
+        }
         size_t got = 0;
         st = wb_pipe_io(o, buf, len, is_write, &got);
         wb_io_complete(o, iosb, ev, apc_ctx, st, got, 1);

@@ -173,3 +173,5 @@
 142 impl  NtQueryInformationJobObject(HANDLE JobHandle, ULONG JobInformationClass, PVOID JobInformation, ULONG JobInformationLength, PULONG ReturnLength)
 143 impl  NtSetInformationJobObject(HANDLE JobHandle, ULONG JobInformationClass, PVOID JobInformation, ULONG JobInformationLength)
 144 impl  NtQuerySection(HANDLE SectionHandle, ULONG SectionInformationClass, PVOID SectionInformation, SIZE_T SectionInformationLength, PSIZE_T ResultLength)
+145 stub  NtSuspendProcess(HANDLE ProcessHandle)
+146 stub  NtResumeProcess(HANDLE ProcessHandle)

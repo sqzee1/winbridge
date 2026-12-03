@@ -219,6 +219,10 @@ void     wb_file_destroy(wb_object *o);     /* close fd, delete-on-close, free e
 int      wb_pipe_is_path(const OBJECT_ATTRIBUTES *oa);
 NTSTATUS wb_pipe_open(PHANDLE out, const OBJECT_ATTRIBUTES *oa, PIO_STATUS_BLOCK iosb);
 NTSTATUS wb_pipe_io(wb_object *o, void *buf, size_t len, int is_write, size_t *done);
+NTSTATUS wb_pipe_io_async(wb_object *o, wb_object *event, PVOID apc_ctx, IO_STATUS_BLOCK *iosb,
+                          void *buf, size_t len, int is_write);   /* may return STATUS_PENDING */
+NTSTATUS wb_pipe_cancel(wb_object *o, PIO_STATUS_BLOCK which);    /* which NULL: all of the file */
+int      wb_pipe_pending(wb_object *o);
 NTSTATUS wb_pipe_set_info(wb_object *o, const void *info, ULONG len, ULONG cls);
 
 /* ---------------- processes (process.c) ---------------- */
@@ -316,6 +320,8 @@ int      wb_win_prot_to_posix(ULONG win_prot, int *posix);
 
 /* Signal-safe (trylock) queries for the fault handler. */
 int      wb_vm_is_windows_code(void *ip);    /* inside memory the NT memory manager owns */
+uintptr_t wb_vm_image_base(uintptr_t addr);  /* debugging: image holding addr, or 0 */
+void     wb_dbg_win_stack(const char *why);  /* WB_DEBUG: Windows return addresses of the current service call */
 int      wb_vm_take_guard(void *addr);       /* PAGE_GUARD hit: clear guard, return 1 */
 
 /* ---------------- exceptions (signal.c) ---------------- */
@@ -333,7 +339,7 @@ NTSTATUS wb_crypto_call(ULONG func, void *params);
 NTSTATUS wb_audio_call(ULONG func, void *params);
 NTSTATUS wb_shell_call(ULONG func, void *params);       /* shellopen.c */
 
-extern int wb_trace;   /* WB_TRACE=1: log every gate call (1); WB_TRACE=fail: the failing ones (2) */
+extern int wb_trace;   /* WB_TRACE=1: every gate call (1); =fail: the failing ones (2); =main: main threads (3) */
 void wb_stats_dump(void);
 
 /* process.c: KERNEL_USER_TIMES from a /proc stat file */

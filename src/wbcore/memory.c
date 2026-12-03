@@ -382,6 +382,24 @@ int wb_vm_is_windows_code(void *ip)
     return found;
 }
 
+/* Debugging: the base of the image (an "MZ" region start among the
+ * contiguous MEM_IMAGE regions) that holds addr, or 0. */
+uintptr_t wb_vm_image_base(uintptr_t addr)
+{
+    uintptr_t base = 0;
+    if (pthread_mutex_trylock(&vm_lock) != 0) return 0;   /* may run in a signal handler */
+    for (long i = find_region(addr); i >= 0 && regions[i].type == MEM_IMAGE; i--) {
+        if (regions[i].state[0] == PG_COMMITTED && regions[i].prot[0] != PAGE_NOACCESS
+            && !(regions[i].prot[0] & PAGE_GUARD) && *(const uint16_t *)regions[i].base == 0x5a4d) {
+            base = regions[i].base;
+            break;
+        }
+        if (i && regions[i - 1].base + regions[i - 1].size != regions[i].base) break;
+    }
+    pthread_mutex_unlock(&vm_lock);
+    return base;
+}
+
 int wb_vm_take_guard(void *addr)
 {
     if (pthread_mutex_trylock(&vm_lock) != 0) return 0;

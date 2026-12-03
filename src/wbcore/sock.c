@@ -878,6 +878,7 @@ NTSTATUS wb_NtCancelIoFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusBlock)
     wb_object *o = wb_handle_ref(FileHandle, WB_OBJ_FILE, &st);
     if (!o) return st;
     if (o->u.file.sock) wb_sock_cancel(o, NULL);
+    else if (o->u.file.npipe) wb_pipe_cancel(o, NULL);
     wb_obj_release(o);
     IoStatusBlock->u.Status = STATUS_SUCCESS;
     IoStatusBlock->Information = 0;
@@ -890,7 +891,8 @@ NTSTATUS wb_NtCancelIoFileEx(HANDLE FileHandle, PIO_STATUS_BLOCK IoRequestToCanc
     NTSTATUS st;
     wb_object *o = wb_handle_ref(FileHandle, WB_OBJ_FILE, &st);
     if (!o) return st;
-    st = o->u.file.sock ? wb_sock_cancel(o, IoRequestToCancel) : STATUS_NOT_FOUND_;
+    st = o->u.file.sock ? wb_sock_cancel(o, IoRequestToCancel) :
+         o->u.file.npipe ? wb_pipe_cancel(o, IoRequestToCancel) : STATUS_NOT_FOUND_;
     wb_obj_release(o);
     IoStatusBlock->u.Status = st;
     IoStatusBlock->Information = 0;

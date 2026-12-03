@@ -146,9 +146,22 @@ int wb_peb_init(void *image_base, int argc, char **argv)
     size_t pool = 0x400;
     if (wb_unix_to_dos_path(argv[0], dos, sizeof dos) < 0 || put_ustr(&pool, PARAMS_IMAGE_PATH_NAME, dos) < 0)
         return -1;
+    /* WB_TRACE_ONLY=@first: only the first process (no WinBridge parent) */
+    if (getenv("WB_TRACE_ONLY") && (!wb_startup) != !strcmp(getenv("WB_TRACE_ONLY"), "@first")) wb_trace = 0;
     if (wb_startup) {
         /* started by a WinBridge parent: its command line, directory, environment */
         if (put_wstr(&pool, PARAMS_COMMAND_LINE, wb_startup->cmdline) < 0) return -1;
+        /* WB_TRACE_ONLY=text: trace only the children whose command line holds it */
+        const char *only = getenv("WB_TRACE_ONLY");
+        if (only && wb_trace) {
+            size_t n = strlen(only), hit = 0;
+            for (const WCHAR *w = wb_startup->cmdline; *w && !hit; w++) {
+                size_t k = 0;
+                while (k < n && w[k] == (unsigned char)only[k]) k++;
+                hit = k == n;
+            }
+            if (!hit) wb_trace = 0;
+        }
         if (wb_startup->cwd[0]) put_wstr(&pool, PARAMS_CURRENT_DIRECTORY, wb_startup->cwd);
     } else {
         size_t o = (size_t)snprintf(buf, sizeof buf, "\"%s\"", dos);

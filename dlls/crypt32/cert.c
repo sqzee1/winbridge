@@ -613,8 +613,17 @@ BOOL CertGetCertificateContextProperty(const CERT_CONTEXT *cc, DWORD id, void *d
     case CERT_SHA1_HASH_PROP_ID:
     case CERT_MD5_HASH_PROP_ID:
     case CERT_SHA256_HASH_PROP_ID: {
+        /* computed once and kept as a property, as Windows does: finding a
+         * certificate by hash compares every certificate of the store */
+        store_lock();
+        prop *p = prop_get(c, id);
+        n = p && p->len <= sizeof h ? (int)p->len : 0;
+        if (n) memcpy(h, p->data, (size_t)n);
+        store_unlock();
+        if (n) return give(h, (DWORD)n, data, len);
         ULONG alg = id == CERT_SHA1_HASH_PROP_ID ? WB_HASH_SHA1 : id == CERT_MD5_HASH_PROP_ID ? WB_HASH_MD5 : WB_HASH_SHA256;
         if (!(n = hash_buf(alg, cc->pbCertEncoded, cc->cbCertEncoded, h))) { SetLastError(NTE_BAD_DATA); return FALSE; }
+        prop_set(c, id, h, (DWORD)n);
         return give(h, (DWORD)n, data, len);
     }
     case CERT_SIGNATURE_HASH_PROP_ID:

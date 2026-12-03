@@ -60,6 +60,56 @@ static void describe(uint64_t ip)
     }
 }
 
+/* Debugging: the Windows code addresses on the stack of the service call
+ * this thread is in, each as dll+offset (name from the export directory). */
+static void win_stack_at(const char *why, const uint64_t *s)
+{
+    char buf[4096];
+    int len = snprintf(buf, sizeof buf, "winbridge: %s (thread %ld), windows return addresses:\n",
+                       why, (long)syscall(SYS_gettid));
+    uint8_t *teb = wb_teb();
+    uintptr_t top = teb ? *(uintptr_t *)(teb + TEB_STACK_BASE) : 0, low = teb ? *(uintptr_t *)(teb + TEB_STACK_LIMIT) : 0;
+    if ((uintptr_t)s < low || (uintptr_t)s >= top) top = (uintptr_t)s;   /* not on this thread's Windows stack */
+    for (int i = 0, k = 0; (uintptr_t)&s[i] < top && k < 40 && len < (int)sizeof buf - 160; i++) {
+        uint64_t a = s[i];
+        if (!wb_vm_is_windows_code((void *)(uintptr_t)a)) continue;
+        uintptr_t b = wb_vm_image_base(a);
+        if (!b) continue;
+        k++;
+        const char *name = "?";
+        const uint8_t *img = (const uint8_t *)b;
+        uint32_t pe = *(const uint32_t *)(img + 0x3c);
+        uint32_t exp = *(const uint32_t *)(img + pe + 24 + 112);   /* PE32+ data directory 0 */
+        if (exp) name = (const char *)(img + *(const uint32_t *)(img + exp + 12));
+        len += snprintf(buf + len, sizeof buf - (size_t)len, "  %.40s+0x%lx\n", name, (unsigned long)(a - b));
+    }
+    if (write(2, buf, (size_t)len) < 0) {}
+}
+
+void wb_dbg_win_stack(const char *why)
+{
+    if (!wb_gate_regs) return;
+    char b[160];
+    int n = snprintf(b, sizeof b, "winbridge: %s: in a service, args 0x%lx 0x%lx 0x%lx 0x%lx\n", why,
+                     (unsigned long)wb_gate_regs[0], (unsigned long)wb_gate_regs[1],
+                     (unsigned long)wb_gate_regs[2], (unsigned long)wb_gate_regs[3]);
+    if (write(2, b, (size_t)n) < 0) {}
+    win_stack_at(why, (const uint64_t *)((const uint8_t *)wb_gate_regs + 240 + 8));
+}
+
+/* WB_DEBUG: SIGPWR sent to a thread (tgkill) prints its Windows stack,
+ * from the service frame if it is inside one, else from its own rsp. */
+static void stack_handler(int sig, siginfo_t *si, void *ucv)
+{
+    (void)sig; (void)si;
+    int saved = errno;
+    if (wb_gate_regs) wb_dbg_win_stack("SIGPWR");
+    else if (wb_vm_is_windows_code((void *)(uintptr_t)((ucontext_t *)ucv)->uc_mcontext.gregs[REG_RIP]))
+        win_stack_at("SIGPWR in windows code",
+                     (const uint64_t *)(uintptr_t)((ucontext_t *)ucv)->uc_mcontext.gregs[REG_RSP]);
+    errno = saved;
+}
+
 static __attribute__((noreturn)) void fatal(const char *what, int sig, uint64_t ip, uint64_t addr, uint64_t sp)
 {
     write_str("winbridge: fatal: ");
@@ -307,6 +357,15 @@ int wb_signal_init(void)
     static const int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };
     for (size_t i = 0; i < sizeof sigs / sizeof *sigs; i++)
         if (sigaction(sigs[i], &sa, NULL) != 0) return -1;
+
+    if (getenv("WB_DEBUG")) {
+        struct sigaction ds;
+        memset(&ds, 0, sizeof ds);
+        ds.sa_sigaction = stack_handler;
+        ds.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+        sigemptyset(&ds.sa_mask);
+        sigaction(SIGPWR, &ds, NULL);
+    }
 
     struct sigaction ss;
     memset(&ss, 0, sizeof ss);

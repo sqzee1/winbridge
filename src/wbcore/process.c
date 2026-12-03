@@ -150,6 +150,11 @@ static void *reaper(void *arg)
     p->u.process.exited = 1;
     wb_disp_wake_all();
     pthread_mutex_unlock(&wb_disp_lock);
+    if (getenv("WB_DEBUG"))                              /* how a child really ended */
+        fprintf(stderr, "winbridge: child %d ended: %s %d, status %s %#x%s\n", (int)p->u.process.pid,
+                WIFSIGNALED(st) ? "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) : WEXITSTATUS(st),
+                got == 4 ? "reported" : "not reported", (unsigned)p->u.process.exit_code,
+                p->u.process.killed ? " (TerminateProcess)" : "");
 
     close(p->u.process.status_fd);
     p->u.process.status_fd = -1;
@@ -271,7 +276,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     free(envp);
     close(mfd);
     if (pid > 0 && getenv("WB_DEBUG")) {                 /* which child is which pid */
-        char line[200];
+        char line[4096];
         size_t n = 0;
         const UNICODE_STRING *cl = &pp->CommandLine;
         for (size_t i = 0; cl->Buffer && i < cl->Length / 2 && n + 1 < sizeof line; i++)
