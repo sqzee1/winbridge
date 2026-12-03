@@ -12,7 +12,7 @@
  *                           a client connects (STATUS_PIPE_CONNECTED if one already did)
  *   FSCTL_PIPE_DISCONNECT   WBS_PIPE_DISCONNECT: a fresh socketpair, same fd number
  *   FSCTL_PIPE_WAIT         polls WBS_PIPE_PEEK (on a handle to \??\pipe\ itself)
- *   FSCTL_PIPE_PEEK         FIONREAD / MSG_PEEK
+ *   FSCTL_PIPE_PEEK         FIONREAD / MSG_PEEK (anonymous pipes: FIONREAD and poll, no data)
  *
  * A message longer than the read buffer is kept in the handle and handed
  * out by the next reads; in message read mode the partial read returns
@@ -38,9 +38,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -599,6 +601,23 @@ static NTSTATUS wait_pipe(const void *in, ULONG inlen)
     }
 }
 
+/* anonymous pipe (pipe2): bytes available, broken once the writer is gone and
+ * nothing is left; the data itself is not copied (no MSG_PEEK on a FIFO) */
+static NTSTATUS peek_anon(wb_object *o, void *out, ULONG outlen, ULONG_PTR *info)
+{
+    if (!out || outlen < 16) return STATUS_BUFFER_TOO_SMALL;
+    int fd = o->u.file.fd, avail = 0;
+    if (ioctl(fd, FIONREAD, &avail) < 0) return STATUS_INVALID_PARAMETER;
+    if (!avail) {
+        struct pollfd p = { .fd = fd, .events = POLLIN };
+        if (poll(&p, 1, 0) > 0 && (p.revents & (POLLHUP | POLLERR))) return STATUS_PIPE_BROKEN;
+    }
+    ULONG hdr[4] = { FILE_PIPE_CONNECTED_STATE, (ULONG)avail, 0, 0 };
+    memcpy(out, hdr, 16);
+    *info = 16;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS peek_pipe(wb_object *o, void *out, ULONG outlen, ULONG_PTR *info)
 {
     if (!out || outlen < 16) return STATUS_BUFFER_TOO_SMALL;
@@ -660,8 +679,12 @@ NTSTATUS wb_NtFsControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, P
         st = kind == NP_ROOT ? wait_pipe(InputBuffer, InputBufferLength) : STATUS_INVALID_PARAMETER;
         break;
     case FSCTL_PIPE_PEEK:
-        st = kind == NP_SERVER || kind == NP_CLIENT ? peek_pipe(o, OutputBuffer, OutputBufferLength, &info)
-                                                    : STATUS_INVALID_PARAMETER;
+        if (kind == NP_SERVER || kind == NP_CLIENT) st = peek_pipe(o, OutputBuffer, OutputBufferLength, &info);
+        else {
+            struct stat sb;
+            st = !kind && o->u.file.fd >= 0 && !fstat(o->u.file.fd, &sb) && S_ISFIFO(sb.st_mode)
+                 ? peek_anon(o, OutputBuffer, OutputBufferLength, &info) : STATUS_INVALID_PARAMETER;
+        }
         break;
     default:
         st = STATUS_INVALID_DEVICE_REQUEST;

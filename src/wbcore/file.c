@@ -16,10 +16,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysmacros.h>
@@ -354,6 +356,15 @@ static NTSTATUS file_io(HANDLE h, HANDLE event, PVOID apc, PVOID apc_ctx, PIO_ST
     }
     size_t done = 0;
     st = STATUS_SUCCESS;
+
+    /* zero-byte read of an anonymous pipe: waits for data like Windows, then
+     * ERROR_BROKEN_PIPE once the writer is gone (libuv reads stdio this way) */
+    if (!is_write && !len && o->u.file.is_pipe) {
+        struct pollfd p = { .fd = fd, .events = POLLIN };
+        int avail = 0;
+        while (poll(&p, 1, -1) < 0 && errno == EINTR) {}
+        if (ioctl(fd, FIONREAD, &avail) == 0 && !avail && (p.revents & (POLLHUP | POLLERR))) st = STATUS_PIPE_BROKEN;
+    }
 
     while (done < len) {
         ssize_t n = is_write

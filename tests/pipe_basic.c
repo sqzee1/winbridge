@@ -172,6 +172,26 @@ int start(void)
     t_check(none == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND,
             "the name goes away with its last instance", GetLastError());
 
+    /* ---- anonymous pipe: what libuv does with a child's stdout (zero-byte read, peek, EOF) ---- */
+    HANDLE ar, aw;
+    t_check(CreatePipe(&ar, &aw, NULL, 0), "CreatePipe", GetLastError());
+    WriteFile(aw, "hi", 2, &w, NULL);
+    ok = ReadFile(ar, buf, 0, &got, NULL);
+    t_check(ok && got == 0, "anonymous pipe: zero-byte read with data", GetLastError());
+    DWORD aavail = 0;
+    ok = PeekNamedPipe(ar, NULL, 0, NULL, &aavail, NULL);
+    t_check(ok && aavail == 2, "anonymous pipe: PeekNamedPipe counts the bytes", GetLastError());
+    ok = ReadFile(ar, buf, sizeof buf, &got, NULL);
+    t_check(ok && got == 2 && t_memeq(buf, "hi", 2), "anonymous pipe: read", got);
+    CloseHandle(aw);
+    ok = PeekNamedPipe(ar, NULL, 0, NULL, &aavail, NULL);
+    t_check(!ok && GetLastError() == ERROR_BROKEN_PIPE, "anonymous pipe: peek after the writer closed: ERROR_BROKEN_PIPE", GetLastError());
+    ok = ReadFile(ar, buf, 0, &got, NULL);
+    t_check(!ok && GetLastError() == ERROR_BROKEN_PIPE, "anonymous pipe: zero-byte read at EOF: ERROR_BROKEN_PIPE", GetLastError());
+    ok = ReadFile(ar, buf, sizeof buf, &got, NULL);
+    t_check(!ok && GetLastError() == ERROR_BROKEN_PIPE, "anonymous pipe: read at EOF: ERROR_BROKEN_PIPE", GetLastError());
+    CloseHandle(ar);
+
     t_out(t_failures ? "pipe_basic: FAILED\n" : "pipe_basic: all passed\n");
     ExitProcess(t_failures ? 1 : 0);
 }

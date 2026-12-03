@@ -36,4 +36,11 @@ PASS  ConnectNamedPipe waits for the child
 PASS  message from the child
 PASS  the child got the reply
 PASS  the name goes away with its last instance
+PASS  CreatePipe
+PASS  anonymous pipe: zero-byte read with data
+PASS  anonymous pipe: PeekNamedPipe counts the bytes
+PASS  anonymous pipe: read
+PASS  anonymous pipe: peek after the writer closed: ERROR_BROKEN_PIPE
+PASS  anonymous pipe: zero-byte read at EOF: ERROR_BROKEN_PIPE
+PASS  anonymous pipe: read at EOF: ERROR_BROKEN_PIPE
 pipe_basic: all passed
