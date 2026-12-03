@@ -158,9 +158,37 @@ static int normalize(const WCHAR *in, size_t n, WCHAR *out, size_t cap)
     for (size_t k = 0; k < i; k++) if (out[k] == '.') has_dot = 1;
     if (!has_dot) wcat(out, u".dll", cap);
 
-    if (wstarts_i(out, "api-ms-win-crt-")) { wcopy(out, u"ucrtbase.dll", cap); return 1; }
-    if (wstarts_i(out, "api-ms-win-core-winrt-")) { wcopy(out, u"combase.dll", cap); return 1; }
-    if (wstarts_i(out, "api-ms-win-"))     { wcopy(out, u"kernel32.dll", cap); return 1; }
+    /* API sets outside kernel32 first, then everything else api-ms-win-* there */
+    static const struct { const char *prefix; const WCHAR *dll; } sets[] = {
+        { "api-ms-win-crt-",                  u"ucrtbase.dll" },
+        { "kernelbase.dll",                   u"kernel32.dll" },   /* our kernel32 is also kernelbase */
+        { "api-ms-win-core-winrt-",           u"combase.dll" },
+        { "api-ms-win-downlevel-shell32-",    u"shell32.dll" },
+        { "api-ms-win-downlevel-user32-",     u"user32.dll" },
+        { "api-ms-win-downlevel-advapi32-",   u"advapi32.dll" },
+        { "api-ms-win-downlevel-ole32-",      u"ole32.dll" },
+        { "api-ms-win-downlevel-shlwapi-",    u"shlwapi.dll" },
+        { "api-ms-win-downlevel-version-",    u"version.dll" },
+        { "api-ms-win-core-com-",             u"combase.dll" },
+        { "api-ms-win-core-registry-",        u"advapi32.dll" },
+        { "api-ms-win-core-version-",         u"version.dll" },
+        { "api-ms-win-core-shlwapi-",         u"shlwapi.dll" },
+        { "api-ms-win-core-string-l2-",       u"user32.dll" },
+        { "api-ms-win-shcore-obsolete-",      u"shell32.dll" },
+        { "api-ms-win-shcore-",               u"shcore.dll" },
+        { "api-ms-win-shell-",                u"shell32.dll" },
+        { "api-ms-win-power-",                u"powrprof.dll" },
+        { "api-ms-win-service-",              u"advapi32.dll" },
+        { "api-ms-win-security-",             u"advapi32.dll" },
+        { "api-ms-win-eventing-",             u"advapi32.dll" },
+        { "api-ms-win-ntuser-",               u"user32.dll" },
+        { "api-ms-win-rtcore-ntuser-",        u"user32.dll" },
+        { "ext-ms-win-ntuser-",               u"user32.dll" },
+        { "ext-ms-win-uiacore-",              u"uiautomationcore.dll" },
+        { "api-ms-win-",                      u"kernel32.dll" },
+    };
+    for (size_t k = 0; k < sizeof sets / sizeof *sets; k++)
+        if (wstarts_i(out, sets[k].prefix)) { wcopy(out, sets[k].dll, cap); return 1; }
     return 0;
 }
 
@@ -242,6 +270,10 @@ static void free_entry(LDR_DATA_TABLE_ENTRY *e)
 static NTSTATUS map_file(const WCHAR *dos_path, void **base)
 {
     WCHAR nt_path[300] = u"\\??\\";
+    /* "\\?\C:\x" and "\??\C:\x" are already NT-style: keep the part after the prefix */
+    if ((dos_path[0] == '\\' && dos_path[1] == '\\' && dos_path[2] == '?' && dos_path[3] == '\\') ||
+        (dos_path[0] == '\\' && dos_path[1] == '?' && dos_path[2] == '?' && dos_path[3] == '\\'))
+        dos_path += 4;
     wcat(nt_path, dos_path, 300);
     UNICODE_STRING us;
     RtlInitUnicodeString(&us, nt_path);
@@ -432,7 +464,7 @@ static NTSTATUS snap_imports(LDR_DATA_TABLE_ENTRY *e)
 /* ------------------------------------------------------------------ */
 /* static TLS                                                          */
 
-static NTSTATUS tls_grow_current_thread(void);
+static NTSTATUS tls_grow_all_threads(ULONG index);
 
 static NTSTATUS setup_tls(LDR_DATA_TABLE_ENTRY *e)
 {
@@ -454,8 +486,10 @@ static NTSTATUS setup_tls(LDR_DATA_TABLE_ENTRY *e)
             *(ULONG *)(uintptr_t)t->AddressOfIndex = index;
         reprotect(&u);
     }
-    /* after process start, the loading thread needs its block right away */
-    return process_initialized ? tls_grow_current_thread() : STATUS_SUCCESS;
+    /* after process start every running thread gets its block now, as
+     * Windows does (code and TLS callbacks of a DLL loaded later use the
+     * slot on threads that started before it) */
+    return process_initialized ? tls_grow_all_threads(index) : STATUS_SUCCESS;
 }
 
 static void *tls_block_for(LDR_DATA_TABLE_ENTRY *m)
@@ -465,23 +499,39 @@ static void *tls_block_for(LDR_DATA_TABLE_ENTRY *m)
     return blk;
 }
 
+/* Each thread's ThreadLocalStoragePointer array has MAX_TLS slots plus two
+ * links: all arrays form a list (under the loader lock) so that a DLL with
+ * TLS loaded later can give every thread its block. */
+#define TLS_NEXT MAX_TLS
+#define TLS_PREV (MAX_TLS + 1)
+static void **tls_threads;                       /* head of the list of arrays */
+
 NTSTATUS wb_tls_alloc_thread(void)
 {
-    if (!tls_count) return STATUS_SUCCESS;
-    void **arr = wb_alloc(MAX_TLS * sizeof(void *));
+    void **arr = wb_alloc((MAX_TLS + 2) * sizeof(void *));
     if (!arr) return STATUS_NO_MEMORY;
+    memset(arr, 0, (MAX_TLS + 2) * sizeof(void *));
+    RtlEnterCriticalSection(&wb_loader_lock);
+    NTSTATUS st = STATUS_SUCCESS;
     for (ULONG i = 0; i < tls_count; i++)
-        if (tls_modules[i] && !(arr[i] = tls_block_for(tls_modules[i]))) return STATUS_NO_MEMORY;
+        if (tls_modules[i] && !(arr[i] = tls_block_for(tls_modules[i]))) st = STATUS_NO_MEMORY;
+    arr[TLS_NEXT] = tls_threads;
+    if (tls_threads) tls_threads[TLS_PREV] = arr;
+    tls_threads = arr;
+    RtlLeaveCriticalSection(&wb_loader_lock);
     *(void ***)(nt_teb() + 0x58) = arr;
-    return STATUS_SUCCESS;
+    return st;
 }
 
-static NTSTATUS tls_grow_current_thread(void)
+/* called with the loader lock held */
+static NTSTATUS tls_grow_all_threads(ULONG index)
 {
-    void **arr = *(void ***)(nt_teb() + 0x58);
-    if (!arr) return wb_tls_alloc_thread();
-    for (ULONG i = 0; i < tls_count; i++)
-        if (tls_modules[i] && !arr[i] && !(arr[i] = tls_block_for(tls_modules[i]))) return STATUS_NO_MEMORY;
+    if (!*(void ***)(nt_teb() + 0x58)) {          /* the loading thread itself */
+        NTSTATUS st = wb_tls_alloc_thread();
+        if (!NT_SUCCESS(st)) return st;
+    }
+    for (void **arr = tls_threads; arr; arr = arr[TLS_NEXT])
+        if (!arr[index] && !(arr[index] = tls_block_for(tls_modules[index]))) return STATUS_NO_MEMORY;
     return STATUS_SUCCESS;
 }
 
@@ -489,6 +539,11 @@ void wb_tls_free_thread(void)
 {
     void **arr = *(void ***)(nt_teb() + 0x58);
     if (!arr) return;
+    RtlEnterCriticalSection(&wb_loader_lock);
+    if (arr[TLS_PREV]) ((void **)arr[TLS_PREV])[TLS_NEXT] = arr[TLS_NEXT];
+    else tls_threads = arr[TLS_NEXT];
+    if (arr[TLS_NEXT]) ((void **)arr[TLS_NEXT])[TLS_PREV] = arr[TLS_PREV];
+    RtlLeaveCriticalSection(&wb_loader_lock);
     for (ULONG i = 0; i < MAX_TLS; i++) if (arr[i]) wb_free(arr[i]);
     wb_free(arr);
     *(void ***)(nt_teb() + 0x58) = NULL;
@@ -822,6 +877,11 @@ NTSTATUS LdrGetProcedureAddress(PVOID Base, const ANSI_STRING *Name, ULONG Ordin
         if (NT_SUCCESS(st)) st = run_pending(start, NULL);   /* forwarder targets loaded on the way */
         else pending_n = start;
         if (NT_SUCCESS(st)) *Address = addr;
+        else {                                       /* WB_DEBUG: what a program probes and misses */
+            LDR_DATA_TABLE_ENTRY *e = find_by_base(Base);
+            if (n) wb_dbg("ntdll: GetProcAddress(%U, \"%s\") failed\n", e ? &e->BaseDllName : NULL, n);
+            else wb_dbg("ntdll: GetProcAddress(%U, #%u) failed\n", e ? &e->BaseDllName : NULL, (unsigned)Ordinal);
+        }
     }
     RtlLeaveCriticalSection(&wb_loader_lock);
     return st;

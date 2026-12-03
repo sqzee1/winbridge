@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "ntdll.h"
+#include "wb/context.h"
 
 void *__wb_gate = 0;
 wb_config __wb_config = { 1, 0 };
@@ -54,8 +55,23 @@ void RtlExitUserThread(NTSTATUS status)
 
 NTSTATUS wb_exit_status;
 
+void RtlCaptureContext(PCONTEXT ctx);
+void wb_backtrace(PCONTEXT ctx);
+
+/* WB_DEBUG: who ends the process with an error code (also used by
+ * kernel32's TerminateProcess on the current process). */
+void WbReportExit(const char *how, NTSTATUS status)
+{
+    if (!status || (uint32_t)status == 1) return;
+    static CONTEXT c;
+    RtlCaptureContext(&c);
+    wb_dbg("ntdll: %s(0x%x) (thread %u)\n", how, (unsigned)status, nt_tid());
+    wb_backtrace(&c);
+}
+
 void RtlExitUserProcess(NTSTATUS status)
 {
+    WbReportExit("ExitProcess", status);
     RtlEnterCriticalSection(&wb_loader_lock);
     wb_exit_status = status;
     NtTerminateProcess(NULL, status);      /* all other threads stop for good */

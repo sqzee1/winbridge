@@ -169,3 +169,43 @@ EXPORT HRESULT AssocQueryStringA(DWORD flags, int str, LPCSTR assoc, LPCSTR extr
     if (!assoc || !out_len) return E_INVALIDARG;
     return HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
 }
+
+/* ---------------- PathMatchSpecW (phase 10) ---------------- */
+
+static WCHAR spec_up(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 32) : c; }
+
+/* one pattern [p, pe) against name: '*' any run, '?' one character */
+static BOOL spec_one(const WCHAR *p, const WCHAR *pe, const WCHAR *n)
+{
+    while (p < pe) {
+        if (*p == '*') {
+            while (p < pe && *p == '*') p++;
+            if (p == pe) return TRUE;
+            for (; *n; n++) if (spec_one(p, pe, n)) return TRUE;
+            return FALSE;
+        }
+        if (!*n) return FALSE;
+        if (*p != '?' && spec_up(*p) != spec_up(*n)) return FALSE;
+        p++; n++;
+    }
+    return !*n;
+}
+
+/* the file name part of path against "pat1;pat2;..."; "*.*" matches everything */
+EXPORT BOOL PathMatchSpecW(LPCWSTR path, LPCWSTR spec)
+{
+    if (!path || !spec) return FALSE;
+    const WCHAR *name = path;
+    for (const WCHAR *s = path; *s; s++) if (*s == '\\' || *s == '/' || *s == ':') name = s + 1;
+    while (*spec) {
+        while (*spec == ' ' || *spec == ';') spec++;
+        const WCHAR *e = spec;
+        while (*e && *e != ';') e++;
+        const WCHAR *t = e;
+        while (t > spec && t[-1] == ' ') t--;
+        if (t - spec == 3 && spec[0] == '*' && spec[1] == '.' && spec[2] == '*') return TRUE;
+        if (t > spec && spec_one(spec, t, name)) return TRUE;
+        spec = e;
+    }
+    return FALSE;
+}

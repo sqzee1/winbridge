@@ -482,6 +482,40 @@ NTSTATUS wb_NtQueryInformationFile(HANDLE FileHandle, PIO_STATUS_BLOCK IoStatusB
         if (bytes > room) st = STATUS_BUFFER_OVERFLOW;
         break;
     }
+    case 7:                                         /* FileEaInformation: no extended attributes */
+    case 8:                                         /* FileAccessInformation */
+    case 16:                                        /* FileModeInformation */
+    case 17:                                        /* FileAlignmentInformation: byte aligned */
+        need = 4;
+        if (Length < need) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        *(ULONG *)FileInformation = FileInformationClass == 8 ? 0x1F01FF : 0;
+        break;
+    case 18: {                                      /* FileAllInformation */
+        uint8_t *p = FileInformation;
+        if (Length < 100) { need = 0; st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        memset(p, 0, 100);
+        fill_basic(&f, (FILE_BASIC_INFORMATION *)p);
+        FILE_STANDARD_INFORMATION *s = (FILE_STANDARD_INFORMATION *)(p + 40);
+        s->AllocationSize.QuadPart = f.alloc;
+        s->EndOfFile.QuadPart = f.size;
+        s->NumberOfLinks = f.nlink;
+        s->DeletePending = (BOOLEAN)o->u.file.delete_on_close;
+        s->Directory = (BOOLEAN)f.is_dir;
+        *(uint64_t *)(p + 64) = f.ino;
+        *(ULONG *)(p + 76) = 0x1F01FF;              /* access */
+        off_t pos = o->u.file.is_pipe ? 0 : lseek(o->u.file.fd, 0, SEEK_CUR);
+        *(int64_t *)(p + 80) = pos < 0 ? 0 : pos;
+        WCHAR name[1024];
+        ULONG chars = 0;
+        need = 100;
+        if (!NT_SUCCESS(dos_name_of(o, name, 1024, &chars, 0))) chars = 0;
+        ULONG bytes = chars * 2, room = Length - 100;
+        *(ULONG *)(p + 96) = bytes;
+        memcpy(p + 100, name, bytes < room ? bytes : room);
+        need += bytes < room ? bytes : room;
+        if (bytes > room) st = STATUS_BUFFER_OVERFLOW;
+        break;
+    }
     default:
         st = STATUS_INVALID_INFO_CLASS;
         break;

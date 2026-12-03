@@ -201,8 +201,61 @@ static volatile top_filter_fn top_filter;
 
 void RtlSetUnhandledExceptionFilter(PVOID filter) { top_filter = (top_filter_fn)filter; }
 
+/* WB_DEBUG: the stack of an unhandled exception, as module+offset */
+void wb_backtrace(PCONTEXT ctx)
+{
+    static CONTEXT c;                            /* static: keep the frame small */
+    c = *ctx;
+    for (int i = 0; i < 32 && c.Rip; i++) {
+        LDR_DATA_TABLE_ENTRY *e;
+        char name[64];
+        int n = 0;
+        uint64_t base = 0;
+        if (NT_SUCCESS(LdrFindEntryForAddress((PVOID)(uintptr_t)c.Rip, &e))) {
+            base = (uint64_t)(uintptr_t)e->DllBase;
+            for (; n < 63 && n < e->BaseDllName.Length / 2; n++) name[n] = (char)e->BaseDllName.Buffer[n];
+        }
+        name[n] = 0;
+        wb_dbg("  #%d %p %s+%p\n", i, (void *)(uintptr_t)c.Rip, n ? name : "?", (void *)(uintptr_t)(c.Rip - base));
+        DISPATCHER_CONTEXT dc;
+        uint64_t rsp = c.Rsp;
+        unwind_frame(UNW_FLAG_NHANDLER, &c, &dc);
+        if (c.Rsp <= rsp) break;
+    }
+}
+
+/* WB_DEBUG: what an unhandled exception was, where, and in which process.
+ * Exported for kernel32's UnhandledExceptionFilter (thread start wrappers). */
+void WbReportException(PEXCEPTION_RECORD rec, PCONTEXT ctx)
+{
+    /* WB_DEBUG: the report comes before the program's filter, which often
+     * ends the process itself (crash reporters) */
+    wb_dbg("ntdll: unhandled exception 0x%x at %p (thread %u)", rec->ExceptionCode, rec->ExceptionAddress, nt_tid());
+    if (rec->ExceptionCode == 0xC0000005u && rec->NumberParameters >= 2)
+        wb_dbg(": %s at address %p", rec->ExceptionInformation[0] == 1 ? "write" :
+               rec->ExceptionInformation[0] == 8 ? "execute" : "read", (void *)rec->ExceptionInformation[1]);
+    wb_dbg("\n");
+    if (rec->ExceptionCode == 0xC0000005u && rec->NumberParameters >= 2) {
+        MEMORY_BASIC_INFORMATION m;
+        if (NT_SUCCESS(NtQueryVirtualMemory(NtCurrentProcess(), (PVOID)rec->ExceptionInformation[1], 0, &m, sizeof m, NULL)))
+            wb_dbg("  region %p+%p (allocation %p) state 0x%x protect 0x%x\n", m.BaseAddress,
+                   (void *)m.RegionSize, m.AllocationBase, m.State, m.Protect);
+        if (NT_SUCCESS(NtQueryVirtualMemory(NtCurrentProcess(), (PVOID)(rec->ExceptionInformation[1] - 1), 0, &m, sizeof m, NULL)))
+            wb_dbg("  below %p+%p (allocation %p) state 0x%x protect 0x%x\n", m.BaseAddress,
+                   (void *)m.RegionSize, m.AllocationBase, m.State, m.Protect);
+    }
+    wb_backtrace(ctx);
+    {
+        uint8_t *peb;
+        __asm__ volatile("movq %%gs:0x60, %0" : "=r"(peb));
+        uint8_t *params = peb ? *(uint8_t **)(peb + 0x20) : NULL;
+        if (params) wb_dbg("  command line: %U\n", (UNICODE_STRING *)(params + 0x70));
+    }
+}
+
 static __attribute__((noreturn)) void unhandled(PEXCEPTION_RECORD rec, PCONTEXT ctx)
 {
+    WbReportException(rec, ctx);
     top_filter_fn f = top_filter;
     if (f) {
         EXCEPTION_POINTERS ptrs = { rec, ctx };
@@ -210,11 +263,6 @@ static __attribute__((noreturn)) void unhandled(PEXCEPTION_RECORD rec, PCONTEXT 
         if (r == EXCEPTION_CONTINUE_EXECUTION) RtlRestoreContext(ctx, NULL);
         if (r == EXCEPTION_EXECUTE_HANDLER) NtTerminateProcess(NtCurrentProcess(), (NTSTATUS)rec->ExceptionCode);
     }
-    wb_dbg("ntdll: unhandled exception 0x%x at %p (thread %u)", rec->ExceptionCode, rec->ExceptionAddress, nt_tid());
-    if (rec->ExceptionCode == 0xC0000005u && rec->NumberParameters >= 2)
-        wb_dbg(": %s at address %p", rec->ExceptionInformation[0] == 1 ? "write" :
-               rec->ExceptionInformation[0] == 8 ? "execute" : "read", (void *)rec->ExceptionInformation[1]);
-    wb_dbg("\n");
     NtTerminateProcess(NtCurrentProcess(), (NTSTATUS)rec->ExceptionCode);
     for (;;) {}
 }

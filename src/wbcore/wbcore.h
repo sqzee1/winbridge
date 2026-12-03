@@ -122,6 +122,7 @@ struct wb_object {
             int      killed;                   /* TerminateProcess: exit code is forced */
             NTSTATUS forced_code;
             int      status_fd, resume_fd;
+            int      ctl_fd;                   /* control socket to a child we created (handle duplication), -1: none */
         } process;
         wb_thread_state thread;
         struct wb_job *job;                    /* job.c */
@@ -138,11 +139,12 @@ wb_object *wb_handle_ref(HANDLE h, wb_obj_type want, NTSTATUS *st); /* want=0: a
 /* per-handle flags (HANDLE_FLAG_INHERIT, HANDLE_FLAG_PROTECT_FROM_CLOSE) */
 #define WB_HANDLE_INHERIT 0x1
 #define WB_HANDLE_PROTECT 0x2
+#define WB_HANDLE_NOWRITE 0x4   /* a section handle without SECTION_MAP_WRITE (DuplicateHandle with less access) */
 NTSTATUS   wb_handle_alloc_at(wb_object *o, HANDLE h, ULONG flags);   /* inherited: same value as in the parent */
 NTSTATUS   wb_handle_get_flags(HANDLE h, ULONG *flags);
 NTSTATUS   wb_handle_set_flags(HANDLE h, ULONG mask, ULONG flags);
 NTSTATUS   wb_handle_apply_oa(NTSTATUS st, const HANDLE *h, const OBJECT_ATTRIBUTES *oa); /* OBJ_INHERIT; returns st */
-size_t     wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_object ***os);
+size_t     wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_object ***os, uint8_t **fl);
 
 /* ---------------- dispatcher (waits) ---------------- */
 
@@ -234,6 +236,7 @@ typedef struct {
 extern wb_startup_info *wb_startup;        /* NULL: started from the Linux shell */
 int  wb_child_init(void);                  /* read WB_STARTUP_FD & co, if any */
 void wb_child_wait_resume(void);           /* CREATE_SUSPENDED: block until resumed */
+int  wb_child_take_ctl_fd(void);           /* the creator's control socket, once */
 void wb_child_report_exit(int code);       /* full 32-bit exit code to the parent */
 NTSTATUS wb_resume_remote(wb_object *thread);
 
@@ -249,6 +252,12 @@ NTSTATUS wb_inherit_prepare(const HANDLE *list, size_t nlist, wb_inherit_set *se
 void     wb_inherit_free(wb_inherit_set *set);
 void     wb_child_install_handles(void);   /* after wb_prefix_init: needs the wbserver */
 wb_object *wb_process_from_pid(int pid);  /* a process object for an unrelated pid (process.c) */
+
+/* handles in another process through its control socket (inherit.c) */
+NTSTATUS wb_remote_put(wb_object *proc, wb_object *o, uint32_t hflags, HANDLE *out);
+NTSTATUS wb_remote_get(wb_object *proc, HANDLE h, int close_source, wb_object **out, uint32_t *hflags);
+NTSTATUS wb_remote_close(wb_object *proc, HANDLE h);
+void     wb_child_start_control(int fd);   /* child: serve the creator's requests on fd */
 wb_object *wb_process_ref(HANDLE h, NTSTATUS *st);   /* process handle or NtCurrentProcess() (process.c) */
 void       wb_job_destroy(wb_object *o);                 /* job.c */
 void       wb_job_on_child(wb_object *p, int breakaway);

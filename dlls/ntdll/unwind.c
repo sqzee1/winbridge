@@ -88,6 +88,48 @@ BOOLEAN RtlDeleteFunctionTable(PRUNTIME_FUNCTION table)
     return 0;
 }
 
+/* growable tables (V8): the handle is the dyn_table; entries are appended
+ * in place by the caller, which then publishes the new count */
+NTSTATUS RtlAddGrowableFunctionTable(PVOID *handle, PRUNTIME_FUNCTION table, uint32_t count, uint32_t max,
+                                     uint64_t base, uint64_t end)
+{
+    (void)max; (void)end;
+    dyn_lock_init();
+    dyn_table *t = wb_alloc(sizeof *t);
+    if (!t) return STATUS_NO_MEMORY;
+    t->table = table;
+    t->count = count;
+    t->base = base;
+    RtlEnterCriticalSection(&dyn_lock);
+    t->next = dyn_tables;
+    dyn_tables = t;
+    RtlLeaveCriticalSection(&dyn_lock);
+    *handle = t;
+    return STATUS_SUCCESS;
+}
+
+void RtlGrowFunctionTable(PVOID handle, uint32_t count)
+{
+    dyn_lock_init();
+    RtlEnterCriticalSection(&dyn_lock);
+    ((dyn_table *)handle)->count = count;
+    RtlLeaveCriticalSection(&dyn_lock);
+}
+
+void RtlDeleteGrowableFunctionTable(PVOID handle)
+{
+    dyn_lock_init();
+    RtlEnterCriticalSection(&dyn_lock);
+    for (dyn_table **p = &dyn_tables; *p; p = &(*p)->next) {
+        if (*p == handle) {
+            *p = ((dyn_table *)handle)->next;
+            break;
+        }
+    }
+    RtlLeaveCriticalSection(&dyn_lock);
+    wb_free(handle);
+}
+
 /* ---------------- lookup ---------------- */
 
 static PRUNTIME_FUNCTION search_table(PRUNTIME_FUNCTION t, uint32_t count, uint32_t rva)

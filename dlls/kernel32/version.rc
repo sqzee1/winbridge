@@ -1,0 +1,33 @@
+/* version.rc - RT_VERSION of kernel32.dll (also answered for kernelbase.dll).
+ * Programs read it to learn the OS build: Chromium's Kernel32BaseVersion()
+ * CHECKs that GetFileVersionInfoW("kernel32.dll") works. Windows 10 22H2
+ * (decision D8: 10.0.19045; the system DLLs carry build 19041).
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ */
+1 VERSIONINFO
+FILEVERSION     10,0,19041,5072
+PRODUCTVERSION  10,0,19041,5072
+FILEFLAGSMASK   0x3f
+FILEFLAGS       0
+FILEOS          0x40004
+FILETYPE        2
+FILESUBTYPE     0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "WinBridge"
+            VALUE "FileDescription",  "Windows NT BASE API Client DLL"
+            VALUE "FileVersion",      "10.0.19041.5072 (WinBuild.160101.0800)"
+            VALUE "InternalName",     "kernel32"
+            VALUE "OriginalFilename", "kernel32"
+            VALUE "ProductName",      "WinBridge"
+            VALUE "ProductVersion",   "10.0.19041.5072"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

@@ -2,3 +2,5 @@
 LIBRARY powrprof.dll
 EXPORTS
     CallNtPowerInformation
+    PowerRegisterSuspendResumeNotification
+    PowerUnregisterSuspendResumeNotification

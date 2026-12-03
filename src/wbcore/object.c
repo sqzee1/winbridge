@@ -50,6 +50,7 @@ void wb_obj_release(wb_object *o)
         break;
     case WB_OBJ_PROCESS:
         if (o->u.process.resume_fd >= 0) close(o->u.process.resume_fd);   /* never resumed: dies with EOF */
+        if (o->u.process.ctl_fd >= 0) close(o->u.process.ctl_fd);
         break;
     case WB_OBJ_SECTION:
         if (o->u.section.file) wb_obj_release(o->u.section.file);
@@ -148,7 +149,7 @@ NTSTATUS wb_handle_set_flags(HANDLE h, ULONG mask, ULONG flags)
     NTSTATUS st = STATUS_INVALID_HANDLE;
     pthread_mutex_lock(&table_lock);
     if (i < table_cap && table[i]) {
-        mask &= WB_HANDLE_INHERIT | WB_HANDLE_PROTECT;
+        mask &= WB_HANDLE_INHERIT | WB_HANDLE_PROTECT | WB_HANDLE_NOWRITE;
         hflags[i] = (uint8_t)((hflags[i] & ~mask) | (flags & mask));
         st = STATUS_SUCCESS;
     }
@@ -167,15 +168,17 @@ NTSTATUS wb_handle_apply_oa(NTSTATUS st, const HANDLE *h, const OBJECT_ATTRIBUTE
 /* the handles a child gets: every inheritable one, or the inheritable
  * ones among list[] (PROC_THREAD_ATTRIBUTE_HANDLE_LIST). Each returned
  * object carries a reference; the caller frees both arrays. */
-size_t wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_object ***os)
+size_t wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_object ***os, uint8_t **fl)
 {
     *hs = NULL;
     *os = NULL;
+    *fl = NULL;
     pthread_mutex_lock(&table_lock);
     size_t n = 0, cap = list ? nlist : table_cap;
     HANDLE *h = cap ? malloc(cap * sizeof *h) : NULL;
     wb_object **o = cap ? malloc(cap * sizeof *o) : NULL;
-    if (cap && (!h || !o)) { pthread_mutex_unlock(&table_lock); free(h); free(o); return 0; }
+    uint8_t *f = cap ? malloc(cap) : NULL;
+    if (cap && (!h || !o || !f)) { pthread_mutex_unlock(&table_lock); free(h); free(o); free(f); return 0; }
     for (size_t k = 0; k < cap; k++) {
         uint32_t i = list ? handle_to_index(list[k]) : (uint32_t)k;
         if (i >= table_cap || !table[i] || !(hflags[i] & WB_HANDLE_INHERIT)) continue;
@@ -185,12 +188,14 @@ size_t wb_handle_inheritable(const HANDLE *list, size_t nlist, HANDLE **hs, wb_o
         if (d < n) continue;                       /* listed twice */
         h[n] = v;
         o[n] = table[i];
+        f[n] = hflags[i];
         wb_obj_ref(table[i]);
         n++;
     }
     pthread_mutex_unlock(&table_lock);
     *hs = h;
     *os = o;
+    *fl = f;
     return n;
 }
 
@@ -278,6 +283,41 @@ NTSTATUS wb_NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID Obj
         ((BOOLEAN *)ObjectInformation)[0] = (flags & WB_HANDLE_INHERIT) != 0;
         ((BOOLEAN *)ObjectInformation)[1] = (flags & WB_HANDLE_PROTECT) != 0;
         return STATUS_SUCCESS;
+    case 2: {                                        /* ObjectTypeInformation: the type name */
+        static const char *const names[] = {
+            [WB_OBJ_FILE] = "File", [WB_OBJ_EVENT] = "Event", [WB_OBJ_MUTANT] = "Mutant",
+            [WB_OBJ_SEMAPHORE] = "Semaphore", [WB_OBJ_THREAD] = "Thread", [WB_OBJ_SECTION] = "Section",
+            [WB_OBJ_KEY] = "Key", [WB_OBJ_PROCESS] = "Process", [WB_OBJ_IOCP] = "IoCompletion",
+            [WB_OBJ_TIMER] = "Timer", [WB_OBJ_JOB] = "Job",
+        };
+        int type;
+        if (Handle == NtCurrentProcess()) type = WB_OBJ_PROCESS;
+        else if (Handle == NtCurrentThread()) type = WB_OBJ_THREAD;
+        else {
+            wb_object *o = wb_handle_ref(Handle, 0, &st);
+            if (!o) return st;
+            type = o->type;
+            wb_obj_release(o);
+        }
+        const char *n = type > 0 && type < (int)(sizeof names / sizeof *names) && names[type] ? names[type] : "Unknown";
+        size_t len = strlen(n);
+        need = 0x68 + (ULONG)(len + 1) * 2;          /* OBJECT_TYPE_INFORMATION, then the name */
+        if (ReturnLength) *ReturnLength = need;
+        if (ObjectInformationLength < need) return STATUS_INFO_LENGTH_MISMATCH;
+        uint8_t *p = ObjectInformation;
+        memset(p, 0, need);
+        WCHAR *w = (WCHAR *)(p + 0x68);
+        for (size_t i = 0; i <= len; i++) w[i] = (WCHAR)(unsigned char)n[i];
+        UNICODE_STRING *us = (UNICODE_STRING *)p;
+        us->Length = (USHORT)(len * 2);
+        us->MaximumLength = (USHORT)((len + 1) * 2);
+        us->Buffer = w;
+        *(ULONG *)(p + 0x10) = 1;                    /* TotalNumberOfObjects */
+        *(ULONG *)(p + 0x14) = 1;                    /* TotalNumberOfHandles */
+        *(ULONG *)(p + 0x54) = 0x1F0FFF;             /* ValidAccessMask */
+        p[0x5A] = (uint8_t)(type + 2);               /* TypeIndex */
+        return STATUS_SUCCESS;
+    }
     default:
         return STATUS_INVALID_INFO_CLASS;
     }

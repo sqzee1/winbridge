@@ -141,3 +141,23 @@ SystemFunction036
     EventWrite
     EventWriteTransfer
     EventSetInformation
+    SetEntriesInAclW
+    GetSecurityDescriptorControl
+    GetSecurityDescriptorSacl
+    AddMandatoryAce
+    ConvertSidToStringSidW
+    GetSecurityInfo
+    SetSecurityInfo
+    SetNamedSecurityInfoW
+    CheckTokenMembership
+    CreateRestrictedToken
+    DuplicateTokenEx
+    SetThreadToken
+    SetTokenInformation
+    ImpersonateAnonymousToken
+    CreateProcessAsUserW
+    RegDisablePredefinedCache
+    OpenSCManagerW
+    OpenServiceW
+    QueryServiceStatus
+    CloseServiceHandle

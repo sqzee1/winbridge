@@ -21,3 +21,10 @@ EXPORTS
     Shell_NotifyIconGetRect
     Shell_NotifyIconW
     SHGetFolderPathAndSubDirW
+    SetCurrentProcessExplicitAppUserModelID
+    GetCurrentProcessExplicitAppUserModelID
+    SHAddToRecentDocs
+    SHChangeNotify
+    SHGetSpecialFolderPathW
+    DragQueryFileW
+    SHAppBarMessage

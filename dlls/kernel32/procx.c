@@ -754,3 +754,81 @@ K32 BOOL GetNamedPipeServerProcessId(HANDLE pipe, PULONG pid)
     SetLastError(ERROR_NOT_SUPPORTED);
     return FALSE;
 }
+
+/* ---------------- Chromium probes (phase 10) ---------------- */
+
+PVOID FlsGetValue(DWORD i);
+K32 PVOID FlsGetValue2(DWORD i) { return FlsGetValue(i); }
+
+/* 64-bit only: no WOW64, native machine AMD64 */
+K32 BOOL IsWow64Process2(HANDLE process, USHORT *machine, USHORT *native)
+{
+    (void)process;
+    if (machine) *machine = 0;                        /* IMAGE_FILE_MACHINE_UNKNOWN: not WOW64 */
+    if (native) *native = 0x8664;
+    return TRUE;
+}
+
+K32 BOOL GetFileInformationByName(LPCWSTR name, int cls, void *buf, ULONG len)
+{
+    (void)name; (void)cls; (void)buf; (void)len;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}
+
+K32 BOOL CompareObjectHandles(HANDLE a, HANDLE b) { return a == b; }
+
+/* interrupt time in 100 ns units; the system never sleeps, so biased = unbiased */
+K32 void QueryUnbiasedInterruptTimePrecise(ULONGLONG *t)
+{
+    LARGE_INTEGER c, f;
+    NtQueryPerformanceCounter(&c, &f);
+    *t = (ULONGLONG)(c.QuadPart / f.QuadPart) * 10000000ull + (ULONGLONG)(c.QuadPart % f.QuadPart) * 10000000ull / (ULONGLONG)f.QuadPart;
+}
+K32 BOOL QueryUnbiasedInterruptTime(ULONGLONG *t) { QueryUnbiasedInterruptTimePrecise(t); return TRUE; }
+K32 void QueryInterruptTimePrecise(ULONGLONG *t) { QueryUnbiasedInterruptTimePrecise(t); }
+K32 void QueryInterruptTime(ULONGLONG *t) { QueryUnbiasedInterruptTimePrecise(t); }
+
+/* thread names are not kept: debuggers are the only readers */
+HLOCAL LocalAlloc(UINT flags, SIZE_T size);
+K32 HRESULT SetThreadDescription(HANDLE thread, LPCWSTR desc) { (void)thread; (void)desc; return 0; }
+K32 HRESULT GetThreadDescription(HANDLE thread, LPWSTR *desc)
+{
+    (void)thread;
+    *desc = LocalAlloc(0x40, sizeof(WCHAR));
+    return *desc ? 0 : (HRESULT)0x8007000E;
+}
+
+/* app model policies: a desktop (not packaged) app */
+K32 LONG AppPolicyGetThreadInitializationType(HANDLE token, int *policy) { (void)token; *policy = 0; return 0; }
+K32 LONG AppPolicyGetProcessTerminationMethod(HANDLE token, int *policy) { (void)token; *policy = 0; return 0; }
+K32 LONG AppPolicyGetWindowingModel(HANDLE token, int *policy) { (void)token; *policy = 2; /* ClassicDesktop */ return 0; }
+
+/* idle, kernel (idle included, as on Windows) and user time over all CPUs */
+K32 BOOL GetSystemTimes(LPFILETIME idle, LPFILETIME kernel, LPFILETIME user)
+{
+    static struct { int64_t idle, kernel, user, dpc, intr; ULONG count, pad; } cpu[256];
+    ULONG len = 0;
+    NTSTATUS st = NtQuerySystemInformation(8, cpu, sizeof cpu, &len);
+    if (!NT_SUCCESS(st)) { SetLastError(RtlNtStatusToDosError(st)); return FALSE; }
+    int64_t ti = 0, tk = 0, tu = 0;
+    for (ULONG i = 0; i < len / sizeof cpu[0]; i++) { ti += cpu[i].idle; tk += cpu[i].kernel; tu += cpu[i].user; }
+    if (idle)   { idle->dwLowDateTime = (DWORD)ti; idle->dwHighDateTime = (DWORD)(ti >> 32); }
+    if (kernel) { kernel->dwLowDateTime = (DWORD)tk; kernel->dwHighDateTime = (DWORD)(tk >> 32); }
+    if (user)   { user->dwLowDateTime = (DWORD)tu; user->dwHighDateTime = (DWORD)(tu >> 32); }
+    return TRUE;
+}
+
+/* the console is not shared with other processes */
+K32 DWORD GetConsoleProcessList(DWORD *list, DWORD count)
+{
+    if (count) list[0] = GetCurrentProcessId();
+    return 1;
+}
+
+K32 BOOL GetAppContainerNamedObjectPath(HANDLE token, void *sid, ULONG len, LPWSTR path, ULONG *ret)
+{
+    (void)token; (void)sid; (void)len; (void)path; (void)ret;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
+}

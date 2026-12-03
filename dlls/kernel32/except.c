@@ -6,6 +6,7 @@
 
 __declspec(dllimport) void RtlRaiseException(PEXCEPTION_RECORD rec);
 __declspec(dllimport) void RtlSetUnhandledExceptionFilter(PVOID filter);
+__declspec(dllimport) void WbReportException(PEXCEPTION_RECORD rec, PCONTEXT ctx);
 
 typedef LONG (*top_filter_fn)(PEXCEPTION_POINTERS);
 static volatile top_filter_fn top_filter;
@@ -35,6 +36,7 @@ K32 PVOID SetUnhandledExceptionFilter(PVOID filter)
 K32 LONG UnhandledExceptionFilter(PEXCEPTION_POINTERS ptrs)
 {
     top_filter_fn f = top_filter;
+    WbReportException(ptrs->ExceptionRecord, ptrs->ContextRecord);   /* WB_DEBUG only */
     if (f) {
         LONG r = f(ptrs);
         if (r != EXCEPTION_CONTINUE_SEARCH) return r;

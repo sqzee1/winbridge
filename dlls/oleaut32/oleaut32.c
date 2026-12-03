@@ -453,3 +453,70 @@ EXPORT HRESULT OleCreatePropertyFrame(HWND owner, UINT x, UINT y, LPCWSTR captio
     (void)reserved; (void)preserved;
     return E_NOTIMPL;
 }
+
+/* ---------------- phase 10: what Chromium delay-loads ---------------- */
+
+#define TYPE_E_CANTLOADLIBRARY ((HRESULT)0x80029C4A)
+#define DISP_E_TYPEMISMATCH    ((HRESULT)0x80020005)
+#define DISP_E_OVERFLOW        ((HRESULT)0x8002000A)
+
+/* no type libraries are registered (accessibility asks for oleacc's) */
+EXPORT HRESULT LoadTypeLib(const WCHAR *file, void **out)
+{
+    (void)file;
+    if (out) *out = NULL;
+    return TYPE_E_CANTLOADLIBRARY;
+}
+
+EXPORT HRESULT LoadRegTypeLib(const GUID *lib, WORD major, WORD minor, DWORD lcid, void **out)
+{
+    (void)lib; (void)major; (void)minor; (void)lcid;
+    if (out) *out = NULL;
+    return TYPE_E_CANTLOADLIBRARY;
+}
+
+EXPORT HRESULT VarUI4FromStr(const WCHAR *s, DWORD lcid, ULONG flags, ULONG *out)
+{
+    (void)lcid; (void)flags;
+    if (!s || !out) return E_INVALIDARG;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '+') s++;
+    if (*s < '0' || *s > '9') return DISP_E_TYPEMISMATCH;
+    unsigned long long v = 0;
+    for (; *s >= '0' && *s <= '9'; s++) {
+        v = v * 10 + (unsigned)(*s - '0');
+        if (v > 0xFFFFFFFFull) return DISP_E_OVERFLOW;
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s) return DISP_E_TYPEMISMATCH;
+    *out = (ULONG)v;
+    return S_OK;
+}
+
+EXPORT HRESULT VarBstrCat(BSTR a, BSTR b, BSTR *out)
+{
+    if (!out) return E_INVALIDARG;
+    UINT la = SysStringByteLen(a), lb = SysStringByteLen(b);
+    BSTR r = bstr_alloc(la + lb);
+    if (!r) return E_OUTOFMEMORY;
+    if (la) memcpy(r, a, la);
+    if (lb) memcpy((BYTE *)r + la, b, lb);
+    *out = r;
+    return S_OK;
+}
+
+/* ordinal comparison; VARCMP_LT 0, VARCMP_EQ 1, VARCMP_GT 2 */
+EXPORT HRESULT VarBstrCmp(BSTR a, BSTR b, DWORD lcid, ULONG flags)
+{
+    (void)lcid;
+    UINT la = SysStringLen(a), lb = SysStringLen(b);
+    for (UINT i = 0; i < la && i < lb; i++) {
+        WCHAR x = a[i], y = b[i];
+        if (flags & 1) {                                /* NORM_IGNORECASE */
+            if (x >= 'a' && x <= 'z') x -= 32;
+            if (y >= 'a' && y <= 'z') y -= 32;
+        }
+        if (x != y) return x < y ? 0 : 2;
+    }
+    return la == lb ? 1 : la < lb ? 0 : 2;
+}

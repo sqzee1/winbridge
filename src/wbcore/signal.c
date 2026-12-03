@@ -79,6 +79,13 @@ static __attribute__((noreturn)) void fatal(const char *what, int sig, uint64_t 
         describe(ret);
     }
     write_str("\n");
+    if (wb_gate_regs) {                        /* inside a service: the Windows code addresses on its stack */
+        const uint64_t *s = (const uint64_t *)((const uint8_t *)wb_gate_regs + 240 + 8);
+        write_str("winbridge: windows return addresses:");
+        for (int i = 0, k = 0; i < 2048 && k < 32; i++)
+            if (wb_vm_is_windows_code((void *)(uintptr_t)s[i])) { write_str(" "); write_hex(s[i]); k++; }
+        write_str("\n");
+    }
     signal(sig, SIG_DFL);
     raise(sig);
     _exit(128 + sig);

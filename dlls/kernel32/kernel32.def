@@ -658,3 +658,19 @@ SystemFunction036 = advapi32.SystemFunction036
     PurgeComm
     GetNamedPipeClientProcessId
     GetNamedPipeServerProcessId
+    FlsGetValue2
+    IsWow64Process2
+    GetFileInformationByName
+    CompareObjectHandles
+    QueryUnbiasedInterruptTimePrecise
+    QueryUnbiasedInterruptTime
+    QueryInterruptTimePrecise
+    QueryInterruptTime
+    SetThreadDescription
+    GetThreadDescription
+    AppPolicyGetThreadInitializationType
+    AppPolicyGetProcessTerminationMethod
+    AppPolicyGetWindowingModel
+    GetSystemTimes
+    GetConsoleProcessList
+    GetAppContainerNamedObjectPath

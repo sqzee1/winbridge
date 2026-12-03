@@ -388,3 +388,34 @@ UnregisterTouchWindow
     CloseDesktop
     GetUserObjectInformationW
     GetUserObjectInformationA
+    LoadStringW
+    LoadStringA
+    CharUpperA
+    GetKeyboardLayoutNameW
+    MapVirtualKeyExW
+    GetLastInputInfo
+    SendInput
+    SetKeyboardState
+    GetGuiResources
+    RegisterHotKey
+    UnregisterHotKey
+    RegisterSuspendResumeNotification
+    UnregisterSuspendResumeNotification
+    GetWindowDisplayAffinity
+    SetWindowDisplayAffinity
+    IsWindowArranged
+    GetPointerType
+    GetPointerDevices
+    GetPointerDevice
+    GetPointerPenInfo
+    RegisterPointerDeviceNotifications
+    DefRawInputProc
+    DrawEdge
+    DrawFrameControl
+    CreateWindowStationW
+    CloseWindowStation
+    SetProcessWindowStation
+    CreateDesktopW
+    SetThreadDesktop
+    GetKeyboardLayoutNameA
+    ActivateKeyboardLayout

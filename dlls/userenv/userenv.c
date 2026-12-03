@@ -20,3 +20,7 @@ EXPORT BOOL GetUserProfileDirectoryW(HANDLE token, LPWSTR buf, LPDWORD size)
     *size = n + 1;
     return TRUE;
 }
+
+/* group policy never changes */
+EXPORT BOOL RegisterGPNotification(HANDLE event, BOOL machine) { (void)event; (void)machine; return TRUE; }
+EXPORT BOOL UnregisterGPNotification(HANDLE event) { (void)event; return TRUE; }

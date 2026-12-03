@@ -639,6 +639,93 @@ ADV DWORD BuildSecurityDescriptorW(TRUSTEE_W *owner, TRUSTEE_W *group, ULONG nac
     return err;
 }
 
+/* a new ACL: the ACEs of old, then the entries (denies first) */
+ADV DWORD SetEntriesInAclW(ULONG n, EXPLICIT_ACCESS_W *entries, ACL *old, ACL **out)
+{
+    if (!out) return ERROR_INVALID_PARAMETER;
+    ACL *acl = LocalAlloc(0, SDDL_ACL_MAX);
+    if (!acl) return ERROR_NOT_ENOUGH_MEMORY;
+    InitializeAcl(acl, SDDL_ACL_MAX, 2);
+    BYTE sid[8 + 4 * 15];
+    DWORD err = ERROR_SUCCESS;
+    for (ULONG pass = 0; pass < 2 && !err; pass++)
+        for (ULONG i = 0; i < n && !err; i++) {
+            int mode = entries[i].grfAccessMode;
+            if (mode == REVOKE_ACCESS || (mode == DENY_ACCESS) != (pass == 0)) continue;
+            if (!trustee_sid(&entries[i].Trustee, sid)) { err = ERROR_NONE_MAPPED; break; }
+            if (!add_ace(acl, 2, mode == DENY_ACCESS ? 1 : 0, (BYTE)(entries[i].grfInheritance & 0x1F),
+                         entries[i].grfAccessPermissions, (SID *)sid))
+                err = ERROR_ALLOTTED_SPACE_EXCEEDED;
+        }
+    if (!err && old) {
+        BYTE *src = (BYTE *)(old + 1), *dst = acl_end(acl);
+        for (WORD i = 0; i < old->AceCount; i++) {
+            WORD sz = *(WORD *)(src + 2);
+            if ((DWORD)(dst - (BYTE *)acl) + sz > SDDL_ACL_MAX) { err = ERROR_ALLOTTED_SPACE_EXCEEDED; break; }
+            memcpy(dst, src, sz);
+            dst += sz; src += sz;
+            acl->AceCount++;
+        }
+    }
+    if (err) { LocalFree(acl); return err; }
+    acl->AclSize = (WORD)((BYTE *)acl_end(acl) - (BYTE *)acl);
+    *out = acl;
+    return ERROR_SUCCESS;
+}
+
+ADV BOOL GetSecurityDescriptorControl(void *sd, WORD *control, DWORD *rev)
+{
+    if (!sd || !control || !rev) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
+    *rev = ((BYTE *)sd)[0];
+    *control = *(WORD *)((BYTE *)sd + 2);
+    return TRUE;
+}
+
+ADV BOOL GetSecurityDescriptorSacl(void *sd, BOOL *present, ACL **sacl, BOOL *defaulted)
+{
+    WORD control;
+    SID *o, *g;
+    ACL *s, *d;
+    sd_parts(sd, &control, &o, &g, &s, &d);
+    *present = (control & SE_SACL_PRESENT) != 0;
+    *sacl = *present ? s : NULL;
+    *defaulted = (control & SE_SACL_DEFAULTED) != 0;
+    return TRUE;
+}
+
+/* mandatory label ACE (type 0x11) */
+ADV BOOL AddMandatoryAce(ACL *acl, DWORD rev, DWORD flags, DWORD policy, SID *label)
+{
+    return add_ace(acl, rev, 0x11, (BYTE)flags, policy, label);
+}
+
+ADV BOOL ConvertSidToStringSidW(SID *sid, LPWSTR *out)
+{
+    if (!sid || !out || !IsValidSid(sid)) { SetLastError(ERROR_INVALID_SID); return FALSE; }
+    WCHAR buf[8 + 16 * 11], *p = buf;
+    uint64_t auth = 0;
+    for (int i = 0; i < 6; i++) auth = auth << 8 | sid->IdentifierAuthority[i];
+    *p++ = 'S'; *p++ = '-'; *p++ = '1';
+    uint64_t vals[16];
+    int nv = 0;
+    vals[nv++] = auth;
+    for (int i = 0; i < sid->SubAuthorityCount; i++) vals[nv++] = sid->SubAuthority[i];
+    for (int i = 0; i < nv; i++) {
+        WCHAR d[24];
+        int k = 0;
+        uint64_t v = vals[i];
+        do { d[k++] = (WCHAR)('0' + v % 10); v /= 10; } while (v);
+        *p++ = '-';
+        while (k) *p++ = d[--k];
+    }
+    *p++ = 0;
+    WCHAR *r = LocalAlloc(0, (SIZE_T)(p - buf) * sizeof(WCHAR));
+    if (!r) { SetLastError(ERROR_NOT_ENOUGH_MEMORY); return FALSE; }
+    memcpy(r, buf, (SIZE_T)(p - buf) * sizeof(WCHAR));
+    *out = r;
+    return TRUE;
+}
+
 /* ---------------- ANSI wrappers ---------------- */
 
 __declspec(dllimport) int MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int);

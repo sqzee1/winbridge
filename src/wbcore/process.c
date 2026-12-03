@@ -6,6 +6,8 @@
  *   WB_STARTUP_FD  memfd: command line, current directory, environment
  *   WB_STATUS_FD   pipe: the child writes its full 32-bit exit code here
  *   WB_RESUME_FD   pipe: CREATE_SUSPENDED children wait for one byte
+ *   WB_CTL_FD      socket: the creator duplicates handles into and out of
+ *                  the child through it (inherit.c)
  * The child's std streams are its fds 0/1/2 (dup2'ed before exec).
  * A reaper thread per child collects the exit code and signals the
  * process (and its main thread) object.
@@ -30,6 +32,7 @@
 #include <poll.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -38,7 +41,7 @@
 #define STARTUP_MAGIC 0x54535742u   /* "WBST" */
 
 wb_startup_info *wb_startup;
-static int status_fd = -1, resume_fd = -1;
+static int status_fd = -1, resume_fd = -1, ctl_fd = -1;
 
 /* ------------------------------------------------------------------ */
 /* child side                                                          */
@@ -56,6 +59,8 @@ int wb_child_init(void)
     int sfd = env_fd("WB_STARTUP_FD");
     status_fd = env_fd("WB_STATUS_FD");
     resume_fd = env_fd("WB_RESUME_FD");
+    ctl_fd = env_fd("WB_CTL_FD");
+    if (ctl_fd >= 0) fcntl(ctl_fd, F_SETFD, FD_CLOEXEC);
     if (status_fd >= 0) fcntl(status_fd, F_SETFD, FD_CLOEXEC);
     if (resume_fd >= 0) fcntl(resume_fd, F_SETFD, FD_CLOEXEC);
     if (sfd < 0) return 0;
@@ -81,6 +86,14 @@ int wb_child_init(void)
     close(sfd);
     wb_startup = &info;
     return 0;
+}
+
+/* the control socket from the creator, once (-1: none) */
+int wb_child_take_ctl_fd(void)
+{
+    int fd = ctl_fd;
+    ctl_fd = -1;
+    return fd;
 }
 
 void wb_child_wait_resume(void)
@@ -214,6 +227,8 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
         wb_inherit_free(&inh);
         return wb_errno_to_status(errno);
     }
+    int ctl[2] = { -1, -1 };                          /* handle duplication into and out of the child */
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ctl) < 0) ctl[0] = ctl[1] = -1;
     int std_fd[3] = { handle_fd(pp->StdInput, 0), handle_fd(pp->StdOutput, 1), handle_fd(pp->StdError, 2) };
 
     /* argv / envp prepared before fork (only async-signal-safe calls after it) */
@@ -225,17 +240,19 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     extern char **environ;
     size_t ne = 0;
     while (environ[ne]) ne++;
-    char **envp = calloc(ne + 4, sizeof *envp);
-    char e1[32], e2[32], e3[32];
+    char **envp = calloc(ne + 5, sizeof *envp);
+    char e1[32], e2[32], e3[32], e4[32];
     size_t k = 0;
     for (size_t i = 0; i < ne; i++)
-        if (strncmp(environ[i], "WB_STARTUP_FD=", 14) && strncmp(environ[i], "WB_STATUS_FD=", 13) && strncmp(environ[i], "WB_RESUME_FD=", 13))
+        if (strncmp(environ[i], "WB_STARTUP_FD=", 14) && strncmp(environ[i], "WB_STATUS_FD=", 13) &&
+            strncmp(environ[i], "WB_RESUME_FD=", 13) && strncmp(environ[i], "WB_CTL_FD=", 10))
             envp[k++] = environ[i];
     snprintf(e1, sizeof e1, "WB_STARTUP_FD=%d", 100);
     snprintf(e2, sizeof e2, "WB_STATUS_FD=%d", 101);
     envp[k++] = e1;
     envp[k++] = e2;
     if (suspended) { snprintf(e3, sizeof e3, "WB_RESUME_FD=%d", 102); envp[k++] = e3; }
+    if (ctl[1] >= 0) { snprintf(e4, sizeof e4, "WB_CTL_FD=%d", 99); envp[k++] = e4; }
     envp[k] = NULL;
 
     pid_t pid = fork();
@@ -245,6 +262,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
         dup2(mfd, 100);
         dup2(status_pipe[1], 101);
         if (suspended) dup2(resume_pipe[0], 102);
+        if (ctl[1] >= 0) dup2(ctl[1], 99);
         dup2(s0, 0); dup2(s1, 1); dup2(s2, 2);         /* dup2 clears close-on-exec */
         for (size_t i = 0; i < inh.nfds; i++) fcntl(inh.fds[i], F_SETFD, 0);   /* inherited handles (>= 103) */
         execve(self, argv, envp);
@@ -252,6 +270,15 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     }
     free(envp);
     close(mfd);
+    if (pid > 0 && getenv("WB_DEBUG")) {                 /* which child is which pid */
+        char line[200];
+        size_t n = 0;
+        const UNICODE_STRING *cl = &pp->CommandLine;
+        for (size_t i = 0; cl->Buffer && i < cl->Length / 2 && n + 1 < sizeof line; i++)
+            line[n++] = cl->Buffer[i] < 0x80 ? (char)cl->Buffer[i] : '?';
+        line[n] = 0;
+        fprintf(stderr, "winbridge: process %d: %s\n", (int)pid, line);
+    }
     /* A child holding a handle to us may read our memory (ReadProcessMemory:
      * crash handlers write minidumps of their parent). Yama's ptrace_scope 1
      * only lets ancestors do that, so name this child as our ptracer. One
@@ -260,9 +287,11 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     wb_inherit_free(&inh);
     close(status_pipe[1]);
     if (suspended) close(resume_pipe[0]);
+    if (ctl[1] >= 0) close(ctl[1]);
     if (pid < 0) {
         close(status_pipe[0]);
         if (suspended) close(resume_pipe[1]);
+        if (ctl[0] >= 0) close(ctl[0]);
         return wb_errno_to_status(errno);
     }
 
@@ -272,6 +301,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
     p->u.process.pid = pid;
     p->u.process.status_fd = status_pipe[0];
     p->u.process.resume_fd = suspended ? resume_pipe[1] : -1;
+    p->u.process.ctl_fd = ctl[0];
     t->u.thread.remote = p;
     wb_obj_ref(p);                                    /* the thread object keeps the process */
     t->u.thread.tid = (uint32_t)pid;
@@ -327,7 +357,7 @@ static wb_object *self_process(void)
     if (!self && (self = wb_obj_new(WB_OBJ_PROCESS))) {
         self->u.process.pid = getpid();
         self->u.process.self = 1;
-        self->u.process.status_fd = self->u.process.resume_fd = -1;
+        self->u.process.status_fd = self->u.process.resume_fd = self->u.process.ctl_fd = -1;
     }
     if (self) wb_obj_ref(self);
     pthread_mutex_unlock(&m);
@@ -359,6 +389,7 @@ wb_object *wb_process_from_pid(int pid)
     if (!p) return NULL;
     p->u.process.pid = pid;
     p->u.process.resume_fd = -1;
+    p->u.process.ctl_fd = -1;
     p->u.process.status_fd = (int)syscall(SYS_pidfd_open, pid, 0);
     if (p->u.process.status_fd < 0) { p->u.process.exited = 1; return p; }   /* already gone */
     fcntl(p->u.process.status_fd, F_SETFD, FD_CLOEXEC);
@@ -442,7 +473,15 @@ NTSTATUS wb_NtQueryInformationProcess(HANDLE ProcessHandle, ULONG ProcessInforma
         int64_t t[4];
         st = process_times(p->u.process.pid, t);
         wb_obj_release(p);
-        if (!NT_SUCCESS(st)) return st;
+        if (!NT_SUCCESS(st)) {
+            /* reaped: /proc has nothing left, but Windows still answers for
+             * the handle of an exited process (Chromium CHECKs it) */
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            memset(t, 0, sizeof t);
+            t[1] = 116444736000000000LL + (int64_t)ts.tv_sec * 10000000 + ts.tv_nsec / 100;
+            t[0] = t[1];
+        }
         memcpy(ProcessInformation, t, sizeof t);
         if (ReturnLength) *ReturnLength = sizeof t;
         return STATUS_SUCCESS;
@@ -508,22 +547,66 @@ NTSTATUS wb_NtWbCreatePipe(PHANDLE ReadHandle, PHANDLE WriteHandle, ULONG Flags)
 NTSTATUS wb_NtDuplicateObject(HANDLE SourceProcessHandle, HANDLE SourceHandle, HANDLE TargetProcessHandle,
                               PHANDLE TargetHandle, ACCESS_MASK DesiredAccess, ULONG HandleAttributes, ULONG Options)
 {
-    (void)DesiredAccess;
-    if (SourceProcessHandle != NtCurrentProcess() || (TargetHandle && TargetProcessHandle != NtCurrentProcess()))
-        return STATUS_NOT_IMPLEMENTED;               /* across processes: wbserver */
     NTSTATUS st;
-    wb_object *o = SourceHandle == NtCurrentProcess() ? self_process() : wb_handle_ref(SourceHandle, 0, &st);
-    if (!o) return SourceHandle == NtCurrentProcess() ? STATUS_NO_MEMORY : st;
+    int close_src = (Options & DUPLICATE_CLOSE_SOURCE) != 0;
+    uint32_t src_flags = 0;
+    uint32_t hflags = (HandleAttributes & OBJ_INHERIT) ? WB_HANDLE_INHERIT : 0;
+
+    /* the processes: NULL for the current one, else a referenced remote process */
+    wb_object *sp = NULL, *tp = NULL;
+    if (SourceProcessHandle != NtCurrentProcess()) {
+        if (!(sp = wb_process_ref(SourceProcessHandle, &st))) return st;
+        if (sp->u.process.self) { wb_obj_release(sp); sp = NULL; }
+    }
+    if (TargetHandle && TargetProcessHandle != NtCurrentProcess()) {
+        if (!(tp = wb_process_ref(TargetProcessHandle, &st))) { if (sp) wb_obj_release(sp); return st; }
+        if (tp->u.process.self) { wb_obj_release(tp); tp = NULL; }
+    }
+
+    /* the object */
+    wb_object *o = NULL;
+    if (sp) {
+        if (!TargetHandle) {                         /* only closing it over there */
+            st = close_src ? wb_remote_close(sp, SourceHandle) : STATUS_SUCCESS;
+            wb_obj_release(sp);
+            return st;
+        }
+        st = wb_remote_get(sp, SourceHandle, close_src, &o, &src_flags);
+        wb_obj_release(sp);
+        if (!NT_SUCCESS(st)) { if (tp) wb_obj_release(tp); return st; }
+        close_src = 0;                               /* done over there */
+    } else {
+        o = SourceHandle == NtCurrentProcess() ? self_process() : wb_handle_ref(SourceHandle, 0, &st);
+        if (!o) { if (tp) wb_obj_release(tp); return SourceHandle == NtCurrentProcess() ? STATUS_NO_MEMORY : st; }
+        if (SourceHandle != NtCurrentProcess()) wb_handle_get_flags(SourceHandle, (ULONG *)&src_flags);
+    }
+
+    /* sections keep whether the handle may map for writing: Chromium checks
+     * read-only shared memory by asking for FILE_MAP_WRITE and expecting a refusal */
     st = STATUS_SUCCESS;
-    if (TargetHandle) {
-        HANDLE h;
-        st = wb_handle_alloc(o, &h);
-        if (NT_SUCCESS(st) && (HandleAttributes & OBJ_INHERIT)) wb_handle_set_flags(h, WB_HANDLE_INHERIT, WB_HANDLE_INHERIT);
+    if (o->type == WB_OBJ_SECTION) {
+        if (Options & DUPLICATE_SAME_ACCESS) {
+            hflags |= src_flags & WB_HANDLE_NOWRITE;
+        } else {
+            int wants_write = (DesiredAccess & (0x0002u /* SECTION_MAP_WRITE */ | 0x40000000u /* GENERIC_WRITE */ |
+                                                0x10000000u /* GENERIC_ALL */ | 0x02000000u /* MAXIMUM_ALLOWED */)) != 0;
+            if (wants_write && (src_flags & WB_HANDLE_NOWRITE) && !(DesiredAccess & 0x02000000u)) st = STATUS_ACCESS_DENIED;
+            if (!wants_write || (src_flags & WB_HANDLE_NOWRITE)) hflags |= WB_HANDLE_NOWRITE;
+        }
+    }
+    if (NT_SUCCESS(st) && TargetHandle) {
+        HANDLE h = NULL;
+        if (tp) {
+            st = wb_remote_put(tp, o, hflags, &h);
+        } else {
+            st = wb_handle_alloc(o, &h);
+            if (NT_SUCCESS(st) && hflags) wb_handle_set_flags(h, WB_HANDLE_INHERIT | WB_HANDLE_NOWRITE, hflags);
+        }
         if (NT_SUCCESS(st)) *TargetHandle = h;
     }
+    if (tp) wb_obj_release(tp);
     wb_obj_release(o);
-    if (NT_SUCCESS(st) && (Options & DUPLICATE_CLOSE_SOURCE) && SourceHandle != NtCurrentProcess() &&
-        SourceHandle != NtCurrentThread())
+    if (NT_SUCCESS(st) && close_src && SourceHandle != NtCurrentProcess() && SourceHandle != NtCurrentThread())
         wb_NtClose(SourceHandle);
     return st;
 }

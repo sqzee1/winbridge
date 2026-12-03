@@ -97,3 +97,12 @@ EXPORT LONG CallNtPowerInformation(int level, void *in, ULONG in_len, void *out,
         return (LONG)STATUS_NOT_IMPLEMENTED;
     }
 }
+
+/* suspend/resume never happens: registration succeeds, nothing is delivered */
+EXPORT DWORD PowerRegisterSuspendResumeNotification(DWORD flags, HANDLE recipient, HANDLE *reg)
+{
+    (void)flags; (void)recipient;
+    if (reg) *reg = (HANDLE)1;
+    return 0;
+}
+EXPORT DWORD PowerUnregisterSuspendResumeNotification(HANDLE reg) { (void)reg; return 0; }

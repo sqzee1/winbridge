@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "gdi.h"
+#include "wb/guiinfo.h"   /* WB_HWND_DESKTOP */
 
 #define MAX_OBJECTS 65535
 
@@ -662,10 +663,13 @@ HDC WbGdiGetDC(HWND hwnd, const RECT *paint)
     return gdi_alloc(o);
 }
 
+/* WindowFromDC: the screen DC (GetDC(NULL)) belongs to the desktop window;
+ * ANGLE takes a native display for valid only when this is not NULL */
 HWND WbGdiDCWindow(HDC hdc)
 {
     gdiobj *o = gdi_get(hdc, OBJ_DC);
-    return o && !o->u.dc.memory ? o->u.dc.hwnd : NULL;
+    if (!o || o->u.dc.memory) return NULL;
+    return o->u.dc.hwnd ? o->u.dc.hwnd : (HWND)(uintptr_t)WB_HWND_DESKTOP;
 }
 
 int WbGdiReleaseDC(HDC hdc)

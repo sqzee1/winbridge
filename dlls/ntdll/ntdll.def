@@ -135,3 +135,8 @@ EXPORTS
     strcmp
     strlen
     wcslen
+    RtlAddGrowableFunctionTable
+    RtlGrowFunctionTable
+    RtlDeleteGrowableFunctionTable
+    WbReportException
+    WbReportExit

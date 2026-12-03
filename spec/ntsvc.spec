@@ -172,3 +172,4 @@
 141 impl  NtIsProcessInJob(HANDLE ProcessHandle, HANDLE JobHandle)
 142 impl  NtQueryInformationJobObject(HANDLE JobHandle, ULONG JobInformationClass, PVOID JobInformation, ULONG JobInformationLength, PULONG ReturnLength)
 143 impl  NtSetInformationJobObject(HANDLE JobHandle, ULONG JobInformationClass, PVOID JobInformation, ULONG JobInformationLength)
+144 impl  NtQuerySection(HANDLE SectionHandle, ULONG SectionInformationClass, PVOID SectionInformation, SIZE_T SectionInformationLength, PSIZE_T ResultLength)

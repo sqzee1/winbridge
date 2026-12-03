@@ -16,3 +16,4 @@ EXPORTS
     PathCombineW
     AssocQueryStringW
     AssocQueryStringA
+    PathMatchSpecW

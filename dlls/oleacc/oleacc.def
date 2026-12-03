@@ -1,0 +1,9 @@
+; oleacc.dll exports (WinBridge phase 10)
+LIBRARY oleacc.dll
+EXPORTS
+    AccessibleChildren
+    AccessibleObjectFromWindow
+    CreateStdAccessibleObject
+    LresultFromObject
+    ObjectFromLresult
+    WindowFromAccessibleObject

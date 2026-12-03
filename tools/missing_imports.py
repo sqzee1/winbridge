@@ -122,10 +122,36 @@ def load_defs(root):
 
 
 def apiset(dll):
-    if dll.startswith("api-ms-win-crt-"):
-        return "ucrtbase.dll"
-    if dll.startswith("api-ms-win-core-winrt-"):
-        return "combase.dll"
+    # same table as normalize() in dlls/ntdll/ldr.c
+    for prefix, target in (
+        ("api-ms-win-crt-", "ucrtbase.dll"),
+        ("kernelbase.dll", "kernel32.dll"),
+        ("api-ms-win-core-winrt-", "combase.dll"),
+        ("api-ms-win-downlevel-shell32-", "shell32.dll"),
+        ("api-ms-win-downlevel-user32-", "user32.dll"),
+        ("api-ms-win-downlevel-advapi32-", "advapi32.dll"),
+        ("api-ms-win-downlevel-ole32-", "ole32.dll"),
+        ("api-ms-win-downlevel-shlwapi-", "shlwapi.dll"),
+        ("api-ms-win-downlevel-version-", "version.dll"),
+        ("api-ms-win-core-com-", "combase.dll"),
+        ("api-ms-win-core-registry-", "advapi32.dll"),
+        ("api-ms-win-core-version-", "version.dll"),
+        ("api-ms-win-core-shlwapi-", "shlwapi.dll"),
+        ("api-ms-win-core-string-l2-", "user32.dll"),
+        ("api-ms-win-shcore-obsolete-", "shell32.dll"),
+        ("api-ms-win-shcore-", "shcore.dll"),
+        ("api-ms-win-shell-", "shell32.dll"),
+        ("api-ms-win-power-", "powrprof.dll"),
+        ("api-ms-win-service-", "advapi32.dll"),
+        ("api-ms-win-security-", "advapi32.dll"),
+        ("api-ms-win-eventing-", "advapi32.dll"),
+        ("api-ms-win-ntuser-", "user32.dll"),
+        ("api-ms-win-rtcore-ntuser-", "user32.dll"),
+        ("ext-ms-win-ntuser-", "user32.dll"),
+        ("ext-ms-win-uiacore-", "uiautomationcore.dll"),
+    ):
+        if dll.startswith(prefix):
+            return target
     if dll.startswith(("api-ms-win-", "ext-ms-win-")):
         return "kernel32.dll"
     return dll

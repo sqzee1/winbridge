@@ -922,10 +922,14 @@ static HRESULT __stdcall co_GetFontFamily(fcoll *c, UINT32 i, void **out)
     if (i >= c->nfams) return E_INVALIDARG;
     return family_new(c, i, out);
 }
+static UINT32 system_alias(fcoll *c, const WCHAR *name);
+
 static HRESULT __stdcall co_FindFamilyName(fcoll *c, const WCHAR *name, UINT32 *idx, BOOL *exists)
 {
     for (UINT32 k = 0; name && k < c->nfams; k++)
         if (wieq(c->fams[k].name, name)) { *idx = k; *exists = TRUE; return S_OK; }
+    UINT32 k = name ? system_alias(c, name) : 0xFFFFFFFF;
+    if (k != 0xFFFFFFFF) { *idx = k; *exists = TRUE; return S_OK; }
     *idx = 0xFFFFFFFF;
     *exists = FALSE;
     return S_OK;
@@ -1226,6 +1230,41 @@ static UINT32 find_rec(fcoll *c, const char *upath, UINT32 index)
     unix_to_dos(upath, path, 300);
     for (UINT32 i = 0; i < c->nfonts; i++)
         if (c->fonts[i].index == index && wieq(c->fonts[i].path, path)) return i;
+    return 0xFFFFFFFF;
+}
+
+/* The core Windows families exist in the system collection under their own
+ * names, as the host family fontconfig substitutes for them. Programs take
+ * them for granted: Skia's default typeface is the NONCLIENTMETRICS message
+ * font ("Segoe UI"), and Chromium recurses without end when it is missing. */
+static UINT32 system_alias(fcoll *c, const WCHAR *name)
+{
+    static const char *const core[] = {
+        "Segoe UI", "Segoe UI Variable", "Segoe UI Emoji", "Segoe UI Symbol", "Tahoma", "Arial",
+        "Microsoft Sans Serif", "MS Shell Dlg", "MS Shell Dlg 2", "Times New Roman", "Courier New",
+        "Consolas", "Lucida Console", "Calibri", "Verdana", "Georgia", "Trebuchet MS", "Cambria",
+        "Cascadia Code", "Cascadia Mono",
+    };
+    if (c != system_coll) return 0xFFFFFFFF;
+    char a[64];
+    if (!WideCharToMultiByte(65001, 0, name, -1, a, sizeof a, NULL, NULL)) return 0xFFFFFFFF;
+    int known = 0;
+    for (unsigned i = 0; i < sizeof core / sizeof *core && !known; i++) {
+        const char *x = core[i], *y = a;
+        while (*x && *y && (*x | 0x20) == (*y | 0x20)) x++, y++;
+        known = !*x && !*y;
+    }
+    if (!known) return 0xFFFFFFFF;
+    wb_dw_fallback fb;
+    memset(&fb, 0, sizeof fb);
+    fb.codepoint = 'A';
+    fb.weight = 400;
+    memcpy(fb.family, a, sizeof fb.family - 1 < sizeof a ? sizeof fb.family - 1 : sizeof a);
+    if (unix_call(WB_DW_FALLBACK, &fb)) return 0xFFFFFFFF;
+    UINT32 fi = find_rec(c, fb.path, fb.index);
+    if (fi == 0xFFFFFFFF) return 0xFFFFFFFF;
+    for (UINT32 k = 0; k < c->nfams; k++)
+        if (wieq(c->fams[k].name, c->fonts[fi].family)) return k;
     return 0xFFFFFFFF;
 }
 

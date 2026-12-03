@@ -190,9 +190,13 @@ $(BUILD)/pe/kernel32/%.o: dlls/kernel32/%.c $(GEN)/.stamp
 	@mkdir -p $(dir $@)
 	$(MINGW) $(PE_CFLAGS) -MMD -MP -c -o $@ $<
 
-$(KERNEL32): $(K32_OBJS) dlls/kernel32/kernel32.def $(LIB)/libntdll.a
+$(BUILD)/pe/kernel32/version_rc.o: dlls/kernel32/version.rc
 	@mkdir -p $(dir $@)
-	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libkernel32.a -o $@ $(K32_OBJS) dlls/kernel32/kernel32.def $(LIB)/libntdll.a
+	x86_64-w64-mingw32-windres -o $@ $<
+
+$(KERNEL32): $(K32_OBJS) $(BUILD)/pe/kernel32/version_rc.o dlls/kernel32/kernel32.def $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libkernel32.a -o $@ $(K32_OBJS) $(BUILD)/pe/kernel32/version_rc.o dlls/kernel32/kernel32.def $(LIB)/libntdll.a
 $(LIB)/libkernel32.a: $(KERNEL32)
 
 # ---- msvcrt.dll
@@ -264,6 +268,7 @@ SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32 cfgmgr32 dwrite
 SIMPLE_DLLS += combase rpcrt4
 SIMPLE_DLLS += mmdevapi msacm32 msdmo mfplat evr
 SIMPLE_DLLS += powrprof shlwapi dbghelp gdiplus comctl32 winhttp
+SIMPLE_DLLS += oleacc uiautomationcore
 # Direct3D: DXVK when its source is there (phase 8b), else the placeholders that fail
 DXVK_SRC   ?= third_party/dxvk
 ifeq ($(wildcard $(DXVK_SRC)/meson.build),)

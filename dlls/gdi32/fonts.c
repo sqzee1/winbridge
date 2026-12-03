@@ -372,3 +372,9 @@ GDI BOOL SwapBuffers(HDC hdc)
     BOOL (*f)(HDC) = wgl_proc("wglSwapBuffers");
     return f ? f(hdc) : FALSE;
 }
+
+GDI int EnumFontFamiliesExA(HDC hdc, void *lf, void *proc, LPARAM lparam, DWORD flags)
+{
+    (void)hdc; (void)lf; (void)proc; (void)lparam; (void)flags;
+    return 1;                                   /* nothing enumerated through the ANSI entry */
+}

@@ -86,12 +86,14 @@ static int fold_a(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 
 K32 int lstrcmpA(LPCSTR a, LPCSTR b)
 {
+    if (!a || !b) return a == b ? 0 : a ? 1 : -1;          /* NULL sorts first */
     while (*a && *a == *b) { a++; b++; }
     return (uint8_t)*a < (uint8_t)*b ? -1 : (uint8_t)*a > (uint8_t)*b;
 }
 
 K32 int lstrcmpiA(LPCSTR a, LPCSTR b)
 {
+    if (!a || !b) return a == b ? 0 : a ? 1 : -1;          /* NULL sorts first */
     while (*a && fold_a((uint8_t)*a) == fold_a((uint8_t)*b)) { a++; b++; }
     int x = fold_a((uint8_t)*a), y = fold_a((uint8_t)*b);
     return x < y ? -1 : x > y;
@@ -99,12 +101,14 @@ K32 int lstrcmpiA(LPCSTR a, LPCSTR b)
 
 K32 int lstrcmpW(LPCWSTR a, LPCWSTR b)
 {
+    if (!a || !b) return a == b ? 0 : a ? 1 : -1;          /* NULL sorts first */
     while (*a && *a == *b) { a++; b++; }
     return *a < *b ? -1 : *a > *b;
 }
 
 K32 int lstrcmpiW(LPCWSTR a, LPCWSTR b)
 {
+    if (!a || !b) return a == b ? 0 : a ? 1 : -1;          /* NULL sorts first */
     while (*a && fold_a(*a) == fold_a(*b)) { a++; b++; }
     int x = fold_a(*a), y = fold_a(*b);
     return x < y ? -1 : x > y;

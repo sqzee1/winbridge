@@ -2,3 +2,5 @@
 LIBRARY userenv.dll
 EXPORTS
     GetUserProfileDirectoryW
+    RegisterGPNotification
+    UnregisterGPNotification

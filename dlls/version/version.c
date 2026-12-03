@@ -112,11 +112,37 @@ static const BYTE *find_version(const BYTE *file, SIZE_T size, DWORD *len)
     return sbase + (data_rva - base_rva);
 }
 
+IMPORT HMODULE GetModuleHandleW(LPCWSTR);
+IMPORT DWORD   GetModuleFileNameW(HMODULE, LPWSTR, DWORD);
+
+/* A bare name is searched like LoadLibraryEx(LOAD_LIBRARY_AS_DATAFILE)
+ * does: a module already loaded under that name, then system32, then
+ * the name as given (current directory). */
+static BYTE *read_named(LPCWSTR name, SIZE_T *size)
+{
+    int bare = 1;
+    for (LPCWSTR p = name; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') bare = 0;
+    if (bare) {
+        WCHAR path[300];
+        HMODULE m = GetModuleHandleW(name);
+        DWORD n = m ? GetModuleFileNameW(m, path, 300) : 0;
+        BYTE *f;
+        if (n && n < 300 && (f = read_file(path, size))) return f;
+        static const WCHAR sys[] = u"C:\\windows\\system32\\";
+        SIZE_T k = 0, j = 0;
+        for (; sys[k]; k++) path[k] = sys[k];
+        for (; name[j] && k + 1 < 300; j++, k++) path[k] = name[j];
+        path[k] = 0;
+        if (!name[j] && (f = read_file(path, size))) return f;
+    }
+    return read_file(name, size);
+}
+
 static const BYTE *load_version(LPCWSTR name, BYTE **file, DWORD *len)
 {
     SIZE_T size;
     if (!name) { SetLastError(ERROR_INVALID_PARAMETER); return NULL; }
-    if (!(*file = read_file(name, &size))) return NULL;
+    if (!(*file = read_named(name, &size))) return NULL;
     const BYTE *v = find_version(*file, size, len);
     if (!v) {
         heap_free(*file);

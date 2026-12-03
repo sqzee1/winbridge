@@ -318,8 +318,11 @@ NTSTATUS wb_NtTerminateThread(HANDLE ThreadHandle, NTSTATUS ExitStatus)
 
 NTSTATUS wb_NtTerminateProcess(HANDLE ProcessHandle, NTSTATUS ExitStatus)
 {
-    if (ProcessHandle == NtCurrentProcess())
+    if (ProcessHandle == NtCurrentProcess()) {
+        if (ExitStatus && getenv("WB_DEBUG"))
+            fprintf(stderr, "winbridge: process %d exits with %#x\n", (int)getpid(), (unsigned)ExitStatus);
         wb_process_exit(ExitStatus);
+    }
     if (ProcessHandle == NULL) {               /* all threads but me (ExitProcess, before DLL detach) */
         wb_terminate_other_threads(ExitStatus);
         return STATUS_SUCCESS;

@@ -131,19 +131,13 @@ static uintptr_t reserve(uintptr_t base, size_t size)
     return aligned;
 }
 
-/* commit [addr, addr+len) inside r; already-committed pages are left as they are */
+/* commit [addr, addr+len) inside r */
 static NTSTATUS commit_range(region *r, uintptr_t addr, size_t len, ULONG win_prot, int posix)
 {
-    size_t first = (addr - r->base) / PAGE, n = len / PAGE;
-    for (size_t i = 0; i < n;) {
-        if (r->state[first + i] == PG_COMMITTED) { i++; continue; }
-        size_t j = i;
-        while (j < n && r->state[first + j] != PG_COMMITTED) j++;
-        uintptr_t a = r->base + (first + i) * PAGE;
-        if (mprotect((void *)a, (j - i) * PAGE, posix) != 0) return wb_errno_to_status(errno);
-        mark(r, a, (j - i) * PAGE, PG_COMMITTED, win_prot);
-        i = j;
-    }
+    /* like Windows, committing pages that are already committed keeps their
+     * contents but gives them the new protection */
+    if (mprotect((void *)addr, len, posix) != 0) return wb_errno_to_status(errno);
+    mark(r, addr, len, PG_COMMITTED, win_prot);
     return STATUS_SUCCESS;
 }
 

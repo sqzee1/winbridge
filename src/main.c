@@ -72,6 +72,7 @@ int main(int argc, char **argv)
         return 1;
     }
     wb_child_install_handles();                   /* handles inherited from the creator, at their values */
+    wb_child_start_control(wb_child_take_ctl_fd());   /* DuplicateHandle from the creator */
     if (wb_kuser_init() < 0) {
         fprintf(stderr, "winbridge: cannot map KUSER_SHARED_DATA at 0x7ffe0000\n");
         return 1;

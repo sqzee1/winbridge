@@ -232,3 +232,44 @@ NTSTATUS wb_NtUnmapViewOfSection(HANDLE ProcessHandle, PVOID BaseAddress)
     if (ProcessHandle != NtCurrentProcess()) return STATUS_NOT_IMPLEMENTED;
     return wb_vm_unmap_view(BaseAddress);
 }
+
+#define STATUS_SECTION_NOT_IMAGE  ((NTSTATUS)0xC0000049)
+#define STATUS_INVALID_INFO_CLASS ((NTSTATUS)0xC0000003)
+
+NTSTATUS wb_NtQuerySection(HANDLE SectionHandle, ULONG SectionInformationClass, PVOID SectionInformation,
+                           SIZE_T SectionInformationLength, PSIZE_T ResultLength)
+{
+    if (!SectionInformation) return STATUS_ACCESS_VIOLATION;
+    NTSTATUS st;
+    wb_object *sec = wb_handle_ref(SectionHandle, WB_OBJ_SECTION, &st);
+    if (!sec) return st;
+    int image = sec->u.section.file != NULL && sec->u.section.fd < 0;
+    SIZE_T need;
+    switch (SectionInformationClass) {
+    case 0: {                                       /* SectionBasicInformation */
+        need = 24;
+        if (SectionInformationLength < need) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        uint8_t *p = SectionInformation;
+        memset(p, 0, need);
+        *(ULONG *)(p + 8) = image ? 0x01800000u : 0x08000000u;   /* SEC_IMAGE|SEC_FILE or SEC_COMMIT */
+        *(int64_t *)(p + 16) = image ? (int64_t)lseek(sec->u.section.file->u.file.fd, 0, SEEK_END)
+                                     : sec->u.section.size;
+        st = STATUS_SUCCESS;
+        break;
+    }
+    case 1:                                         /* SectionImageInformation */
+        need = 64;
+        if (!image) { st = STATUS_SECTION_NOT_IMAGE; break; }
+        if (SectionInformationLength < need) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        memset(SectionInformation, 0, need);
+        st = STATUS_SUCCESS;
+        break;
+    default:
+        need = 0;
+        st = STATUS_INVALID_INFO_CLASS;
+        break;
+    }
+    wb_obj_release(sec);
+    if (ResultLength && NT_SUCCESS(st)) *ResultLength = need;
+    return st;
+}

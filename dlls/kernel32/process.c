@@ -20,8 +20,11 @@ K32 __attribute__((noreturn)) void ExitProcess(UINT code)
     RtlExitUserProcess((NTSTATUS)code);
 }
 
+__declspec(dllimport) void WbReportExit(const char *how, NTSTATUS status);
+
 K32 BOOL TerminateProcess(HANDLE process, UINT code)
 {
+    if (process == NtCurrentProcess()) WbReportExit("TerminateProcess", (NTSTATUS)code);
     NTSTATUS st = NtTerminateProcess(process, (NTSTATUS)code);
     return NT_SUCCESS(st) ? TRUE : k32_fail(st);
 }

@@ -190,3 +190,20 @@ SwapBuffers
     D3DKMTQueryResourceInfo
     D3DKMTQueryResourceInfoFromNtHandle
     D3DKMTShareObjects
+    CreateEnhMetaFileW
+    CloseEnhMetaFile
+    DeleteEnhMetaFile
+    EnumEnhMetaFile
+    GetEnhMetaFileBits
+    GetEnhMetaFileHeader
+    PlayEnhMetaFile
+    PlayEnhMetaFileRecord
+    SetEnhMetaFileBits
+    GdiComment
+    CancelDC
+    GetICMProfileW
+    SetArcDirection
+    SetMiterLimit
+    SetBrushOrgEx
+    GdiAlphaBlend
+    EnumFontFamiliesExA

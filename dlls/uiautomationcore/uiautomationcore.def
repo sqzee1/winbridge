@@ -1,0 +1,14 @@
+; uiautomationcore.dll exports (WinBridge phase 10)
+LIBRARY uiautomationcore.dll
+EXPORTS
+    UiaClientsAreListening
+    UiaDisconnectAllProviders
+    UiaDisconnectProvider
+    UiaGetReservedMixedAttributeValue
+    UiaGetReservedNotSupportedValue
+    UiaHostProviderFromHwnd
+    UiaRaiseAutomationEvent
+    UiaRaiseAutomationPropertyChangedEvent
+    UiaRaiseNotificationEvent
+    UiaRaiseStructureChangedEvent
+    UiaReturnRawElementProvider
