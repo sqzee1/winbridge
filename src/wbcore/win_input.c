@@ -7,6 +7,7 @@
  */
 #define _GNU_SOURCE
 #include "win_private.h"
+#include "wb/keymap.h"
 
 static void h_configure(uint32_t hwnd, int width, int height, int flags)
 {
@@ -333,9 +334,9 @@ int wb_debug_click(uint32_t hwnd, int x, int y)
  * with their character, so TranslateMessage gives the WM_CHAR. */
 static void debug_key(uint32_t hwnd, uint32_t vk, uint32_t ch)
 {
-    h_key(hwnd, vk, 0, 1, 0, ch, 0);
+    h_key(hwnd, vk, wb_vk_to_scan(vk), 1, 0, ch, 0);
     usleep(20000);
-    h_key(hwnd, vk, 0, 0, 0, 0, 0);
+    h_key(hwnd, vk, wb_vk_to_scan(vk), 0, 0, 0, 0);
     usleep(20000);
 }
 
@@ -389,9 +390,9 @@ int wb_debug_type(uint32_t hwnd, const char *s)
                     ch = mod == VK_CONTROL ? (uint32_t)((key[0] | 0x20) - 'a' + 1) : (unsigned char)key[0];
                 }
                 if (!vk) continue;
-                if (mod) h_key(hwnd, mod, 0, 1, 0, 0, 0);
+                if (mod) h_key(hwnd, mod, wb_vk_to_scan(mod), 1, 0, 0, 0);
                 debug_key(hwnd, vk, ch);
-                if (mod) h_key(hwnd, mod, 0, 0, 0, 0, 0);
+                if (mod) h_key(hwnd, mod, wb_vk_to_scan(mod), 0, 0, 0, 0);
                 continue;
             }
         }
@@ -403,9 +404,9 @@ int wb_debug_type(uint32_t hwnd, const char *s)
         if (c == '\n') { debug_key(hwnd, 0x0D, 13); continue; }
         int sh;
         uint32_t vk = us_vk(c, &sh);
-        if (sh) h_key(hwnd, VK_SHIFT, 0, 1, 0, 0, 0);
+        if (sh) h_key(hwnd, VK_SHIFT, 0x2A, 1, 0, 0, 0);
         debug_key(hwnd, vk, c);
-        if (sh) h_key(hwnd, VK_SHIFT, 0, 0, 0, 0, 0);
+        if (sh) h_key(hwnd, VK_SHIFT, 0x2A, 0, 0, 0, 0);
     }
     return 1;
 }

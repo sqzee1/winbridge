@@ -3,6 +3,7 @@
  * window procedure, focus/activation/capture and keyboard state.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
+#include "wb/keymap.h"
 #include "user32.h"
 
 #define STATUS_TIMEOUT_ ((NTSTATUS)0x00000102)
@@ -652,7 +653,27 @@ USER BOOL GetKeyboardState(BYTE *keys)
 
 USER UINT MapVirtualKeyW(UINT code, UINT type)
 {
-    if (type == 2) {                                 /* MAPVK_VK_TO_CHAR */
+    switch (type) {
+    case 0:                                          /* MAPVK_VK_TO_VSC */
+    case 4: {                                        /* MAPVK_VK_TO_VSC_EX: E0 prefix in the high byte */
+        if (type == 0 && (code == 0xA0 || code == 0xA1)) code = 0x10;    /* L/R keys map as the generic one */
+        if (type == 0 && (code == 0xA2 || code == 0xA3)) code = 0x11;
+        if (type == 0 && (code == 0xA4 || code == 0xA5)) code = 0x12;
+        UINT sc = wb_vk_to_scan(code);
+        return type == 4 && (sc & 0x100) ? 0xE000 | (sc & 0xFF) : sc & 0xFF;
+    }
+    case 1:                                          /* MAPVK_VSC_TO_VK: shift, ctrl, alt as one key */
+    case 3: {                                        /* MAPVK_VSC_TO_VK_EX: left/right kept apart */
+        UINT sc = (code & 0xFF00) == 0xE000 || (code & 0xFF00) == 0xE100 ? 0x100 | (code & 0xFF) : code & 0xFF;
+        UINT vk = wb_scan_to_vk(sc);
+        if (type == 3) {
+            if (sc == 0x2A) vk = 0xA0; else if (sc == 0x36) vk = 0xA1;
+            else if (sc == 0x1D) vk = 0xA2; else if (sc == 0x11D) vk = 0xA3;
+            else if (sc == 0x38) vk = 0xA4; else if (sc == 0x138) vk = 0xA5;
+        }
+        return vk;
+    }
+    case 2:                                          /* MAPVK_VK_TO_CHAR */
         if ((code >= 'A' && code <= 'Z') || (code >= '0' && code <= '9') || code == ' ') return code;
         return 0;
     }
