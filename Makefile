@@ -131,8 +131,11 @@ $(BUILD)/host/%.o: %.S
 # ---- winbridge-gui.so: Wayland + FreeType, dlopen'ed by the host on first GUI use
 WL_PROTO := /usr/share/wayland-protocols
 GUI_GEN  := $(GEN)/xdg-shell-client-protocol.h $(GEN)/xdg-shell-protocol.c \
-            $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c
-GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/dwrite.c src/gui/egl.c src/gui/vulkan.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c
+            $(GEN)/xdg-decoration-unstable-v1-client-protocol.h $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-client-protocol.h $(GEN)/viewporter-protocol.c             $(GEN)/fractional-scale-v1-client-protocol.h $(GEN)/fractional-scale-v1-protocol.c \
+            $(GEN)/pointer-constraints-unstable-v1-client-protocol.h $(GEN)/pointer-constraints-unstable-v1-protocol.c \
+            $(GEN)/relative-pointer-unstable-v1-client-protocol.h $(GEN)/relative-pointer-unstable-v1-protocol.c
+GUI_SRCS := src/gui/wayland.c src/gui/text.c src/gui/dwrite.c src/gui/egl.c src/gui/vulkan.c $(GEN)/xdg-shell-protocol.c $(GEN)/xdg-decoration-unstable-v1-protocol.c             $(GEN)/viewporter-protocol.c $(GEN)/fractional-scale-v1-protocol.c \
+            $(GEN)/pointer-constraints-unstable-v1-protocol.c $(GEN)/relative-pointer-unstable-v1-protocol.c
 GUI_PKGS := wayland-client wayland-egl wayland-cursor xkbcommon freetype2 fontconfig
 
 $(GEN)/xdg-shell-client-protocol.h: $(WL_PROTO)/stable/xdg-shell/xdg-shell.xml
@@ -158,6 +161,18 @@ $(GEN)/fractional-scale-v1-client-protocol.h: $(WL_PROTO)/staging/fractional-sca
 	@mkdir -p $(dir $@)
 	wayland-scanner client-header $< $@
 $(GEN)/fractional-scale-v1-protocol.c: $(WL_PROTO)/staging/fractional-scale/fractional-scale-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner private-code $< $@
+$(GEN)/pointer-constraints-unstable-v1-client-protocol.h: $(WL_PROTO)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner client-header $< $@
+$(GEN)/pointer-constraints-unstable-v1-protocol.c: $(WL_PROTO)/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner private-code $< $@
+$(GEN)/relative-pointer-unstable-v1-client-protocol.h: $(WL_PROTO)/unstable/relative-pointer/relative-pointer-unstable-v1.xml
+	@mkdir -p $(dir $@)
+	wayland-scanner client-header $< $@
+$(GEN)/relative-pointer-unstable-v1-protocol.c: $(WL_PROTO)/unstable/relative-pointer/relative-pointer-unstable-v1.xml
 	@mkdir -p $(dir $@)
 	wayland-scanner private-code $< $@
 

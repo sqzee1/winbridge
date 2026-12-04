@@ -99,6 +99,85 @@ USER BOOL IsZoomed(HWND hwnd);
 USER HCURSOR SetCursor(HCURSOR c);
 USER HWND GetCapture(void);
 
+/* ================================================================ move / size loop
+ * Top-levels are moved by the compositor. Windows that hang from another as
+ * popups (floating tool panels that draw their own frame) cannot be: the host
+ * says so and the loop runs here, as on Windows, so the program sees
+ * WM_ENTERSIZEMOVE, WM_MOVING / WM_SIZING, WM_MOVE and WM_EXITSIZEMOVE
+ * (docking frameworks drop panels on these). */
+
+#define WM_SIZING_        0x0214
+#define WM_MOVING_        0x0216
+#define WM_ENTERSIZEMOVE_ 0x0231
+#define WM_EXITSIZEMOVE_  0x0232
+#define WM_MOUSEFIRST_    0x0200
+#define WM_MOUSELAST_     0x020E
+#define WB_MOVESIZE_END   0xFFFFFFFFu
+
+USER BOOL GetCursorPos(POINT *p);
+USER BOOL GetWindowRect(HWND hwnd, RECT *r);
+USER BOOL SetWindowPos(HWND hwnd, HWND after, int x, int y, int cx, int cy, UINT flags);
+USER HWND SetCapture(HWND hwnd);
+USER BOOL ReleaseCapture(void);
+USER SHORT GetKeyState(int vk);
+USER BOOL GetMessageW(MSG *msg, HWND hwnd, UINT min, UINT max);
+USER BOOL TranslateMessage(const MSG *msg);
+USER LRESULT DispatchMessageW(const MSG *msg);
+USER void PostQuitMessage(int code);
+USER BOOL UpdateWindow(HWND hwnd);
+
+static void move_size_loop(HWND hwnd, ULONG edges)
+{
+    /* xdg resize edges -> WMSZ_* */
+    static const unsigned char wmsz[11] = { 0, 3, 6, 0, 1, 4, 7, 0, 2, 5, 8 };
+    RECT r0;
+    POINT p0;
+    if (!GetWindowRect(hwnd, &r0) || !GetCursorPos(&p0)) { NtUserWbBeginMoveSize(hwnd, WB_MOVESIZE_END); return; }
+    SetCapture(hwnd);
+    send_w(hwnd, WM_ENTERSIZEMOVE_, 0, 0);
+    MSG m;
+    int quit = 0;
+    for (;;) {
+        int got = GetMessageW(&m, NULL, 0, 0);
+        if (got <= 0) { quit = got == 0; break; }
+        if (m.message == WM_LBUTTONUP || (m.message == WM_KEYDOWN && m.wParam == 0x1B /* VK_ESCAPE */)) break;
+        if (m.message == WM_MOUSEMOVE) {
+            if (!(GetKeyState(0x01 /* VK_LBUTTON */) & 0x8000) || GetCapture() != hwnd) break;
+            POINT p;
+            GetCursorPos(&p);
+            int dx = p.x - p0.x, dy = p.y - p0.y;
+            RECT r = r0;
+            if (!edges) { r.left += dx; r.right += dx; r.top += dy; r.bottom += dy; }
+            else {
+                if (edges & 4) r.left += dx;
+                if (edges & 8) r.right += dx;
+                if (edges & 1) r.top += dy;
+                if (edges & 2) r.bottom += dy;
+            }
+            send_w(hwnd, edges ? WM_SIZING_ : WM_MOVING_, edges ? wmsz[edges < 11 ? edges : 0] : 0, (LPARAM)&r);
+            SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE | (edges ? 0 : SWP_NOSIZE));
+            /* mouse and raw input keep the queue busy, so WM_PAINT (lowest priority)
+             * would wait for the drop: the panel would travel unpainted */
+            UpdateWindow(hwnd);
+            continue;
+        }
+        if (m.message >= WM_MOUSEFIRST_ && m.message <= WM_MOUSELAST_) continue;   /* the loop owns the mouse */
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+    if (GetCapture() == hwnd) ReleaseCapture();
+    NtUserWbBeginMoveSize(hwnd, WB_MOVESIZE_END);
+    send_w(hwnd, WM_EXITSIZEMOVE_, 0, 0);
+    if (quit) PostQuitMessage((int)m.wParam);
+}
+
+/* the compositor moves top-levels; popups move here */
+static void begin_move_size(HWND hwnd, ULONG edges)
+{
+    if (NtUserWbBeginMoveSize(hwnd, edges) == STATUS_NOT_SUPPORTED) move_size_loop(hwnd, edges);
+}
+
 /* ================================================================ hit-testing */
 
 static void edges_move(HWND hwnd, int ht)
@@ -110,7 +189,7 @@ static void edges_move(HWND hwnd, int ht)
     ULONG e = 0;
     if (ht >= HTLEFT && ht <= HTBOTTOMRIGHT) e = (ULONG)edge[ht - HTLEFT];
     else if (ht != HTCAPTION) return;
-    NtUserWbBeginMoveSize(hwnd, e);
+    begin_move_size(hwnd, e);
 }
 
 /* called on every mouse message about to be returned by GetMessage/PeekMessage(PM_REMOVE) */
@@ -199,8 +278,8 @@ int def_nc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT *r)
         case SC_MINIMIZE: ShowWindow(hwnd, SW_MINIMIZE); return 1;
         case SC_MAXIMIZE: ShowWindow(hwnd, SW_MAXIMIZE); return 1;
         case SC_RESTORE:  ShowWindow(hwnd, SW_RESTORE); return 1;
-        case SC_MOVE:     NtUserWbBeginMoveSize(hwnd, 0); return 1;
-        case SC_SIZE:     NtUserWbBeginMoveSize(hwnd, 10); return 1;
+        case SC_MOVE:     begin_move_size(hwnd, 0); return 1;
+        case SC_SIZE:     begin_move_size(hwnd, 10); return 1;
         }
         return 1;
     case WM_MOUSEWHEEL_:
@@ -610,6 +689,11 @@ static void push_cursor(void)
         wc.kind = 2;
         wc.width = c->w; wc.height = c->h; wc.hot_x = c->hx; wc.hot_y = c->hy;
         wc.pixels = c->px;
+        /* a fully transparent image (Qt's BlankCursor, games) is a hidden cursor:
+         * the host locks the pointer for camera drags only when it knows */
+        int blank = 1;
+        for (int i = 0; blank && i < c->w * c->h; i++) if (c->px[i] >> 24) blank = 0;
+        if (blank) wc.kind = 0;
     }
     wc.id = c ? ((uint64_t)c->gen << 32) | 1 : 0;
     NtUserWbSetCursor(&wc);

@@ -18,9 +18,10 @@
 #include <stdint.h>
 #include "wb/guiinfo.h"
 
-#define WB_GUI_VERSION 6
+#define WB_GUI_VERSION 7
 
-enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL, WB_PTR_HWHEEL };
+enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL, WB_PTR_HWHEEL,
+                   WB_PTR_RELATIVE /* v7: pointer locked, x/y = motion in pixels */ };
 enum wb_button   { WB_BTN_LEFT = 1, WB_BTN_RIGHT, WB_BTN_MIDDLE, WB_BTN_X1, WB_BTN_X2 };
 
 /* configure flags */
@@ -55,6 +56,8 @@ typedef struct {
     int      x, y;             /* popup: position relative to the parent surface */
     int      decorations;      /* toplevel: ask for server-side decorations */
     int      scale120;         /* the render scale of the first present (v5) */
+    int      fixed;            /* toplevel without a sizing border: min = max size, so tiling
+                                * compositors float it at its own size (v7) */
 } wb_surf_opts;
 
 /* layered windows: how present() turns pixels into an ARGB buffer */
@@ -108,6 +111,11 @@ typedef struct {
     /* NtWbUnixCall libraries the driver serves (v6): WB_UNIX_GL and WB_UNIX_EGL,
      * see wb/glinfo.h and egl.c; returns 0 = ok */
     int  (*unix_call)(uint32_t lib, uint32_t func, void *params);
+
+    /* lock the pointer where it is and report WB_PTR_RELATIVE motion instead (v7):
+     * Wayland cannot warp the pointer, so this is how SetCursorPos-driven drags
+     * (camera look, endless sliders) work; the compositor may end it on its own */
+    void (*lock_pointer)(int on);
 } wb_gui_driver;
 
 /* exported by winbridge-gui.so */

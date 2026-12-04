@@ -41,9 +41,31 @@ uint64_t wb_dispatch(uint32_t num, const uint64_t *regs, const uint64_t *stack)
                 ts.tv_nsec / 1000000, s->name, (unsigned long long)regs[0], (unsigned long long)regs[1]);
     }
 
+    /* WB_TRACE=slow: main thread only, services that block > 100 ms and
+     * > 200 ms spent in program code between two services (a busy loop) */
+    static __thread uint64_t slow_last;
+    uint64_t slow_t0 = 0;
+    if (wb_trace == 4 && syscall(SYS_gettid) == getpid()) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        slow_t0 = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+        if (slow_last && slow_t0 - slow_last > 200)
+            fprintf(stderr, "[slow %lu] %lu ms in program code before %s\n", (unsigned long)(slow_t0 % 100000),
+                    (unsigned long)(slow_t0 - slow_last), s->name);
+    }
+
     const uint64_t *prev = wb_gate_regs;
     wb_gate_regs = regs;
     NTSTATUS st = s->fn(a);
+    if (slow_t0) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        slow_last = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+        if (slow_last - slow_t0 > 100)
+            fprintf(stderr, "[slow %lu] %s(0x%llx, 0x%llx, 0x%llx) took %lu ms = 0x%08x\n", (unsigned long)(slow_t0 % 100000), s->name,
+                    (unsigned long long)a[0], (unsigned long long)(s->nargs > 1 ? a[1] : 0),
+                    (unsigned long long)(s->nargs > 2 ? a[2] : 0), (unsigned long)(slow_last - slow_t0), (uint32_t)st);
+    }
     wb_thread_service_exit();            /* SuspendThread while inside the service: park now */
     wb_gate_regs = prev;
 

@@ -692,5 +692,17 @@ USER BOOL GetCursorPos(POINT *p)
 }
 
 USER BOOL GetPhysicalCursorPos(POINT *p) { return GetCursorPos(p); }
-USER BOOL SetCursorPos(int x, int y) { (void)x; (void)y; return TRUE; }   /* Wayland: clients cannot warp the pointer */
-USER BOOL ClipCursor(const RECT *r) { (void)r; return TRUE; }
+/* Wayland cannot warp the pointer: the host moves its virtual cursor and, while
+ * the cursor is hidden (camera look, endless drags), locks the real one */
+USER BOOL SetCursorPos(int x, int y)
+{
+    HANDLE old;
+    NtUserSetThreadState(WB_TS_CURSORPOS, (HANDLE)(ULONG_PTR)(((ULONGLONG)(UINT)y << 32) | (UINT)x), &old);
+    return TRUE;
+}
+USER BOOL ClipCursor(const RECT *r)
+{
+    HANDLE old;
+    NtUserSetThreadState(WB_TS_CLIP, (HANDLE)(ULONG_PTR)(r != NULL), &old);
+    return TRUE;
+}

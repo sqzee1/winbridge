@@ -87,11 +87,18 @@ typedef struct {
 #define WB_TS_ACTIVE     2
 #define WB_TS_FOREGROUND 3
 #define WB_TS_CAPTURE    4
-#define WB_TS_CURSORPOS  5      /* get: wb_point */
+#define WB_TS_CURSORPOS  5      /* get: wb_point; set: Window = x | (uint64_t)y << 32 (SetCursorPos) */
 #define WB_TS_QUEUE_EVENT 6     /* get: HANDLE of the thread's queue event (MsgWaitForMultipleObjects) */
 #define WB_TS_QUEUE_STATUS 7    /* get: uint32_t, HIWORD-less QS_* bits */
 #define WB_TS_DESKTOP    8      /* get: HWND */
 #define WB_TS_NEXT_TIMER 9      /* get: uint64_t ms until the next timer of this thread, ~0 = none */
+#define WB_TS_RAWMOUSE   10     /* set: Window = 0 off, else target HWND (or 1 = the focus window) | flags << 32 */
+#define WB_TS_CLIP       11     /* set: Window = 1 while ClipCursor confines the cursor, 0 when released */
+
+/* WM_INPUT lParam (HRAWINPUT) of a mouse event: the data travels in the handle */
+#define WB_RAW_MARK      (1ull << 63)
+#define WB_RAW_PACK(dx, dy, flags, data) (WB_RAW_MARK | (uint64_t)(uint16_t)(int16_t)(dx) | \
+        (uint64_t)(uint16_t)(int16_t)(dy) << 16 | (uint64_t)(uint16_t)(flags) << 32 | (uint64_t)((uint16_t)(int16_t)(data) & 0x7FFF) << 48)
 
 /* NtUserWbGetRelative: GW_* (z-order: first = topmost); Window 0 = the desktop */
 #define WB_REL_FIRST   0

@@ -67,6 +67,47 @@ NTSTATUS wb_NtUserGetThreadState(ULONG Which, PVOID Out)
 
 NTSTATUS wb_NtUserSetThreadState(ULONG Which, HANDLE Window, PHANDLE Old)
 {
+    if (Which == WB_TS_CURSORPOS) {
+        /* SetCursorPos: Window packs x (low 32 bits) and y (high 32 bits), screen coordinates.
+         * Wayland cannot warp the pointer; when the cursor is hidden over one of our
+         * windows (camera look, endless drags) lock it and move a virtual cursor instead. */
+        uint64_t v = (uint64_t)(uintptr_t)Window;
+        pthread_mutex_lock(&win_lock);
+        wb_point old = cursor_pos;
+        cursor_pos = (wb_point){ (int32_t)(uint32_t)v, (int32_t)(uint32_t)(v >> 32) };
+        /* asked every time: the compositor drops the lock on focus changes (the driver
+         * ignores the request while its lock is still alive) */
+        int buttons = (keystate[VK_LBUTTON] | keystate[VK_RBUTTON] | keystate[VK_MBUTTON]) & 0x80;
+        int lock = (cursor_hidden || buttons || clip_on) && ptr_hwnd && display_state > 0;
+        if (lock) ptr_locked = 1;
+        int hid = cursor_hidden; uint32_t ph = ptr_hwnd;
+        pthread_mutex_unlock(&win_lock);
+        static int debug = -1, calls;
+        if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
+        if (debug && (++calls <= 20 || calls % 200 == 0))
+            fprintf(stderr, "winbridge: SetCursorPos #%d (%d,%d) from (%d,%d) hidden %d pointer-window %#x -> lock %d\n", calls,
+                    (int32_t)(uint32_t)v, (int32_t)(uint32_t)(v >> 32), old.x, old.y, hid, ph, lock);
+        if (lock) drv->lock_pointer(1);
+        if (Old) *Old = (HANDLE)(uintptr_t)(((uint64_t)(uint32_t)old.y << 32) | (uint32_t)old.x);
+        return STATUS_SUCCESS;
+    }
+    if (Which == WB_TS_RAWMOUSE || Which == WB_TS_CLIP) {
+        pthread_mutex_lock(&win_lock);
+        int lock = 0;
+        if (Which == WB_TS_RAWMOUSE) raw_mouse = (uint64_t)(uintptr_t)Window;
+        else {
+            clip_on = Window != NULL;
+            lock = lock_wanted();
+        }
+        pthread_mutex_unlock(&win_lock);
+        if (lock) drv->lock_pointer(1);
+        static int debug = -1;
+        if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
+        if (debug) fprintf(stderr, "winbridge: %s %#llx\n", Which == WB_TS_RAWMOUSE ? "raw mouse" : "ClipCursor",
+                           (unsigned long long)(uintptr_t)Window);
+        if (Old) *Old = 0;
+        return STATUS_SUCCESS;
+    }
     pthread_mutex_lock(&win_lock);
     uint32_t h = (uint32_t)(uintptr_t)Window, old = 0;
     NTSTATUS st = STATUS_SUCCESS;

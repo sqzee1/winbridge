@@ -69,6 +69,7 @@
 #define WS_CLIPCHILDREN 0x02000000u
 #define WS_MAXIMIZE     0x01000000u
 #define WS_CAPTION      0x00C00000u
+#define WS_THICKFRAME   0x00040000u
 #define WS_EX_TOPMOST   0x00000008u
 #define WS_EX_TOOLWINDOW 0x00000080u
 #define CS_DBLCLKS      0x0008u
@@ -286,6 +287,10 @@ extern wb_point hover_pt;
 extern uint32_t ptr_hwnd;
 extern cb_store cb;
 extern uint64_t cursor_id;
+extern int cursor_hidden, ptr_locked, clip_on;
+extern uint64_t raw_mouse;
+extern uint32_t move_hwnd;
+int lock_wanted(void);                  /* win_lock held: the pointer should be locked now (marks it) */
 extern wb_screen_info screen_default;
 extern const wb_gui_driver *drv;
 extern int drv_loaded;

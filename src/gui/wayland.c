@@ -43,6 +43,8 @@
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "fractional-scale-v1-client-protocol.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -101,6 +103,8 @@ typedef struct surf {
     int pscale;               /* the compositor's preferred scale (0: not told) */
     struct wp_viewport *viewport;
     struct wp_fractional_scale_v1 *fscale;
+    int fixed;                /* min = max size follows the presented size */
+    int fixed_w, fixed_h;     /* last size announced (units) */
 } surf;
 
 static const wb_gui_host *host;
@@ -292,7 +296,12 @@ static void pop_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y,
     s->pop_x = to_px(s, x); s->pop_y = to_px(s, y); s->pop_w = to_px(s, w); s->pop_h = to_px(s, h); s->pop_new = 1;
     pthread_mutex_unlock(&lock);
 }
-static void pop_done(void *data, struct xdg_popup *p) { (void)p; host->popup_done(((surf *)data)->win); }
+static void pop_done(void *data, struct xdg_popup *p)
+{
+    (void)p;
+    if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge-gui: compositor dismissed popup %#x\n", ((surf *)data)->win);
+    host->popup_done(((surf *)data)->win);
+}
 static void pop_repositioned(void *d, struct xdg_popup *p, uint32_t token) { (void)d; (void)p; (void)token; }
 static const struct xdg_popup_listener pop_listener = { pop_configure, pop_done, pop_repositioned };
 
@@ -374,6 +383,10 @@ static void apply_cursor(void)
     wl_surface_commit(cursor_surface);
 }
 
+static struct zwp_relative_pointer_manager_v1 *rel_mgr;
+static struct zwp_relative_pointer_v1 *rel_ptr;
+static const struct zwp_relative_pointer_v1_listener rel_listener;
+
 static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
 {
     (void)d; (void)p;
@@ -381,6 +394,10 @@ static void p_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_su
     ptr_focus = s ? wl_surface_get_user_data(s) : NULL;
     ptr_enter_serial = serial;
     input_serial = serial;
+    if (rel_mgr && !rel_ptr && pointer) {       /* relative motion feeds raw input (WM_INPUT) too */
+        rel_ptr = zwp_relative_pointer_manager_v1_get_relative_pointer(rel_mgr, pointer);
+        zwp_relative_pointer_v1_add_listener(rel_ptr, &rel_listener, NULL);
+    }
     ptr_x = ptr_focus ? fixed_px(ptr_focus, x) : wl_fixed_to_int(x);
     ptr_y = ptr_focus ? fixed_px(ptr_focus, y) : wl_fixed_to_int(y);
     apply_cursor();
@@ -437,6 +454,87 @@ static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v
 static const struct wl_pointer_listener pointer_listener = {
     p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_axis_source, p_axis_stop, p_axis_discrete,
 };
+
+/* ---------------- pointer lock ----------------
+ * A program that hides the cursor and keeps putting it back with SetCursorPos
+ * (camera look, endless drags) measures how far the mouse moved from there.
+ * Wayland cannot move the pointer, so the host asks for a lock instead: the
+ * pointer stays put and relative motion is reported as WB_PTR_RELATIVE. */
+
+static struct zwp_pointer_constraints_v1 *constraints;
+static struct zwp_locked_pointer_v1 *locked;
+static surf *locked_on;
+static int lock_active;                 /* the compositor said "locked" */
+static double rel_fx, rel_fy;           /* sub-pixel remainder */
+
+static void drop_lock(void)             /* lock held */
+{
+    if (locked) zwp_locked_pointer_v1_destroy(locked);
+    locked = NULL;
+    locked_on = NULL;
+    lock_active = 0;
+}
+
+static void lk_locked(void *d, struct zwp_locked_pointer_v1 *l)
+{
+    (void)d;
+    pthread_mutex_lock(&lock);
+    if (l == locked) { lock_active = 1; rel_fx = rel_fy = 0; }
+    if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge-gui: pointer locked\n");
+    pthread_mutex_unlock(&lock);
+}
+static void lk_unlocked(void *d, struct zwp_locked_pointer_v1 *l)
+{
+    (void)d;
+    pthread_mutex_lock(&lock);
+    if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge-gui: pointer unlocked by the compositor\n");
+    if (l == locked) drop_lock();      /* oneshot: the object is dead, the next request makes a new one */
+    pthread_mutex_unlock(&lock);
+}
+static const struct zwp_locked_pointer_v1_listener locked_listener = { lk_locked, lk_unlocked };
+
+static void rel_motion(void *d, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo,
+                       wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t udx, wl_fixed_t udy)
+{
+    (void)d; (void)r; (void)udx; (void)udy;
+    pthread_mutex_lock(&lock);
+    surf *f = lock_active ? locked_on : ptr_focus;          /* unlocked: for raw input (WM_INPUT) only */
+    int is_locked = lock_active;
+    int ix = 0, iy = 0;
+    if (f) {
+        rel_fx += wl_fixed_to_double(dx) * f->rscale / 120.0;
+        rel_fy += wl_fixed_to_double(dy) * f->rscale / 120.0;
+        ix = (int)rel_fx; iy = (int)rel_fy;
+        rel_fx -= ix; rel_fy -= iy;
+    }
+    uint32_t win = f ? f->win : 0;
+    pthread_mutex_unlock(&lock);
+    if (win && (ix || iy))
+        host->pointer(win, WB_PTR_RELATIVE, ix, iy, is_locked, 0, 0, (uint32_t)((((uint64_t)hi << 32) | lo) / 1000));
+}
+static const struct zwp_relative_pointer_v1_listener rel_listener = { rel_motion };
+
+static void drv_lock_pointer(int on)
+{
+    pthread_mutex_lock(&lock);
+    if (on && !locked && constraints && rel_mgr && pointer && ptr_focus) {
+        if (!rel_ptr) {
+            rel_ptr = zwp_relative_pointer_manager_v1_get_relative_pointer(rel_mgr, pointer);
+            zwp_relative_pointer_v1_add_listener(rel_ptr, &rel_listener, NULL);
+        }
+        locked = zwp_pointer_constraints_v1_lock_pointer(constraints, ptr_focus->surface, pointer, NULL,
+                                                         ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+        zwp_locked_pointer_v1_add_listener(locked, &locked_listener, NULL);
+        locked_on = ptr_focus;
+        lock_active = 0;
+        if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge-gui: lock requested on %#x\n", ptr_focus->win);
+    } else if (!on && locked) {
+        if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge-gui: lock released\n");
+        drop_lock();
+    }
+    pthread_mutex_unlock(&lock);
+    wl_display_flush(display);
+}
 
 /* ---------------- keyboard ---------------- */
 
@@ -729,6 +827,10 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
         viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
     else if (!strcmp(iface, wp_fractional_scale_manager_v1_interface.name))
         fscale_mgr = wl_registry_bind(r, name, &wp_fractional_scale_manager_v1_interface, 1);
+    else if (!strcmp(iface, zwp_pointer_constraints_v1_interface.name))
+        constraints = wl_registry_bind(r, name, &zwp_pointer_constraints_v1_interface, 1);
+    else if (!strcmp(iface, zwp_relative_pointer_manager_v1_interface.name))
+        rel_mgr = wl_registry_bind(r, name, &zwp_relative_pointer_manager_v1_interface, 1);
     else if (!strcmp(iface, wl_data_device_manager_interface.name))
         ddm = wl_registry_bind(r, name, &wl_data_device_manager_interface, ver < 3 ? ver : 3);
 }
@@ -736,6 +838,9 @@ static void reg_remove(void *d, struct wl_registry *r, uint32_t name) { (void)d;
 static const struct wl_registry_listener registry_listener = { reg_global, reg_remove };
 
 /* ---------------- event thread ---------------- */
+
+static volatile uint64_t ev_last_ms;     /* diagnostics: when the event thread last woke up */
+static volatile int ev_busy;             /* ... and whether it is inside a dispatch now */
 
 static void *event_thread(void *arg)
 {
@@ -757,7 +862,10 @@ static void *event_thread(void *arg)
             wl_display_cancel_read(display);
         }
         if (p[0].revents & (POLLERR | POLLHUP)) break;
+        { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); ev_last_ms = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000; }
+        ev_busy = 1;
         wl_display_dispatch_pending(display);
+        ev_busy = 0;
         if (repeat_fd >= 0 && (p[1].revents & POLLIN)) {
             uint64_t n;
             if (read(repeat_fd, &n, sizeof n) == sizeof n && repeat_key)
@@ -825,6 +933,7 @@ static void *drv_create(uint32_t win, const char *title, int w, int h, const wb_
     s->pending_w = w;
     s->pending_h = h;
     s->rscale = o && o->scale120 >= 60 ? o->scale120 : 120;
+    s->fixed = o && o->fixed && s->kind != WB_SURF_POPUP;
     if (!viewporter && s->rscale % 120) s->rscale = 120;
     s->surface = wl_compositor_create_surface(compositor);
     wl_surface_add_listener(s->surface, &surface_listener, s);   /* also sets the user data */
@@ -842,6 +951,12 @@ static void *drv_create(uint32_t win, const char *title, int w, int h, const wb_
         xdg_toplevel_set_app_id(s->top, "winbridge");
         if (s->kind == WB_SURF_TRANSIENT && s->parent->top) xdg_toplevel_set_parent(s->top, s->parent->top);
         set_deco(s, o ? o->decorations : 1);
+        if (s->fixed) {                       /* before the first commit: the compositor decides tiling then */
+            s->fixed_w = to_units(s, s->w);
+            s->fixed_h = to_units(s, s->h);
+            xdg_toplevel_set_min_size(s->top, s->fixed_w, s->fixed_h);
+            xdg_toplevel_set_max_size(s->top, s->fixed_w, s->fixed_h);
+        }
     }
     pthread_mutex_lock(&lock);
     s->next = surfaces;
@@ -871,6 +986,7 @@ static struct xdg_positioner *make_positioner(surf *s)
 }
 
 static void popup_unmap(surf *s);
+static void glsub_parent_gone(surf *s);
 
 /* unmap the popups that hang from s (they must go before their parent); lock not held */
 static void unmap_children(surf *s)
@@ -925,15 +1041,29 @@ static void drv_show(void *p, int visible)
         clock_gettime(CLOCK_REALTIME, &ts);
         ts.tv_sec += 2;
         while (!s->configured && pthread_cond_timedwait(&cond, &lock, &ts) == 0) {}
+        int missed = !s->configured;
         pthread_mutex_unlock(&lock);
+        if (missed) {
+            struct timespec n;
+            clock_gettime(CLOCK_MONOTONIC, &n);
+            uint64_t now = (uint64_t)n.tv_sec * 1000 + (uint64_t)n.tv_nsec / 1000000;
+            fprintf(stderr, "winbridge-gui: no configure for window %#x (kind %d, parent %#x, popup %p) in 2 s; "
+                    "event thread woke %lu ms ago, %s\n", s->win, s->kind, s->parent ? s->parent->win : 0, (void *)s->popup,
+                    (unsigned long)(now - ev_last_ms), ev_busy ? "still dispatching" : "idle");
+        }
     } else {
         unmap_children(s);
         wl_surface_attach(s->surface, NULL, 0, 0);   /* unmap */
         wl_surface_commit(s->surface);
         pthread_mutex_lock(&lock);
+        /* only unmapping a mapped surface resets it: one that never got a buffer
+         * (a 0-wide frame, a window hidden before it painted) stays configured,
+         * and the compositor sends no new configure on the next show */
+        if (s->mapped) {
+            s->configured = 0;
+            s->ack_pending = 0;
+        }
         s->mapped = 0;
-        s->configured = 0;
-        s->ack_pending = 0;
         pthread_mutex_unlock(&lock);
         wl_display_flush(display);
     }
@@ -1009,6 +1139,15 @@ static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int 
     s->h = h;
     s->rscale = scale;
     pthread_mutex_unlock(&lock);
+    if (s->fixed && s->top) {
+        int uw = to_units(s, w), uh = to_units(s, h);
+        if (uw != s->fixed_w || uh != s->fixed_h) {
+            s->fixed_w = uw;
+            s->fixed_h = uh;
+            xdg_toplevel_set_min_size(s->top, uw, uh);
+            xdg_toplevel_set_max_size(s->top, uw, uh);
+        }
+    }
     if (rescale && s->viewport) {
         if (scale == 120) wp_viewport_set_destination(s->viewport, -1, -1);
         else {
@@ -1046,6 +1185,10 @@ static void drv_destroy(void *p)
     unmap_children(s);
     pthread_mutex_lock(&lock);
     if (ptr_focus == s) ptr_focus = NULL;
+    if (locked_on == s) drop_lock();
+    pthread_mutex_unlock(&lock);
+    glsub_parent_gone(s);           /* their wl_subsurfaces die with this surface */
+    pthread_mutex_lock(&lock);
     if (kb_focus == s) { kb_focus = NULL; stop_repeat(); }
     for (surf **x = &surfaces; *x; x = &(*x)->next) if (*x == s) { *x = s->next; break; }
     for (surf *x = surfaces; x; x = x->next) if (x->parent == s) x->parent = NULL;   /* orphans stay unmapped */
@@ -1140,12 +1283,30 @@ static void drv_set_decorations(void *p, int on)
  * lands in one compositor frame. Input goes to the top-level (empty input
  * region), whose host-side hit testing finds the child window. */
 
-typedef struct {
+typedef struct glsub {
     surf *parent;
     struct wl_surface *surface;
     struct wl_subsurface *sub;
     struct wp_viewport *viewport;
+    struct glsub *next;
 } glsub;
+
+static glsub *glsubs;               /* all of them, under glsub_lock */
+static pthread_mutex_t glsub_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* a top-level / popup surface is destroyed: detach its GL subsurfaces, so the
+ * next placement attaches them again (a new surf may reuse the address) */
+static void glsub_parent_gone(surf *s)
+{
+    pthread_mutex_lock(&glsub_lock);
+    for (glsub *g = glsubs; g; g = g->next)
+        if (g->parent == s) {
+            if (g->sub) wl_subsurface_destroy(g->sub);
+            g->sub = NULL;
+            g->parent = NULL;
+        }
+    pthread_mutex_unlock(&glsub_lock);
+}
 
 struct wl_display *wb_wl_display(void) { return display; }
 void wb_wl_sub_attach(void *p, void *parent);
@@ -1160,6 +1321,10 @@ void *wb_wl_sub_create(void *parent, struct wl_surface **out)
     wl_surface_set_input_region(g->surface, none);
     wl_region_destroy(none);
     if (viewporter) g->viewport = wp_viewporter_get_viewport(viewporter, g->surface);
+    pthread_mutex_lock(&glsub_lock);
+    g->next = glsubs;
+    glsubs = g;
+    pthread_mutex_unlock(&glsub_lock);
     wb_wl_sub_attach(g, parent);
     *out = g->surface;
     return g;
@@ -1171,7 +1336,9 @@ void wb_wl_sub_attach(void *p, void *parent)
 {
     glsub *g = p;
     surf *s = parent;
-    if (!g || g->parent == s) return;
+    if (!g) return;
+    pthread_mutex_lock(&glsub_lock);
+    if (g->parent == s && (g->sub || !s)) { pthread_mutex_unlock(&glsub_lock); return; }
     if (g->sub) wl_subsurface_destroy(g->sub);
     g->sub = NULL;
     g->parent = s && s->surface ? s : NULL;
@@ -1179,6 +1346,7 @@ void wb_wl_sub_attach(void *p, void *parent)
         g->sub = wl_subcompositor_get_subsurface(subcompositor, g->surface, s->surface);
         wl_subsurface_set_sync(g->sub);
     }
+    pthread_mutex_unlock(&glsub_lock);
     wl_display_flush(display);
 }
 
@@ -1237,6 +1405,9 @@ void wb_wl_sub_destroy(void *p)
 {
     glsub *g = p;
     if (!g) return;
+    pthread_mutex_lock(&glsub_lock);
+    for (glsub **x = &glsubs; *x; x = &(*x)->next) if (*x == g) { *x = g->next; break; }
+    pthread_mutex_unlock(&glsub_lock);
     if (g->viewport) wp_viewport_destroy(g->viewport);
     if (g->sub) wl_subsurface_destroy(g->sub);
     wl_surface_destroy(g->surface);
@@ -1249,6 +1420,7 @@ static const wb_gui_driver driver = {
     drv_move_popup, drv_set_cursor, drv_begin_move, drv_set_state, drv_set_decorations,
     drv_set_selection, drv_get_selection,
     wb_text_metrics, wb_text_extent, wb_text_render, drv_configured, wb_font_list, wb_gui_unix_call,
+    drv_lock_pointer,
 };
 
 __attribute__((visibility("default"))) const wb_gui_driver *wb_gui_driver_get(void)

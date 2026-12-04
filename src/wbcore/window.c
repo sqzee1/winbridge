@@ -328,6 +328,13 @@ NTSTATUS wb_NtUserSetWindowPos(HANDLE Window, HANDLE After, LONG X, LONG Y, LONG
     if (!(Flags & SWP_NOSIZE)) { if (Cx < 0) Cx = 0; if (Cy < 0) Cy = 0; r.right = r.left + Cx; r.bottom = r.top + Cy; }
     if (r.left != w->wr.left || r.top != w->wr.top) ch |= 1;
     if (r.right - r.left != client_w(w) || r.bottom - r.top != client_h(w)) ch |= 2;
+    {
+        static int debug = -1;
+        if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
+        if (debug && (ch & 2) && !is_child(w) && !w->text[0])   /* untitled top-levels: helper windows */
+            fprintf(stderr, "winbridge: size window %#x %dx%d -> %dx%d at (%d,%d) flags %#x\n", w->hwnd,
+                    old.right - old.left, old.bottom - old.top, r.right - r.left, r.bottom - r.top, r.left, r.top, (unsigned)Flags);
+    }
     if (!(Flags & SWP_NOZORDER)) {
         uint64_t a = (uint64_t)After;
         int64_t oz = w->z;
@@ -396,24 +403,43 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     static int debug = -1;
     if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
     if (debug && show != was)
-        fprintf(stderr, "winbridge: %s window %#x \"%s\" %dx%d%s style %#x\n", show ? "show" : "hide", h, title,
-                cw, chh, top ? " top-level" : "", w->style);
+        fprintf(stderr, "winbridge: %s window %#x \"%s\" %dx%d%s style %#x ex %#x owner %#x\n", show ? "show" : "hide", h, title,
+                cw, chh, top ? " top-level" : "", w->style, w->exstyle, w->owner);
     void *d = w->drv;
     int state = Cmd == 3 ? WB_STATE_MAXIMIZED : (Cmd == 2 || Cmd == 6 || Cmd == 7 || Cmd == 11) ? WB_STATE_MINIMIZED :
                 (Cmd == 9 || Cmd == 1) && (w->style & (WS_MAXIMIZE | WS_MINIMIZE)) ? WB_STATE_NORMAL : -1;
     if (state == WB_STATE_MINIMIZED && show) w->style |= WS_MINIMIZE;   /* Wayland does not say; a configure clears it */
 
     /* how it goes on screen: an owned popup hangs from its owner's surface */
-    wb_surf_opts o = { WB_SURF_TOPLEVEL, NULL, 0, 0, 0, (int)render_scale(w) };
+    wb_surf_opts o = { WB_SURF_TOPLEVEL, NULL, 0, 0, 0, (int)render_scale(w), 0 };
     int captioned = (w->style & WS_CAPTION) == WS_CAPTION;
     o.decorations = captioned && !w->custom_frame;
-    wwin *own = get_win(w->owner);
-    if (own) own = top_of(own);
-    if (!own && (w->style & WS_POPUP) && !captioned && (w->exstyle & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST)) &&
-        active_hwnd != h)
-        own = get_win(active_hwnd);               /* ownerless tooltips & co: the active window */
-    if (own && (!own->drv || !own->drv_shown)) own = NULL;
-    if (own && (w->style & WS_POPUP) && !captioned) {
+    o.fixed = !(w->style & WS_THICKFRAME);
+    /* the nearest owner on screen: one shown a moment later (a panel's resize borders come
+     * up before the panel) cannot hold it, its own owner can */
+    wwin *own = NULL;
+    int hops = 0;                                 /* owner chains can loop */
+    for (wwin *c = get_win(w->owner), *x; c && !own && hops++ < 8; c = get_win(x->owner)) {
+        x = top_of(c);
+        if (x == w) break;
+        if (x->drv && x->drv_shown) own = x;
+    }
+    if (!own && (w->style & WS_POPUP) && !captioned &&
+        ((w->exstyle & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST)) || !(w->style & WS_THICKFRAME)) && active_hwnd != h) {
+        /* ownerless (or owner not shown) tooltips, frameless helpers (drop shadows, resize
+         * borders): hung from the active window, or the window it belongs to, never tiled */
+        hops = 0;
+        for (wwin *c = get_win(active_hwnd), *x; c && !own && hops++ < 8; c = get_win(x->owner)) {
+            x = top_of(c);
+            if (x == w) break;
+            if (x->drv && x->drv_shown) own = x;
+        }
+    }
+    /* a floating tool panel (owned tool window, or one drawing its own frame: docking frameworks) hangs from its
+     * owner as a popup: placed by us, so its moves (and the docking that follows them) work */
+    int panel = own && captioned && (w->custom_frame || (w->exstyle & WS_EX_TOOLWINDOW)) && (w->style & WS_POPUP) &&
+                own->drv_kind != WB_SURF_POPUP;
+    if (own && (w->style & WS_POPUP) && (!captioned || panel)) {
         o.kind = WB_SURF_POPUP;
         o.x = w->wr.left - own->wr.left;
         o.y = w->wr.top - own->wr.top;

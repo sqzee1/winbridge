@@ -33,6 +33,11 @@ cb_store cb;
 
 /* last cursor sent to the driver */
 uint64_t cursor_id = ~(uint64_t)0;
+int cursor_hidden;         /* the last cursor set was "none" */
+int ptr_locked;            /* we asked the driver for a pointer lock (SetCursorPos while hidden) */
+int clip_on;               /* ClipCursor confines the cursor */
+uint32_t move_hwnd;        /* popup in user32's move/size loop */
+uint64_t raw_mouse;        /* RegisterRawInputDevices for the mouse: target HWND (1 = focus) | flags << 32; 0 = none */
 
 wb_screen_info screen_default = { 1920, 1080, 60000, 1, 0, 0, "", 120 };
 

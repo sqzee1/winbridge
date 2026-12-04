@@ -65,6 +65,14 @@ USER BOOL RegisterRawInputDevices(const RAWINPUTDEVICE *devs, UINT n, UINT size)
         }
         registered[k] = devs[i];
     }
+    /* the generic mouse (page 1, usage 2) gets WM_INPUT from the host */
+    ULONG_PTR raw = 0;
+    for (UINT k = 0; k < n_registered; k++)
+        if (registered[k].usUsagePage == 1 && registered[k].usUsage == 2)
+            raw = (registered[k].hwndTarget ? (ULONG_PTR)registered[k].hwndTarget & 0xFFFFFFFFu : 1) |
+                  ((ULONG_PTR)registered[k].dwFlags << 32);
+    HANDLE old;
+    NtUserSetThreadState(WB_TS_RAWMOUSE, (HANDLE)raw, &old);
     return TRUE;
 }
 
@@ -143,20 +151,70 @@ static UINT device_info(HANDLE dev, UINT cmd, void *data, UINT *size, int wide)
 USER UINT GetRawInputDeviceInfoA(HANDLE dev, UINT cmd, void *data, UINT *size) { return device_info(dev, cmd, data, size, 0); }
 USER UINT GetRawInputDeviceInfoW(HANDLE dev, UINT cmd, void *data, UINT *size) { return device_info(dev, cmd, data, size, 1); }
 
-/* no WM_INPUT is ever posted, so no handle given here is valid */
-USER UINT GetRawInputData(HANDLE input, UINT cmd, void *data, UINT *size, UINT header_size)
+BOOL PeekMessageW(MSG *msg, HWND hwnd, UINT min, UINT max, UINT flags);
+
+/* WM_INPUT carries the mouse event in its HRAWINPUT (see WB_RAW_PACK) */
+typedef struct { DWORD dwType, dwSize; HANDLE hDevice; WPARAM wParam; } RAWINPUTHEADER;
+typedef struct {
+    USHORT usFlags;
+    union { ULONG ulButtons; struct { USHORT usButtonFlags, usButtonData; }; };
+    ULONG ulRawButtons;
+    LONG lLastX, lLastY;
+    ULONG ulExtraInformation;
+} RAWMOUSE;
+typedef struct { RAWINPUTHEADER header; union { RAWMOUSE mouse; BYTE pad[24]; } data; } RAWINPUT;
+
+#define RID_INPUT  0x10000003
+#define RID_HEADER 0x10000005
+#define WM_INPUT_  0x00FF
+#define ERROR_INSUFFICIENT_BUFFER_ 122
+
+static void fill_raw(RAWINPUT *r, ULONGLONG v)
 {
-    (void)input; (void)cmd; (void)data; (void)size; (void)header_size;
-    SetLastError(ERROR_INVALID_HANDLE_);
-    return (UINT)-1;
+    memset(r, 0, sizeof *r);
+    r->header.dwType = RIM_TYPEMOUSE;
+    r->header.dwSize = sizeof *r;
+    r->header.hDevice = DEV_MOUSE;
+    r->header.wParam = 0;                                    /* RIM_INPUT */
+    r->data.mouse.usFlags = 0;                               /* MOUSE_MOVE_RELATIVE */
+    r->data.mouse.lLastX = (int16_t)(uint16_t)v;
+    r->data.mouse.lLastY = (int16_t)(uint16_t)(v >> 16);
+    r->data.mouse.usButtonFlags = (USHORT)(v >> 32);
+    USHORT d = (USHORT)((v >> 48) & 0x7FFF);
+    r->data.mouse.usButtonData = (USHORT)(d & 0x4000 ? d | 0x8000 : d);   /* 15-bit signed */
 }
 
+USER UINT GetRawInputData(HANDLE input, UINT cmd, void *data, UINT *size, UINT header_size)
+{
+    ULONGLONG v = (ULONGLONG)(ULONG_PTR)input;
+    if (!(v & WB_RAW_MARK)) { SetLastError(ERROR_INVALID_HANDLE_); return (UINT)-1; }
+    if (!size || header_size != sizeof(RAWINPUTHEADER) || (cmd != RID_INPUT && cmd != RID_HEADER)) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return (UINT)-1;
+    }
+    UINT need = cmd == RID_INPUT ? sizeof(RAWINPUT) : sizeof(RAWINPUTHEADER);
+    if (!data) { *size = need; return 0; }
+    if (*size < need) { SetLastError(ERROR_INSUFFICIENT_BUFFER_); return (UINT)-1; }
+    RAWINPUT r;
+    fill_raw(&r, v);
+    memcpy(data, &r, need);
+    return need;
+}
+
+/* the WM_INPUT messages still queued, oldest first */
 USER UINT GetRawInputBuffer(void *data, UINT *size, UINT header_size)
 {
-    (void)data; (void)header_size;
-    if (!size) { SetLastError(ERROR_INVALID_PARAMETER); return (UINT)-1; }
-    if (!data) *size = 0;
-    return 0;
+    if (!size || header_size != sizeof(RAWINPUTHEADER)) { SetLastError(ERROR_INVALID_PARAMETER); return (UINT)-1; }
+    MSG m;
+    if (!data) {
+        *size = PeekMessageW(&m, NULL, WM_INPUT_, WM_INPUT_, PM_NOREMOVE) ? sizeof(RAWINPUT) : 0;
+        return 0;
+    }
+    UINT n = 0, max = *size / sizeof(RAWINPUT);
+    if (!max) { *size = sizeof(RAWINPUT); SetLastError(ERROR_INSUFFICIENT_BUFFER_); return (UINT)-1; }
+    while (n < max && PeekMessageW(&m, NULL, WM_INPUT_, WM_INPUT_, PM_REMOVE))
+        if ((ULONGLONG)m.lParam & WB_RAW_MARK) fill_raw((RAWINPUT *)data + n++, (ULONGLONG)m.lParam);
+    return n;
 }
 
 /* ---------------- input message source ---------------- */

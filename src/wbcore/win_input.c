@@ -33,7 +33,10 @@ static void h_popup_configure(uint32_t hwnd, int x, int y, int width, int height
     pthread_mutex_lock(&win_lock);
     wwin *w = get_win(hwnd), *p = w ? get_win(w->pop_parent) : NULL;
     if (w && p) {
-        int cw = width > 0 ? width : client_w(w), ch = height > 0 ? height : client_h(w);
+        /* the size stays the program's: the positioner only slides, and a 0-wide window
+         * (a layered resize border) must not take the 1-unit minimum the driver asks for */
+        (void)width; (void)height;
+        int cw = client_w(w), ch = client_h(w);
         w->wr = (wb_rect){ p->wr.left + x, p->wr.top + y, p->wr.left + x + cw, p->wr.top + y + ch };
     }
     pthread_mutex_unlock(&win_lock);
@@ -93,13 +96,68 @@ static void track_leave(void)
     track_flags = 0;
 }
 
+/* win_lock held: the pointer should be locked now. Hidden cursor over one of our
+ * windows while a button is held (camera drags) or the cursor is clipped (games) */
+int lock_wanted(void)
+{
+    int buttons = (keystate[VK_LBUTTON] | keystate[VK_RBUTTON] | keystate[VK_MBUTTON]) & 0x80;
+    if (ptr_locked || !cursor_hidden || !ptr_hwnd || display_state <= 0 || !(buttons || clip_on)) return 0;
+    ptr_locked = 1;
+    return 1;
+}
+
+/* win_lock held: WM_INPUT for a RegisterRawInputDevices mouse */
+static void post_raw(int dx, int dy, int flags, int data)
+{
+    if (!raw_mouse) return;
+    uint32_t t = (uint32_t)raw_mouse;
+    int sink = (raw_mouse >> 32) & 0x100;                    /* RIDEV_INPUTSINK: also in the background */
+    wwin *w = t == 1 ? get_win(focus_hwnd) : get_win(t);
+    if (!w || (!sink && !focus_hwnd)) return;
+    queue *q = get_queue(w->tid, 1);
+    if (!q) return;
+    /* plain motion joins an unread motion at the end of the queue */
+    if (!flags && q->n && q->posted[q->n - 1].m.message == 0x00FF && q->posted[q->n - 1].m.hwnd == w->hwnd &&
+        !q->posted[q->n - 1].internal) {
+        uint64_t v = q->posted[q->n - 1].m.lparam;
+        if (!((v >> 32) & 0xFFFF)) {
+            int ox = (int16_t)(uint16_t)v, oy = (int16_t)(uint16_t)(v >> 16);
+            if (abs(ox + dx) < 32000 && abs(oy + dy) < 32000) {
+                q->posted[q->n - 1].m.lparam = WB_RAW_PACK(ox + dx, oy + dy, 0, 0);
+                wake(q);
+                return;
+            }
+        }
+    }
+    post_to(q, w->hwnd, 0x00FF /* WM_INPUT */, 0 /* RIM_INPUT */, WB_RAW_PACK(dx, dy, flags, data));
+}
+
 static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pressed, int wheel, uint32_t time)
 {
     (void)time;
     pthread_mutex_lock(&win_lock);
     wwin *top = get_win(hwnd);
     if (!top) { pthread_mutex_unlock(&win_lock); return; }
-    cursor_pos = (wb_point){ top->wr.left + x, top->wr.top + y };
+    int lock_now = 0;
+    int virt = ptr_locked || move_hwnd;            /* the cursor follows relative motion */
+    if (kind == WB_PTR_RELATIVE) {
+        post_raw(x, y, 0, 0);
+        if (!button && !move_hwnd) { pthread_mutex_unlock(&win_lock); return; }   /* wl_pointer.motion moves it */
+        /* locked pointer: move the virtual cursor (SetCursorPos may have put it anywhere) */
+        cursor_pos.x += x;
+        cursor_pos.y += y;
+        x = cursor_pos.x - top->wr.left;
+        y = cursor_pos.y - top->wr.top;
+        kind = WB_PTR_MOTION;
+    } else if (move_hwnd && (kind == WB_PTR_MOTION || kind == WB_PTR_ENTER || kind == WB_PTR_LEAVE)) {
+        pthread_mutex_unlock(&win_lock);          /* surface-local positions lag behind the moving popup */
+        return;
+    } else if (!(virt && (kind == WB_PTR_BUTTON || kind == WB_PTR_WHEEL || kind == WB_PTR_HWHEEL))) {
+        cursor_pos = (wb_point){ top->wr.left + x, top->wr.top + y };
+    } else {
+        x = cursor_pos.x - top->wr.left;      /* the real pointer is frozen: buttons happen at the virtual one */
+        y = cursor_pos.y - top->wr.top;
+    }
     wwin *hit = kind == WB_PTR_LEAVE ? NULL : hit_window(top, x, y, 0);
     ptr_hwnd = hit ? hit->hwnd : 0;
     if (kind == WB_PTR_LEAVE && hover_hwnd == hwnd) hover_hwnd = 0;
@@ -142,6 +200,17 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
         static const uint32_t vks[] = { 0, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
         if (button < 1 || button > 5) break;
         if (pressed) keystate[vks[button]] |= 0x80; else keystate[vks[button]] &= (uint8_t)~0x80;
+        {   /* RI_MOUSE_*_DOWN / _UP */
+            static const int rdown[] = { 0, 0x1, 0x4, 0x10, 0x40, 0x100 };
+            post_raw(0, 0, rdown[button] << (pressed ? 0 : 1), 0);
+        }
+        if (pressed) lock_now = lock_wanted();
+        /* a drag that recentred the cursor (SetCursorPos) ends with its last button */
+        else if (ptr_locked && !cursor_hidden && !clip_on &&
+                 !((keystate[VK_LBUTTON] | keystate[VK_RBUTTON] | keystate[VK_MBUTTON]) & 0x80)) {
+            ptr_locked = 0;
+            lock_now = -1;
+        }
         if (track_hwnd) { hover_pt = cursor_pos; clock_gettime(CLOCK_MONOTONIC, &hover_since); }
         uint32_t msg = down[button] + (pressed ? 0 : 1);
         uint64_t xb = button == WB_BTN_X1 ? 1u << 16 : button == WB_BTN_X2 ? 2u << 16 : 0;   /* XBUTTON1/2 in HIWORD */
@@ -160,12 +229,14 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
     }
     case WB_PTR_WHEEL:
     case WB_PTR_HWHEEL:
+        post_raw(0, 0, kind == WB_PTR_WHEEL ? 0x400 : 0x800, wheel);   /* RI_MOUSE_(H)WHEEL */
         /* to the window under the pointer (Windows 10+ default), user32 bubbles it up */
         post_to(q, w->hwnd, kind == WB_PTR_WHEEL ? WM_MOUSEWHEEL : WM_MOUSEHWHEEL,
                 ((uint64_t)(uint16_t)(int16_t)wheel << 16) | mk_flags(), pack_pt(cursor_pos.x, cursor_pos.y));
         break;
     }
     pthread_mutex_unlock(&win_lock);
+    if (lock_now) drv->lock_pointer(lock_now > 0);
 }
 
 static void h_key(uint32_t hwnd, uint32_t vk, uint32_t scan, int pressed, int repeat, uint32_t ch, uint32_t time)
@@ -173,7 +244,11 @@ static void h_key(uint32_t hwnd, uint32_t vk, uint32_t scan, int pressed, int re
     (void)time;
     pthread_mutex_lock(&win_lock);
     wwin *w = get_win(focus_hwnd);
-    if (!w || top_of(w) != get_win(hwnd)) w = get_win(hwnd);
+    /* popups get no keyboard focus of their own: keys reach their parent surface */
+    wwin *ft = w ? top_of(w) : NULL;
+    for (int i = 0; i < 8 && ft && ft != get_win(hwnd) && ft->drv_kind == WB_SURF_POPUP && ft->pop_parent; i++)
+        ft = top_of(get_win(ft->pop_parent));
+    if (!w || ft != get_win(hwnd)) w = get_win(hwnd);
     queue *q = w ? get_queue(w->tid, 1) : NULL;
     if (!q) { pthread_mutex_unlock(&win_lock); return; }
     int was_down = (keystate[vk] & 0x80) != 0;
@@ -241,8 +316,17 @@ NTSTATUS wb_NtUserWbSetCursor(PVOID Cursor)
     pthread_mutex_lock(&win_lock);
     int same = c.id && c.id == cursor_id;
     cursor_id = c.id;
+    static int debug = -1;
+    if (debug < 0) debug = getenv("WB_DEBUG") != NULL;
+    if (debug && cursor_hidden != (c.kind == 0)) fprintf(stderr, "winbridge: cursor %s\n", c.kind ? "shown" : "hidden");
+    cursor_hidden = c.kind == 0;
     int ok = display_state > 0;
+    int unlock = ok && ptr_locked && !cursor_hidden;   /* cursor back: the look/drag is over */
+    if (unlock) ptr_locked = 0;
+    int lock = ok && lock_wanted();                   /* hidden during a drag: camera look */
     pthread_mutex_unlock(&win_lock);
+    if (unlock) drv->lock_pointer(0);
+    if (lock) drv->lock_pointer(1);
     if (!same && ok) drv->set_cursor(&c);   /* the driver copies the pixels before returning */
     return STATUS_SUCCESS;
 }
@@ -252,6 +336,18 @@ NTSTATUS wb_NtUserWbBeginMoveSize(HANDLE Window, ULONG Edges)
 {
     pthread_mutex_lock(&win_lock);
     wwin *w = top_of(get_win((uint64_t)Window));
+    if (Edges == 0xFFFFFFFFu) {                   /* user32's move loop ended */
+        move_hwnd = 0;
+        pthread_mutex_unlock(&win_lock);
+        return STATUS_SUCCESS;
+    }
+    if (w && w->drv_shown && w->drv_kind == WB_SURF_POPUP) {
+        /* popups are placed by us, not the compositor: user32 runs the loop and the
+         * cursor follows relative motion meanwhile (the window moves under the pointer) */
+        move_hwnd = w->hwnd;
+        pthread_mutex_unlock(&win_lock);
+        return STATUS_NOT_SUPPORTED;
+    }
     void *d = w && w->drv_shown && w->drv_kind != WB_SURF_POPUP ? w->drv : NULL;
     if (w) {
         keystate[VK_LBUTTON] &= (uint8_t)~0x80;   /* the compositor eats the release */
