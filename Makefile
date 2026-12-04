@@ -355,7 +355,9 @@ DXVK_DIR_d3d10core := d3d10
 DXVK_DIR_d3d9 := d3d9
 DXVK_DIR_d3d8 := d3d8
 $(DXVK_BUILD)/build.ninja:
-	meson setup --cross-file $(DXVK_SRC)/build-win64.txt --buildtype release $(DXVK_BUILD) $(DXVK_SRC)
+	# host flags (makepkg, distro builds) must not reach the mingw cross build: meson takes them from the environment
+	env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+		meson setup --cross-file $(DXVK_SRC)/build-win64.txt --buildtype release $(DXVK_BUILD) $(DXVK_SRC)
 # ninja decides what is out of date; the copies below only change when a DLL does
 .PHONY: dxvk-build
 dxvk-build: $(DXVK_BUILD)/build.ninja

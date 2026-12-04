@@ -58,7 +58,8 @@ prepare() {
 
 build() {
     cd winbridge
-    # as DLLs PE usam flags próprias; as do makepkg valem só para o binário do host
+    # as flags do makepkg valem para o binário do host; o Makefile as tira do meson do
+    # DXVK (cross mingw) e as DLLs PE têm flags próprias
     make DXVK_JOBS="$(nproc)"
 }
 
