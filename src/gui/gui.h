@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include "wb/guiinfo.h"
 
-#define WB_GUI_VERSION 7
+#define WB_GUI_VERSION 8
 
 enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL, WB_PTR_HWHEEL,
                    WB_PTR_RELATIVE /* v7: pointer locked, x/y = motion in pixels */ };
@@ -46,7 +46,16 @@ typedef struct {
     void (*selection_lost)(void);
     /* the compositor's preferred scale for a surface changed, in 120ths (v5) */
     void (*scale)(uint32_t win, int scale120);
+    /* the modifiers held, from wl_keyboard.modifiers: WB_MOD_* (v8). Compositors
+     * can report modifiers with no key events for them (Hyprland's sendshortcut,
+     * keys already held when the focus enters) */
+    void (*mods)(uint32_t win, uint32_t mods);
 } wb_gui_host;
+
+#define WB_MOD_SHIFT 0x1
+#define WB_MOD_CTRL  0x2
+#define WB_MOD_ALT   0x4               /* Alt or AltGr */
+#define WB_MOD_WIN   0x8
 
 enum { WB_SURF_TOPLEVEL = 0, WB_SURF_POPUP, WB_SURF_TRANSIENT };
 

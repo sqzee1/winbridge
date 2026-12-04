@@ -617,7 +617,17 @@ static void k_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time
 static void k_mods(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t dep, uint32_t lat, uint32_t lock_, uint32_t group)
 {
     (void)d; (void)k; (void)serial;
-    if (xkb_st) xkb_state_update_mask(xkb_st, dep, lat, lock_, 0, 0, group);
+    if (!xkb_st) return;
+    xkb_state_update_mask(xkb_st, dep, lat, lock_, 0, 0, group);
+    if (!kb_focus) return;
+    static const struct { const char *name; uint32_t bit; } m[] = {
+        { XKB_MOD_NAME_SHIFT, WB_MOD_SHIFT }, { XKB_MOD_NAME_CTRL, WB_MOD_CTRL }, { XKB_MOD_NAME_ALT, WB_MOD_ALT },
+        { "Mod5", WB_MOD_ALT } /* AltGr (ISO_Level3_Shift) */, { XKB_MOD_NAME_LOGO, WB_MOD_WIN },
+    };
+    uint32_t held = 0;
+    for (size_t i = 0; i < sizeof m / sizeof m[0]; i++)
+        if (xkb_state_mod_name_is_active(xkb_st, m[i].name, XKB_STATE_MODS_DEPRESSED) > 0) held |= m[i].bit;
+    host->mods(kb_focus->win, held);
 }
 
 static void k_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay)

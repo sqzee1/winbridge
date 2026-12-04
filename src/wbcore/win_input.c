@@ -304,8 +304,25 @@ static void h_scale(uint32_t hwnd, int scale120)
     pthread_mutex_unlock(&win_lock);
 }
 
+/* the compositor's modifier state: GetKeyState follows it even when no key event
+ * came for the modifier (Hyprland's sendshortcut, Ctrl+Shift held while the
+ * keyboard focus left and came back, which clears the key state) */
+static void h_mods(uint32_t hwnd, uint32_t mods)
+{
+    (void)hwnd;
+    static const struct { uint32_t bit, vk; } m[] = {
+        { WB_MOD_SHIFT, VK_SHIFT }, { WB_MOD_CTRL, VK_CONTROL }, { WB_MOD_ALT, VK_MENU }, { WB_MOD_WIN, 0x5B /* VK_LWIN */ },
+    };
+    pthread_mutex_lock(&win_lock);
+    for (size_t i = 0; i < sizeof m / sizeof m[0]; i++) {
+        if (mods & m[i].bit) keystate[m[i].vk] |= 0x80;
+        else if (m[i].vk != 0x5B || !(keystate[0x5C] & 0x80)) keystate[m[i].vk] &= (uint8_t)~0x80;
+    }
+    pthread_mutex_unlock(&win_lock);
+}
+
 const wb_gui_host host_callbacks = {
-    h_configure, h_close, h_pointer, h_key, h_focus, h_popup_configure, h_popup_done, h_selection_lost, h_scale,
+    h_configure, h_close, h_pointer, h_key, h_focus, h_popup_configure, h_popup_done, h_selection_lost, h_scale, h_mods,
 };
 
 NTSTATUS wb_NtUserWbSetCursor(PVOID Cursor)
