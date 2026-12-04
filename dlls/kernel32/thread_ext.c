@@ -48,6 +48,16 @@ K32 BOOL GetThreadContext(HANDLE h, CONTEXT *ctx)
     return NT_SUCCESS(st) ? TRUE : k32_fail(st);
 }
 
+/* No NtSetContextThread yet. mingw-w64 14's winpthreads imports this (async
+ * pthread_cancel redirects the target thread), so every DLL built with it, DXVK
+ * included, needs the export to load. Nothing on the Studio path calls it; fail
+ * the call the way a missing service would instead of pretending it worked. */
+K32 BOOL SetThreadContext(HANDLE h, const CONTEXT *ctx)
+{
+    (void)h; (void)ctx;
+    return k32_fail(STATUS_NOT_IMPLEMENTED);
+}
+
 #define ThreadAffinityMask 4
 
 K32 DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask)

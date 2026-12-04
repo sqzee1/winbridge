@@ -261,6 +261,11 @@ $(UXTHEME): $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 	@mkdir -p $(dir $@)
 	$(MINGW) $(PE_DLL_LDFLAGS) -Wl,--out-implib,$(LIB)/libuxtheme.a -o $@ $(UXTHEME_OBJS) dlls/uxtheme/uxtheme.def
 
+# the import libraries are a side effect of linking the DLLs; without these rules a
+# clean parallel build fails ("no rule to make build/lib/libdwmapi.a")
+$(LIB)/libdwmapi.a: $(DWMAPI)
+$(LIB)/libuxtheme.a: $(UXTHEME)
+
 # ---- small DLLs (phase 7c): one directory each, sources + <name>.def
 SIMPLE_DLLS := imm32 ole32 oleaut32 winmm wtsapi32 version userenv mpr netapi32 ws2_32 shell32 shcore setupapi
 SIMPLE_DLLS += mswsock iphlpapi dnsapi wininet
