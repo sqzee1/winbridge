@@ -1,0 +1,12 @@
+# makepkg
+/src/
+/pkg/
+/winbridge/
+/dxvk/
+/mingw-directx-headers/
+/vulkan-headers/
+/spirv-headers/
+/libdisplay-info/
+/dxbc-spirv/
+*.pkg.tar*
+*.log

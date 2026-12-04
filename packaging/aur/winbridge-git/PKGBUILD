@@ -1,0 +1,71 @@
+# Maintainer: H4K0R
+#
+# WinBridge: camada de compatibilidade Windows própria para Linux (não usa Wine).
+# Depois de instalar, cada usuário roda `winbridge-studio-setup` para baixar o
+# Roblox Studio e criar o atalho "Roblox Studio" no menu (o Studio não vai no
+# pacote: é baixado do CDN da Roblox e se atualiza sozinho ao abrir).
+
+pkgname=winbridge-git
+pkgver=r0
+pkgrel=1
+pkgdesc="Camada de compatibilidade Windows própria para Linux, em C e Assembly (roda o Roblox Studio)"
+arch=('x86_64')
+url="https://github.com/victorcarmo2003/winbridge"
+license=('LGPL-2.1-or-later' 'Zlib')
+depends=('glibc' 'wayland' 'libxkbcommon' 'freetype2' 'fontconfig' 'libglvnd' 'vulkan-icd-loader'
+         'openssl' 'python')
+makedepends=('git' 'mingw-w64-gcc' 'meson' 'ninja' 'glslang' 'wayland-protocols')
+optdepends=('libpulse: áudio (sem ele o som vai para um dispositivo nulo)'
+            'libnotify: aviso quando o Roblox Studio baixa uma versão nova'
+            'xdg-utils: links roblox-studio: do navegador (winbridge-studio-setup --links)'
+            'vulkan-driver: Direct3D pelo DXVK')
+provides=('winbridge')
+conflicts=('winbridge')
+options=('!lto' '!debug')
+# o DXVK e seus submódulos vêm como fontes separadas (makepkg não segue submódulos)
+source=("winbridge::git+https://github.com/victorcarmo2003/winbridge.git#branch=cachyos-build"
+        "dxvk::git+https://github.com/doitsujin/dxvk.git"
+        "mingw-directx-headers::git+https://github.com/Joshua-Ashton/mingw-directx-headers.git"
+        "vulkan-headers::git+https://github.com/KhronosGroup/Vulkan-Headers.git"
+        "spirv-headers::git+https://github.com/KhronosGroup/SPIRV-Headers.git"
+        "libdisplay-info::git+https://github.com/doitsujin/libdisplay-info.git"
+        "dxbc-spirv::git+https://github.com/doitsujin/dxbc-spirv.git")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+pkgver() {
+    cd winbridge
+    printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+_sub() {   # _sub <caminho do submódulo> <fonte local>
+    git submodule init "$1"
+    git config "submodule.$1.url" "$srcdir/$2"
+    git -c protocol.file.allow=always submodule update "$1"
+}
+
+prepare() {
+    cd winbridge
+    _sub third_party/dxvk dxvk
+    cd third_party/dxvk
+    _sub include/native/directx mingw-directx-headers
+    _sub include/vulkan vulkan-headers
+    _sub include/spirv spirv-headers
+    _sub subprojects/libdisplay-info libdisplay-info
+    _sub subprojects/dxbc-spirv dxbc-spirv
+    cd subprojects/dxbc-spirv
+    _sub submodules/spirv_headers spirv-headers
+}
+
+build() {
+    cd winbridge
+    # as DLLs PE usam flags próprias; as do makepkg valem só para o binário do host
+    make DXVK_JOBS="$(nproc)"
+}
+
+package() {
+    cd winbridge
+    make DESTDIR="$pkgdir" PREFIX=/usr install
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 third_party/dxvk/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE.dxvk"
+    install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

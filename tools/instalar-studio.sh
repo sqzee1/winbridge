@@ -22,10 +22,17 @@
 #
 # Rodar de novo atualiza tudo (WinBridge, Studio, ícone, atalhos).
 #
+# Instalado por pacote (AUR winbridge-git) o script fica em /usr/lib/winbridge/tools,
+# com o comando winbridge-studio-setup: aí ele não compila nada e usa o WinBridge do
+# sistema (/usr/lib/winbridge/winbridge, ou $WINBRIDGE).
+#
 # SPDX-License-Identifier: LGPL-2.1-or-later
 set -eu
 
-repo=$(cd "$(dirname "$0")/.." && pwd)
+eu=$(readlink -f "$0")
+ferr=$(dirname "$eu")                   # baixar-studio.py, pe-icone.py, register-url-protocol.sh
+repo=$(dirname "$ferr")
+[ -f "$repo/Makefile" ] && [ -d "$repo/src/wbcore" ] || repo=   # instalado por pacote
 dev=0 links=0 remover=0
 for a in "$@"; do
     case $a in
@@ -60,7 +67,10 @@ if [ $remover = 1 ]; then
 fi
 
 # 1. WinBridge
-if [ $dev = 1 ]; then
+if [ -z "$repo" ]; then
+    wb=${WINBRIDGE:-/usr/lib/winbridge/winbridge}
+    echo "== WinBridge: $wb"
+elif [ $dev = 1 ]; then
     echo "== WinBridge: build do repositório ($repo/build)"
     make -C "$repo" -j"$(nproc)" >/dev/null
     wb=$repo/build/winbridge
@@ -74,7 +84,7 @@ fi
 
 # 2. Studio (e as ferramentas que o launcher usa, fora do repositório)
 mkdir -p "$raiz/ferramentas"
-install -m755 "$repo/tools/baixar-studio.py" "$repo/tools/pe-icone.py" "$raiz/ferramentas/"
+install -m755 "$ferr/baixar-studio.py" "$ferr/pe-icone.py" "$raiz/ferramentas/"
 echo "== Roblox Studio"
 python3 -I "$raiz/ferramentas/baixar-studio.py" --atualizar "$raiz"
 exe=$raiz/atual/RobloxStudioBeta.exe
@@ -133,7 +143,7 @@ EOF
 # 6. Links do navegador
 if [ $links = 1 ]; then
     echo "== Links roblox-studio: e roblox-studio-auth:"
-    WB_PREFIX=$prefixo WINBRIDGE=$wb sh "$repo/tools/register-url-protocol.sh" roblox-studio-auth "$exe" roblox-studio
+    WB_PREFIX=$prefixo WINBRIDGE=$wb sh "$ferr/register-url-protocol.sh" roblox-studio-auth "$exe" roblox-studio
 fi
 
 atualizar_caches

@@ -602,13 +602,16 @@ install: all
 	install -Dm755 $(GUI_SO) $(DESTDIR)$(LIBEXECDIR)/lib/winbridge-gui.so
 	install -d $(DESTDIR)$(LIBEXECDIR)/lib/x86_64-windows
 	install -m644 $(WINLIB)/*.dll $(WINLIB)/*.exe $(DESTDIR)$(LIBEXECDIR)/lib/x86_64-windows/
-	install -Dm755 tools/register-url-protocol.sh $(DESTDIR)$(LIBEXECDIR)/register-url-protocol.sh
+	install -d $(DESTDIR)$(LIBEXECDIR)/tools
+	install -m755 tools/register-url-protocol.sh tools/instalar-studio.sh tools/baixar-studio.py tools/pe-icone.py \
+		$(DESTDIR)$(LIBEXECDIR)/tools/
 	install -d $(DESTDIR)$(BINDIR)
 	ln -sf $(LIBEXECDIR)/winbridge $(DESTDIR)$(BINDIR)/winbridge
+	ln -sf $(LIBEXECDIR)/tools/instalar-studio.sh $(DESTDIR)$(BINDIR)/winbridge-studio-setup
 
 uninstall:
 	rm -rf $(DESTDIR)$(LIBEXECDIR)
-	rm -f $(DESTDIR)$(BINDIR)/winbridge
+	rm -f $(DESTDIR)$(BINDIR)/winbridge $(DESTDIR)$(BINDIR)/winbridge-studio-setup
 
 -include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d) $(GDI32_OBJS:.o=.d) $(USER32_OBJS:.o=.d)
 
