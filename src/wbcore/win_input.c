@@ -140,8 +140,12 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
     if (!top) { pthread_mutex_unlock(&win_lock); return; }
     int lock_now = 0;
     int virt = ptr_locked || move_hwnd;            /* the cursor follows relative motion */
-    if (kind == WB_PTR_RELATIVE) {
+    if (kind == WB_PTR_RAW) {                        /* WM_INPUT only: the cursor moves by the other events */
         post_raw(x, y, 0, 0);
+        pthread_mutex_unlock(&win_lock);
+        return;
+    }
+    if (kind == WB_PTR_RELATIVE) {
         if (!button && !move_hwnd) { pthread_mutex_unlock(&win_lock); return; }   /* wl_pointer.motion moves it */
         /* locked pointer: move the virtual cursor (SetCursorPos may have put it anywhere) */
         cursor_pos.x += x;

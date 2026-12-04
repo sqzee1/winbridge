@@ -466,6 +466,7 @@ static struct zwp_locked_pointer_v1 *locked;
 static surf *locked_on;
 static int lock_active;                 /* the compositor said "locked" */
 static double rel_fx, rel_fy;           /* sub-pixel remainder */
+static double raw_fx, raw_fy;           /* the same for the unaccelerated motion (raw input) */
 
 static void drop_lock(void)             /* lock held */
 {
@@ -496,21 +497,30 @@ static const struct zwp_locked_pointer_v1_listener locked_listener = { lk_locked
 static void rel_motion(void *d, struct zwp_relative_pointer_v1 *r, uint32_t hi, uint32_t lo,
                        wl_fixed_t dx, wl_fixed_t dy, wl_fixed_t udx, wl_fixed_t udy)
 {
-    (void)d; (void)r; (void)udx; (void)udy;
+    (void)d; (void)r;
     pthread_mutex_lock(&lock);
-    surf *f = lock_active ? locked_on : ptr_focus;          /* unlocked: for raw input (WM_INPUT) only */
+    surf *f = lock_active ? locked_on : ptr_focus;
     int is_locked = lock_active;
-    int ix = 0, iy = 0;
+    int ix = 0, iy = 0, rx = 0, ry = 0;
     if (f) {
+        /* the cursor moves by the accelerated motion, in the window's pixels */
         rel_fx += wl_fixed_to_double(dx) * f->rscale / 120.0;
         rel_fy += wl_fixed_to_double(dy) * f->rscale / 120.0;
         ix = (int)rel_fx; iy = (int)rel_fy;
         rel_fx -= ix; rel_fy -= iy;
+        /* raw input is the device's motion: Windows never accelerates or scales it. The
+         * accelerated one shrank slow moves to 0/1 steps and blew up fast ones (Roblox
+         * Studio's right-drag camera moved in steps and flicked) */
+        raw_fx += wl_fixed_to_double(udx);
+        raw_fy += wl_fixed_to_double(udy);
+        rx = (int)raw_fx; ry = (int)raw_fy;
+        raw_fx -= rx; raw_fy -= ry;
     }
     uint32_t win = f ? f->win : 0;
     pthread_mutex_unlock(&lock);
-    if (win && (ix || iy))
-        host->pointer(win, WB_PTR_RELATIVE, ix, iy, is_locked, 0, 0, (uint32_t)((((uint64_t)hi << 32) | lo) / 1000));
+    uint32_t t = (uint32_t)((((uint64_t)hi << 32) | lo) / 1000);
+    if (win && (rx || ry)) host->pointer(win, WB_PTR_RAW, rx, ry, 0, 0, 0, t);
+    if (win && (ix || iy)) host->pointer(win, WB_PTR_RELATIVE, ix, iy, is_locked, 0, 0, t);   /* also unlocked: panel moves */
 }
 static const struct zwp_relative_pointer_v1_listener rel_listener = { rel_motion };
 

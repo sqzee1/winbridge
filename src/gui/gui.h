@@ -18,10 +18,11 @@
 #include <stdint.h>
 #include "wb/guiinfo.h"
 
-#define WB_GUI_VERSION 8
+#define WB_GUI_VERSION 9
 
 enum wb_ptr_kind { WB_PTR_ENTER = 1, WB_PTR_LEAVE, WB_PTR_MOTION, WB_PTR_BUTTON, WB_PTR_WHEEL, WB_PTR_HWHEEL,
-                   WB_PTR_RELATIVE /* v7: pointer locked, x/y = motion in pixels */ };
+                   WB_PTR_RELATIVE /* v7: pointer locked, x/y = motion in pixels */,
+                   WB_PTR_RAW      /* v9: x/y = device motion without acceleration (raw input) */ };
 enum wb_button   { WB_BTN_LEFT = 1, WB_BTN_RIGHT, WB_BTN_MIDDLE, WB_BTN_X1, WB_BTN_X2 };
 
 /* configure flags */
