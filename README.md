@@ -104,6 +104,13 @@ sh tools/instalar-studio.sh --links    # também faz os links roblox-studio(-aut
 sh tools/instalar-studio.sh --remover  # tira launcher, atalho e ícone (o Studio baixado fica)
 ```
 
+Pelo pacote do Arch/CachyOS (`packaging/aur/winbridge-git`, ainda não publicado no AUR), o WinBridge vai para `/usr/lib/winbridge` e cada usuário roda `winbridge-studio-setup [--links]`, o mesmo instalador, que aí não compila nada:
+
+```sh
+cd packaging/aur/winbridge-git && makepkg -si
+winbridge-studio-setup --links
+```
+
 O launcher `~/.local/bin/roblox-studio` olha a versão publicada pela Roblox a cada abertura e baixa a nova antes de abrir (`tools/baixar-studio.py --atualizar`; sem rede, abre a instalada; `WB_SEM_ATUALIZAR=1` pula). O atualizador interno do Studio (`RobloxStudioInstaller.exe`) não existe aqui: quando o Studio pedir update, feche e abra de novo. A janela usa `robloxstudiobeta.exe` como `app_id`, que o `.desktop` casa com `StartupWMClass` para mostrar o nome e o ícone tirados do próprio exe (`tools/pe-icone.py`).
 
 ## Layout
