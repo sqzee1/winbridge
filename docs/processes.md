@@ -50,6 +50,8 @@ Aqui as outras threads são suspensas para sempre pelo mesmo mecanismo do `Suspe
 
 Teste: `exit_threads` (saída escrita à mão, ainda não conferida no Windows nativo).
 
+Timers do thread pool (`SetThreadpoolTimer`, e o `timeSetEvent` do winmm por cima deles) contam o tempo pelo relógio monotônico preciso (`QueryUnbiasedInterruptTimePrecise`). Um timer periódico reagenda a partir do vencimento anterior e, se ficou para trás, pula em vez de disparar em rajada. O `GetSystemTimeAsFileTime` lê o `KUSER_SHARED_DATA`, que anda em passos de 15,6 ms. Com ele, um timer de 1 ms disparava a cada 15,6 ms e um de 16 ms a cada 31 ms, e a física do playtest do Roblox Studio rodava a 8,7 passos/s. Teste: `tp_timer`.
+
 ## Pipes e handles
 
 - `CreatePipe` vira `pipe2`. Ler um pipe cujo escritor fechou dá `ERROR_BROKEN_PIPE`, como no Windows. O `msvcrt` trata isso como fim de arquivo.

@@ -25,7 +25,8 @@ BOOL   ReleaseMutex(HANDLE h);
 BOOL   ReleaseSemaphore(HANDLE h, LONG n, LONG *prev);
 DWORD  WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms);
 DWORD  WaitForSingleObject(HANDLE h, DWORD ms);
-void   GetSystemTimeAsFileTime(LPFILETIME ft);
+void   GetSystemTimePreciseAsFileTime(LPFILETIME ft);
+void   QueryUnbiasedInterruptTimePrecise(ULONGLONG *t);
 DWORD  GetCurrentThreadId(void);
 
 #define POOL_MAX 128
@@ -49,7 +50,7 @@ struct tp_object {
     volatile LONG pending;             /* queued + running callbacks */
     PVOID    callback, context;
     /* timer */
-    int64_t  due;                      /* 100 ns, system time; 0 = not set */
+    int64_t  due;                      /* 100 ns, interrupt time (monotonic); 0 = not set */
     DWORD    period;
     tp_object *timer_next;
     /* wait */
@@ -272,11 +273,23 @@ static tp_object *timers;              /* sorted by due time, under pool_lock */
 static RTL_CONDITION_VARIABLE timer_cv;
 static int timer_thread_started;
 
+/* Wall clock, only to turn an absolute FILETIME into a delay. The coarse
+ * GetSystemTimeAsFileTime moves in 15.6 ms steps: the timer thread woke on
+ * time, read a stale clock and slept again, so a 1 ms timer fired every
+ * 15.6 ms and a 16 ms one every 31 ms (Roblox Studio's physics ran slow). */
 static int64_t now_100ns(void)
 {
     FILETIME ft;
-    GetSystemTimeAsFileTime(&ft);
+    GetSystemTimePreciseAsFileTime(&ft);
     return k32_ft64(&ft);
+}
+
+/* the timer thread's clock: monotonic, precise (100 ns units) */
+static int64_t mono_100ns(void)
+{
+    ULONGLONG t;
+    QueryUnbiasedInterruptTimePrecise(&t);
+    return (int64_t)t;
 }
 
 static void timer_unlink(tp_object *t)
@@ -303,7 +316,7 @@ static DWORD __stdcall timer_main(LPVOID unused)
             RtlSleepConditionVariableSRW(&timer_cv, &pool_lock, NULL, 0);
             continue;
         }
-        int64_t now = now_100ns();
+        int64_t now = mono_100ns();
         tp_object *t = timers;
         if (t->due > now) {
             LARGE_INTEGER rel = { .QuadPart = -(t->due - now) };
@@ -312,7 +325,12 @@ static DWORD __stdcall timer_main(LPVOID unused)
         }
         timers = t->timer_next;
         t->timer_next = NULL;
-        if (t->period) { t->due = now + (int64_t)t->period * 10000; timer_insert(t); }
+        if (t->period) {                                /* the next one counts from this due time, not from now */
+            int64_t p = (int64_t)t->period * 10000;
+            t->due += p;
+            if (t->due <= now) t->due = now + p;        /* fell behind: skip, do not burst */
+            timer_insert(t);
+        }
         else t->due = 0;
         RtlReleaseSRWLockExclusive(&pool_lock);
         __atomic_add_fetch(&t->pending, 1, __ATOMIC_ACQ_REL);
@@ -337,8 +355,9 @@ K32 void SetThreadpoolTimer(tp_object *t, const FILETIME *due, DWORD period, DWO
     t->due = 0;
     if (due) {
         int64_t d = k32_ft64(due);
-        int64_t now = now_100ns();
-        t->due = d < 0 ? now - d : (d ? d : now);
+        int64_t now = mono_100ns();
+        int64_t wall = d > 0 ? now_100ns() : 0;
+        t->due = d < 0 ? now - d : (d && d > wall ? now + (d - wall) : now);
         if (t->due <= 0) t->due = 1;
         t->period = period;
         timer_insert(t);

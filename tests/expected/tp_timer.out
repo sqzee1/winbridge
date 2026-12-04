@@ -1,0 +1,3 @@
+PASS  periodic 1 ms timer ticks about every 1 ms
+PASS  periodic 5 ms timer ticks about every 5 ms
+PASS  periodic 16 ms timer ticks about every 16 ms
