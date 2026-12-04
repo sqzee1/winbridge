@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #define _GNU_SOURCE
+#include <stdarg.h>
 #include "win_private.h"
 
 pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -14,7 +15,17 @@ wwin  *windows[MAX_WINDOWS];
 queue *queues[MAX_QUEUES];
 uint32_t focus_hwnd, active_hwnd, capture_hwnd, hover_hwnd;
 wb_point cursor_pos;
-wb_point cursor_seen;     /* the cursor position the program last saw (GetCursorPos, WM_MOUSEMOVE) */
+wb_point cursor_seen;
+int cursor_trace;
+void cursor_trace_line(const char *fmt, ...)
+{
+    char buf[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "[cur] %llu t%u %s\n", (unsigned long long)(fps_now_us() % 100000000), cur_tid(), buf);
+}     /* the cursor position the program last saw (GetCursorPos, WM_MOUSEMOVE) */
 uint8_t keystate[256];     /* bit 7 down, bit 0 toggled */
 uint32_t last_click_time, last_click_hwnd, last_click_msg;
 wb_point last_click_pt;
@@ -72,6 +83,7 @@ const wb_gui_driver *display(void)
 {
     static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&once);
+    cursor_trace = getenv("WB_CURSOR_TRACE") != NULL;
     if (!display_state && getenv("WB_NO_DISPLAY")) display_state = -1;    /* tests: windows stay off screen */
     if (!display_state) {
         const wb_gui_driver *d = gui_driver();

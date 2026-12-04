@@ -158,6 +158,20 @@ static void post_raw(int dx, int dy, int flags, int data)
     if (!flags) raw_stats(dx, dy, 0);
 }
 
+/* win_lock held: the unread WM_MOUSEMOVE for hwnd with no other input after it */
+static entry *pending_move(queue *q, uint64_t hwnd)
+{
+    for (size_t i = q->n; i-- > 0;) {
+        entry *e = &q->posted[i];
+        uint32_t m = e->m.message;
+        if (e->internal) return NULL;
+        if (m == WM_MOUSEMOVE && e->m.hwnd == hwnd) return e;
+        if (m == 0x00FF || (m >= 0x100 && m <= 0x109) || (m >= 0x200 && m <= 0x20E) || (m >= 0xA0 && m <= 0xAD))
+            return NULL;                       /* keyboard, mouse, raw input: order matters */
+    }
+    return NULL;
+}
+
 static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pressed, int wheel, uint32_t time)
 {
     (void)time;
@@ -176,6 +190,7 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
         /* locked pointer: move the virtual cursor (SetCursorPos may have put it anywhere) */
         cursor_pos.x += x;
         cursor_pos.y += y;
+        CTRACE("rel %+d,%+d -> %d,%d", x, y, cursor_pos.x, cursor_pos.y);
         x = cursor_pos.x - top->wr.left;
         y = cursor_pos.y - top->wr.top;
         kind = WB_PTR_MOTION;
@@ -211,12 +226,14 @@ static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pre
         hover_hwnd = hwnd;
         __attribute__((fallthrough));
     case WB_PTR_MOTION:
-        /* coalesce with an unread WM_MOUSEMOVE at the end of the queue */
-        if (q->n && q->posted[q->n - 1].m.message == WM_MOUSEMOVE && q->posted[q->n - 1].m.hwnd == w->hwnd &&
-            !q->posted[q->n - 1].internal) {
-            q->posted[q->n - 1].m.lparam = pack_pt(cx, cy);
-            q->posted[q->n - 1].m.wparam = mk_flags();
-            q->posted[q->n - 1].m.pt = cursor_pos;
+        /* coalesce with an unread WM_MOUSEMOVE, also past posted messages: Windows keeps
+         * input in its own queue, so a PostMessage between two moves never leaves a
+         * stale position behind (Roblox Studio's camera posts WM_USER all the time) */
+        entry *pend = pending_move(q, w->hwnd);
+        if (pend) {
+            pend->m.lparam = pack_pt(cx, cy);
+            pend->m.wparam = mk_flags();
+            pend->m.pt = cursor_pos;
             wake(q);
         } else {
             post_to(q, w->hwnd, WM_MOUSEMOVE, mk_flags(), pack_pt(cx, cy));

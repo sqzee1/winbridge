@@ -137,7 +137,11 @@ static NTSTATUS get_message(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULON
                 *out = m;
             } else {
                 *out = e.m;
-                if (e.m.message == WM_MOUSEMOVE && (Flags & WB_GM_REMOVE)) cursor_seen = e.m.pt;
+                if (e.m.message == WM_MOUSEMOVE && (Flags & WB_GM_REMOVE)) {
+                    cursor_seen = e.m.pt;
+                    CTRACE("msg %d,%d client %d,%d queued %u ms", e.m.pt.x, e.m.pt.y, (int16_t)(uint16_t)e.m.lparam,
+                           (int16_t)(uint16_t)(e.m.lparam >> 16), now_ms() - e.m.time);
+                }
             }
             *Kind = WB_MSG_POSTED;
             pthread_mutex_unlock(&win_lock);

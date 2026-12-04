@@ -16,7 +16,7 @@ NTSTATUS wb_NtUserGetThreadState(ULONG Which, PVOID Out)
     case WB_TS_ACTIVE:     v = active_hwnd && get_win(active_hwnd) && get_win(active_hwnd)->tid == cur_tid() ? active_hwnd : 0; break;
     case WB_TS_FOREGROUND: v = active_hwnd; break;
     case WB_TS_CAPTURE:    v = capture_hwnd; break;
-    case WB_TS_CURSORPOS:  cursor_seen = cursor_pos; memcpy(Out, &cursor_pos, sizeof cursor_pos); pthread_mutex_unlock(&win_lock); return STATUS_SUCCESS;
+    case WB_TS_CURSORPOS:  CTRACE("get %d,%d", cursor_pos.x, cursor_pos.y); cursor_seen = cursor_pos; memcpy(Out, &cursor_pos, sizeof cursor_pos); pthread_mutex_unlock(&win_lock); return STATUS_SUCCESS;
     case WB_TS_DESKTOP:    v = WB_HWND_DESKTOP; break;
     case WB_TS_NEXT_TIMER: {                       /* ms until this thread's next timer, ~0 = none */
         queue *q = get_queue(cur_tid(), 0);
@@ -100,6 +100,7 @@ NTSTATUS wb_NtUserSetThreadState(ULONG Which, HANDLE Window, PHANDLE Old)
                 }
             }
         }
+        CTRACE("set %d,%d from %d,%d seen %d,%d locked %d -> %d,%d", to.x, to.y, old.x, old.y, cursor_seen.x, cursor_seen.y, ptr_locked, cursor_pos.x, cursor_pos.y);
         cursor_seen = to;
         /* asked every time: the compositor drops the lock on focus changes (the driver
          * ignores the request while its lock is still alive) */

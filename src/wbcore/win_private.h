@@ -276,6 +276,10 @@ extern queue *queues[MAX_QUEUES];
 extern uint32_t focus_hwnd, active_hwnd, capture_hwnd, hover_hwnd;
 extern wb_point cursor_pos;
 extern wb_point cursor_seen;
+/* WB_CURSOR_TRACE=1: every relative move, cursor read/set and WM_MOUSEMOVE taken, with µs times */
+extern int cursor_trace;
+#define CTRACE(...) do { if (cursor_trace) cursor_trace_line(__VA_ARGS__); } while (0)
+void cursor_trace_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern uint8_t keystate[256];
 extern uint32_t last_click_time, last_click_hwnd, last_click_msg;
 extern wb_point last_click_pt;
