@@ -22,6 +22,7 @@ WaitForSingleObject / GetExitCodeProcess
 
 - O PID do Linux é o ID de processo do Windows.
 - O código de saída chega inteiro (`0xC0000005` incluso), não truncado a 8 bits como no Linux.
+- O filho (e o wbserver) executa o binário `winbridge` que está no disco (`wb_self_exe`). Se ele foi recompilado com o pai aberto, o `readlink` de `/proc/self/exe` termina em ` (deleted)`; o sufixo sai e o filho usa o binário novo. Antes o `execve` falhava e o filho morria em milissegundos com código 127 (os playtests de cliente/servidor do Roblox Studio não abriam).
 - Um filho morto por sinal sem reportar recebe um código equivalente: `SIGSEGV` vira `0xC0000005`, `SIGKILL` sem `TerminateProcess` vira `0xC000013A`.
 - `TerminateProcess(filho, código)` envia `SIGKILL` e fixa o código pedido.
 - `CREATE_SUSPENDED`: o filho espera um byte no pipe de resume antes de entrar no `ntdll`. `ResumeThread` na thread principal dele envia esse byte.

@@ -238,9 +238,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
 
     /* argv / envp prepared before fork (only async-signal-safe calls after it) */
     char self[PATH_MAX];
-    ssize_t sl = readlink("/proc/self/exe", self, sizeof self - 1);
-    if (sl <= 0) { close(mfd); close(status_pipe[0]); close(status_pipe[1]); wb_inherit_free(&inh); return STATUS_UNSUCCESSFUL; }
-    self[sl] = 0;
+    if (wb_self_exe(self, sizeof self) < 0) { close(mfd); close(status_pipe[0]); close(status_pipe[1]); wb_inherit_free(&inh); return STATUS_UNSUCCESSFUL; }
     char *argv[] = { self, exe, NULL };
     extern char **environ;
     size_t ne = 0;

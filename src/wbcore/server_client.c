@@ -46,9 +46,7 @@ int wbs_address(struct sockaddr_un *addr, unsigned *len)
 static void spawn_server(void)
 {
     char self[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
-    if (n <= 0) return;
-    self[n] = 0;
+    if (wb_self_exe(self, sizeof self) < 0) return;
     char *argv[] = { self, (char *)"--server", NULL };
 
     pid_t pid = fork();

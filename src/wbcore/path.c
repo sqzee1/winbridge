@@ -36,11 +36,29 @@ const char *wb_builtin_dir(void)
         return dir;
     }
     char exe[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);   /* a " (deleted)" suffix leaves dirname alone */
     if (n <= 0) { snprintf(dir, sizeof dir, "."); return dir; }
     exe[n] = '\0';
     snprintf(dir, sizeof dir, "%s/lib/x86_64-windows", dirname(exe));
     return dir;
+}
+
+/* /proc/self/exe, minus the " (deleted)" the kernel appends once the binary
+ * was rebuilt under a running process: children and the wbserver then start
+ * from the binary now on disk (execve of the suffixed name fails with ENOENT,
+ * and the new process died at once with code 127). */
+int wb_self_exe(char *buf, size_t size)
+{
+    ssize_t n = readlink("/proc/self/exe", buf, size - 1);
+    if (n <= 0) return -1;
+    buf[n] = '\0';
+    static const char del[] = " (deleted)";
+    size_t dl = sizeof del - 1;
+    if ((size_t)n > dl && !strcmp(buf + n - dl, del) && access(buf, X_OK) != 0) {
+        buf[n - dl] = '\0';
+        if (access(buf, X_OK) != 0) { memcpy(buf, "/proc/self/exe", 15); }   /* removed for good: run the old inode */
+    }
+    return 0;
 }
 
 /* UTF-16 -> UTF-8 (surrogate pairs supported). Returns length or -1. */

@@ -300,6 +300,7 @@ void wb_unix_time_to_nt(const struct timespec *ts, LARGE_INTEGER *out);
 /* ---------------- paths (path.c) ---------------- */
 
 const char *wb_builtin_dir(void);
+int wb_self_exe(char *buf, size_t size);   /* path of the winbridge binary on disk; -1 if unknown */
 NTSTATUS wb_nt_path_to_unix(const OBJECT_ATTRIBUTES *oa, char *out, size_t outsz);
 int      wb_unix_to_dos_path(const char *unix_path, char *out, size_t outsz);
 int      wb_utf16_to_utf8(const WCHAR *in, size_t n, char *out, size_t outsz);
