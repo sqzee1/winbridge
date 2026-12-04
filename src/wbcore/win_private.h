@@ -275,6 +275,7 @@ extern wwin  *windows[MAX_WINDOWS];
 extern queue *queues[MAX_QUEUES];
 extern uint32_t focus_hwnd, active_hwnd, capture_hwnd, hover_hwnd;
 extern wb_point cursor_pos;
+extern wb_point cursor_seen;
 extern uint8_t keystate[256];
 extern uint32_t last_click_time, last_click_hwnd, last_click_msg;
 extern wb_point last_click_pt;

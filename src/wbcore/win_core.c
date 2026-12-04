@@ -14,6 +14,7 @@ wwin  *windows[MAX_WINDOWS];
 queue *queues[MAX_QUEUES];
 uint32_t focus_hwnd, active_hwnd, capture_hwnd, hover_hwnd;
 wb_point cursor_pos;
+wb_point cursor_seen;     /* the cursor position the program last saw (GetCursorPos, WM_MOUSEMOVE) */
 uint8_t keystate[256];     /* bit 7 down, bit 0 toggled */
 uint32_t last_click_time, last_click_hwnd, last_click_msg;
 wb_point last_click_pt;

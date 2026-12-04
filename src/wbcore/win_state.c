@@ -16,7 +16,7 @@ NTSTATUS wb_NtUserGetThreadState(ULONG Which, PVOID Out)
     case WB_TS_ACTIVE:     v = active_hwnd && get_win(active_hwnd) && get_win(active_hwnd)->tid == cur_tid() ? active_hwnd : 0; break;
     case WB_TS_FOREGROUND: v = active_hwnd; break;
     case WB_TS_CAPTURE:    v = capture_hwnd; break;
-    case WB_TS_CURSORPOS:  memcpy(Out, &cursor_pos, sizeof cursor_pos); pthread_mutex_unlock(&win_lock); return STATUS_SUCCESS;
+    case WB_TS_CURSORPOS:  cursor_seen = cursor_pos; memcpy(Out, &cursor_pos, sizeof cursor_pos); pthread_mutex_unlock(&win_lock); return STATUS_SUCCESS;
     case WB_TS_DESKTOP:    v = WB_HWND_DESKTOP; break;
     case WB_TS_NEXT_TIMER: {                       /* ms until this thread's next timer, ~0 = none */
         queue *q = get_queue(cur_tid(), 0);
@@ -78,7 +78,29 @@ NTSTATUS wb_NtUserSetThreadState(ULONG Which, HANDLE Window, PHANDLE Old)
         uint64_t v = (uint64_t)(uintptr_t)Window;
         pthread_mutex_lock(&win_lock);
         wb_point old = cursor_pos;
-        cursor_pos = (wb_point){ (int32_t)(uint32_t)v, (int32_t)(uint32_t)(v >> 32) };
+        wb_point to = { (int32_t)(uint32_t)v, (int32_t)(uint32_t)(v >> 32) };
+        cursor_pos = to;
+        if (ptr_locked) {
+            /* virtual cursor (camera look): the program recentres from the position it
+             * last saw, but relative motion keeps arriving on the GUI thread. Keep what
+             * moved since then, and move unread WM_MOUSEMOVEs along with the cursor,
+             * or slow drags lose steps and a stale message jumps back (flicks). */
+            int cx = old.x - cursor_seen.x, cy = old.y - cursor_seen.y;
+            if (abs(cx) < 256 && abs(cy) < 256) { cursor_pos.x += cx; cursor_pos.y += cy; }
+            int sx = cursor_pos.x - old.x, sy = cursor_pos.y - old.y;
+            for (int i = 0; i < MAX_QUEUES && (sx || sy); i++) {
+                queue *q = queues[i];
+                for (size_t k = 0; q && k < q->n; k++) {
+                    wb_msg *m = &q->posted[k].m;
+                    if (q->posted[k].internal || m->message != WM_MOUSEMOVE) continue;
+                    int mx = (int16_t)(uint16_t)m->lparam, my = (int16_t)(uint16_t)(m->lparam >> 16);
+                    m->lparam = pack_pt(mx + sx, my + sy);
+                    m->pt.x += sx;
+                    m->pt.y += sy;
+                }
+            }
+        }
+        cursor_seen = to;
         /* asked every time: the compositor drops the lock on focus changes (the driver
          * ignores the request while its lock is still alive) */
         int buttons = (keystate[VK_LBUTTON] | keystate[VK_RBUTTON] | keystate[VK_MBUTTON]) & 0x80;

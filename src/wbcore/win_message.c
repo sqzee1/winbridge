@@ -137,6 +137,7 @@ static NTSTATUS get_message(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULON
                 *out = m;
             } else {
                 *out = e.m;
+                if (e.m.message == WM_MOUSEMOVE && (Flags & WB_GM_REMOVE)) cursor_seen = e.m.pt;
             }
             *Kind = WB_MSG_POSTED;
             pthread_mutex_unlock(&win_lock);
