@@ -385,7 +385,7 @@ NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULO
     if (on < 0) on = getenv("WB_FPS") != NULL;
     NTSTATUS st = get_message(Msg, Window, Min, Max, Flags, Kind);
     if (!on) return st;
-    static __thread uint64_t since, calls, empty, peeks, ids[0x10000 >> 4];
+    static __thread uint64_t since, calls, empty, peeks, ids[0x10000 >> 4], raw_n, raw_lat, raw_max;
     static __thread uint32_t top[0x400];
     calls++;
     if (st != STATUS_SUCCESS) empty++;
@@ -394,6 +394,12 @@ NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULO
         uint32_t m = ((wb_msg *)Msg)->message;
         if (m < 0x400) top[m]++;
         else ids[(m & 0xffff) >> 4]++;
+        if (m == 0x00FF) {                         /* WM_INPUT: how long it waited in the queue */
+            uint32_t lat = now_ms() - ((wb_msg *)Msg)->time;
+            raw_n++;
+            raw_lat += lat;
+            if (lat > raw_max) raw_max = lat;
+        }
     }
     uint64_t now = fps_now_us();
     if (!since) since = now;
@@ -409,9 +415,11 @@ NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULO
             n += snprintf(buf + n, sizeof buf - n, " %s%#x=%u", user ? "~" : "", user ? bi << 4 : bi, best);
             if (user) ids[bi] = 0; else top[bi] = 0;
         }
+        if (raw_n) n += snprintf(buf + n, sizeof buf - n, "; WM_INPUT waited %.1f ms avg, %llu max",
+                                 (double)raw_lat / raw_n, (unsigned long long)raw_max);
         fprintf(stderr, "%s\n", buf);
         memset(top, 0, sizeof top); memset(ids, 0, sizeof ids);
-        calls = empty = peeks = 0;
+        calls = empty = peeks = raw_n = raw_lat = raw_max = 0;
         since = now;
     }
     return st;

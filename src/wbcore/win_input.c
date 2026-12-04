@@ -107,6 +107,30 @@ int lock_wanted(void)
 }
 
 /* win_lock held: WM_INPUT for a RegisterRawInputDevices mouse */
+/* WB_FPS=1: how raw mouse motion arrives, every 2 s (events, merged into an
+ * unread WM_INPUT, the longest pause between two, the motion in counts) */
+static void raw_stats(int dx, int dy, int merged)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("WB_FPS") != NULL;
+    if (!on || (!dx && !dy)) return;
+    static uint64_t since, last, events, merges, gap, dist;
+    uint64_t now = fps_now_us();
+    if (!since) since = now;
+    if (last && now - last > gap && now - last < 500000) gap = now - last;   /* pauses in a drag, not between drags */
+    last = now;
+    events++;
+    merges += merged;
+    dist += (uint64_t)(abs(dx) + abs(dy));
+    if (now - since >= 2000000) {
+        double sec = (now - since) / 1e6;
+        fprintf(stderr, "[fps] raw mouse: %.0f events/s, %.0f%% merged into an unread WM_INPUT, longest pause %.1f ms, "
+                "%.0f counts/s\n", events / sec, events ? 100.0 * merges / events : 0, gap / 1000.0, dist / sec);
+        since = now;
+        events = merges = gap = dist = 0;
+    }
+}
+
 static void post_raw(int dx, int dy, int flags, int data)
 {
     if (!raw_mouse) return;
@@ -125,11 +149,13 @@ static void post_raw(int dx, int dy, int flags, int data)
             if (abs(ox + dx) < 32000 && abs(oy + dy) < 32000) {
                 q->posted[q->n - 1].m.lparam = WB_RAW_PACK(ox + dx, oy + dy, 0, 0);
                 wake(q);
+                raw_stats(dx, dy, 1);
                 return;
             }
         }
     }
     post_to(q, w->hwnd, 0x00FF /* WM_INPUT */, 0 /* RIM_INPUT */, WB_RAW_PACK(dx, dy, flags, data));
+    if (!flags) raw_stats(dx, dy, 0);
 }
 
 static void h_pointer(uint32_t hwnd, int kind, int x, int y, int button, int pressed, int wheel, uint32_t time)
