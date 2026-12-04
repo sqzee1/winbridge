@@ -589,6 +589,27 @@ test: all
 clean:
 	rm -rf $(BUILD)
 
+# Installed layout: winbridge finds its DLLs at <dir of the binary>/lib/x86_64-windows
+# and the GUI driver at <dir>/lib/winbridge-gui.so (src/wbcore/path.c), so everything
+# goes under $(LIBEXECDIR) and $(BINDIR)/winbridge is a symlink (/proc/self/exe
+# resolves it). Packages: make install PREFIX=/usr DESTDIR="$pkgdir".
+PREFIX     ?= /usr/local
+BINDIR     ?= $(PREFIX)/bin
+LIBEXECDIR ?= $(PREFIX)/lib/winbridge
+.PHONY: install uninstall
+install: all
+	install -Dm755 $(BUILD)/winbridge $(DESTDIR)$(LIBEXECDIR)/winbridge
+	install -Dm755 $(GUI_SO) $(DESTDIR)$(LIBEXECDIR)/lib/winbridge-gui.so
+	install -d $(DESTDIR)$(LIBEXECDIR)/lib/x86_64-windows
+	install -m644 $(WINLIB)/*.dll $(WINLIB)/*.exe $(DESTDIR)$(LIBEXECDIR)/lib/x86_64-windows/
+	install -Dm755 tools/register-url-protocol.sh $(DESTDIR)$(LIBEXECDIR)/register-url-protocol.sh
+	install -d $(DESTDIR)$(BINDIR)
+	ln -sf $(LIBEXECDIR)/winbridge $(DESTDIR)$(BINDIR)/winbridge
+
+uninstall:
+	rm -rf $(DESTDIR)$(LIBEXECDIR)
+	rm -f $(DESTDIR)$(BINDIR)/winbridge
+
 -include $(HOST_OBJS:.o=.d) $(NTDLL_OBJS:.o=.d) $(K32_OBJS:.o=.d) $(GDI32_OBJS:.o=.d) $(USER32_OBJS:.o=.d)
 
 $(BUILD)/tests/vk_basic.exe: tests/vk_basic.c $(LIB)/libvulkan-1.a $(LIB)/libuser32.a $(LIB)/libgdi32.a $(LIB)/libkernel32.a $(GEN)/vkinc/.stamp
