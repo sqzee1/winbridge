@@ -427,6 +427,7 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     if (show && !was) w->pop_parent = own ? own->hwnd : 0;
     pthread_mutex_unlock(&win_lock);
     if (WasVisible) *WasVisible = (ULONG)was;
+    if (show != was) gl_window_moved(h);          /* GL/Vulkan subsurfaces leave or come back */
     if (!top || (show == was && state < 0)) return STATUS_SUCCESS;
 
     /* the display, outside the lock: the driver waits for its event thread */

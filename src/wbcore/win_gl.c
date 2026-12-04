@@ -112,6 +112,12 @@ placement place_of(uint32_t hwnd)
         p.w = client_w(w) > 0 ? client_w(w) : 1;
         p.h = client_h(w) > 0 ? client_h(w) : 1;
         origin_in_top(w, &p.x, &p.y);
+        /* a hidden window, or the child of a hidden one, shows nothing: put it
+         * wholly above-left of the client area, which parks the subsurface off
+         * screen. Qt keeps a hidden GL helper window at (0,0); its blank frame
+         * covered the File and Plugins menus in Roblox Studio. */
+        for (wwin *c = w; c; c = is_child(c) ? get_win(c->parent) : NULL)
+            if (!c->visible) { p.x = -p.w; p.y = -p.h; break; }
         p.top = t->hwnd;
         p.parent = t->drv && t->drv_shown ? t->drv : NULL;
         p.scale = (int)render_scale(t);
