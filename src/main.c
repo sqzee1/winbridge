@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
+#include <strings.h>
 #include <sys/time.h>
 #include <sys/syscall.h>
 #include <pthread.h>
@@ -106,6 +108,72 @@ static void prof_start(void)
     setitimer(ITIMER_PROF, &it, NULL);
 }
 
+/* Task managers that name a process by /proc/<pid>/exe (Mission Center) would list
+ * every program as "winbridge": run ourselves again through a link named after the
+ * exe, $XDG_CACHE_HOME/winbridge/exe/<hash of our path>/<Name.exe>. A hard link
+ * when the cache is on the same filesystem (refreshed when we are rebuilt), else a
+ * copy with our size and mtime. WB_DLL_PATH keeps the DLLs and the GUI driver next
+ * to the real binary, WB_HOST_EXE is what child processes and the wbserver run.
+ * WB_NO_EXE_ALIAS=1 turns it off; any failure just runs on as we are. */
+static void exe_alias(char **argv)
+{
+    if (getenv("WB_NO_EXE_ALIAS")) return;
+    char real[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", real, sizeof real - 1);
+    if (n <= 0) return;
+    real[n] = '\0';
+    if (strstr(real, " (deleted)")) return;
+    const char *want = strrchr(argv[1], '/');
+    want = want ? want + 1 : argv[1];
+    size_t wl = strlen(want);
+    if (wl < 5 || wl > 200 || strcasecmp(want + wl - 4, ".exe") || strchr(want, '\\')) return;
+    const char *have = strrchr(real, '/') + 1;
+    if (!strcmp(have, want)) return;                 /* already running as the alias */
+    struct stat rs, as;
+    if (stat(real, &rs) != 0) return;
+    uint64_t h = 1469598103934665603ULL;             /* FNV-1a of our path */
+    for (const char *c = real; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ULL;
+    char dir[PATH_MAX], alias[PATH_MAX], tmp[PATH_MAX];
+    const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    if (cache && *cache) snprintf(dir, sizeof dir, "%s/winbridge/exe/%016llx", cache, (unsigned long long)h);
+    else if (home && *home) snprintf(dir, sizeof dir, "%s/.cache/winbridge/exe/%016llx", home, (unsigned long long)h);
+    else return;
+    for (char *c = dir + 1; *c; c++) if (*c == '/') { *c = 0; mkdir(dir, 0755); *c = '/'; }
+    mkdir(dir, 0755);
+    if (snprintf(alias, sizeof alias, "%s/%s", dir, want) >= (int)sizeof alias) return;
+    int fresh = stat(alias, &as) == 0 &&
+                ((as.st_dev == rs.st_dev && as.st_ino == rs.st_ino) ||
+                 (as.st_size == rs.st_size && as.st_mtim.tv_sec == rs.st_mtim.tv_sec &&
+                  as.st_mtim.tv_nsec == rs.st_mtim.tv_nsec && (as.st_mode & 0111)));
+    if (!fresh) {
+        snprintf(tmp, sizeof tmp, "%s/.%s.%d", dir, want, (int)getpid());
+        unlink(tmp);
+        if (link(real, tmp) != 0) {                  /* another filesystem: copy */
+            int in = open(real, O_RDONLY | O_CLOEXEC);
+            int out = in < 0 ? -1 : open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0755);
+            int ok = out >= 0;
+            char buf[65536];
+            ssize_t r;
+            while (ok && (r = read(in, buf, sizeof buf)) > 0) if (write(out, buf, (size_t)r) != r) ok = 0;
+            if (ok) {
+                struct timespec ts[2] = { rs.st_atim, rs.st_mtim };
+                ok = futimens(out, ts) == 0;
+            }
+            if (out >= 0 && close(out) != 0) ok = 0;
+            if (in >= 0) close(in);
+            if (!ok) { unlink(tmp); return; }
+        }
+        if (rename(tmp, alias) != 0) { unlink(tmp); return; }
+    }
+    char dlls[PATH_MAX];
+    snprintf(dlls, sizeof dlls, "%.*s/lib/x86_64-windows", (int)(have - 1 - real), real);
+    setenv("WB_DLL_PATH", dlls, 0);                  /* an explicit WB_DLL_PATH wins */
+    setenv("WB_HOST_EXE", real, 1);
+    argv[0] = alias;
+    execv(alias, argv);
+    unsetenv("WB_HOST_EXE");                         /* runs on as winbridge */
+}
+
 /* Task managers show the program, not the launcher: main() already named the
  * process (comm, 15 bytes) after the exe; /proc/<pid>/cmdline drops our own path,
  * so it reads "/.../RobloxStudioBeta.exe args". argv is not used after this. */
@@ -129,6 +197,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: %s program.exe [args]\n", argv[0]);
         return 2;
     }
+    exe_alias(argv);                              /* may run us again under the exe's name */
     { const char *t = getenv("WB_TRACE"); wb_trace = !t ? 0 : !strcmp(t, "fail") ? 2 : !strcmp(t, "main") ? 3 : !strcmp(t, "slow") ? 4 : 1; }
     if (getenv("WB_PTRACER")) prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);   /* lets a debugger or profiler attach */
     { const char *b = strrchr(argv[1], '/'); prctl(PR_SET_NAME, b ? b + 1 : argv[1], 0, 0, 0); }   /* before any thread */

@@ -119,6 +119,14 @@ if [ -z "\${WB_SEM_ATUALIZAR:-}" ]; then
         fi
     fi
 fi
+# num scope app-<id do .desktop>-*.scope, como os ambientes gráficos fazem: gerenciadores
+# de tarefas (Mission Center, KDE) mostram o Studio e os processos filhos como "Roblox Studio"
+if [ -z "\${WB_SEM_SCOPE:-}" ] && command -v systemd-run >/dev/null && command -v systemd-escape >/dev/null &&
+   systemctl --user show-environment >/dev/null 2>&1; then
+    exec systemd-run --user --scope --slice=app.slice --quiet --collect \\
+        --unit="app-\$(systemd-escape roblox-studio-winbridge)-\$\$.scope" \\
+        "$wb" "\$raiz/atual/RobloxStudioBeta.exe" "\$@" >"\$log" 2>&1
+fi
 exec "$wb" "\$raiz/atual/RobloxStudioBeta.exe" "\$@" >"\$log" 2>&1
 EOF
 chmod 755 "$lancador"

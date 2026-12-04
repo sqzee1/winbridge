@@ -49,6 +49,11 @@ const char *wb_builtin_dir(void)
  * and the new process died at once with code 127). */
 int wb_self_exe(char *buf, size_t size)
 {
+    const char *host = getenv("WB_HOST_EXE");      /* we run through an exe-named alias (main.c) */
+    if (host && *host && strlen(host) < size && access(host, X_OK) == 0) {
+        memcpy(buf, host, strlen(host) + 1);
+        return 0;
+    }
     ssize_t n = readlink("/proc/self/exe", buf, size - 1);
     if (n <= 0) return -1;
     buf[n] = '\0';

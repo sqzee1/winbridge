@@ -287,6 +287,8 @@ NTSTATUS wb_NtSetInformationThread(HANDLE ThreadHandle, ULONG ThreadInformationC
         const UNICODE_STRING *us = ThreadInformation;
         if (!us) { st = STATUS_ACCESS_VIOLATION; break; }
         if (t->u.thread.remote || !us->Length || !us->Buffer) break;
+        /* the main thread's name is the process name on Linux: it stays the exe's */
+        if (t->u.thread.tid == (uint32_t)getpid()) break;
         char name[16];
         size_t o = 0;
         for (size_t i = 0; i < us->Length / sizeof(WCHAR) && o < 15; i++) {
