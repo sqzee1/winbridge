@@ -122,8 +122,31 @@ static int take_present(wwin *w, present_job *j)
 
 static void do_present(const present_job *j)
 {
+    static int fps = -1;
+    if (fps < 0) fps = getenv("WB_FPS") != NULL;
+    struct timespec a, b;
+    if (fps) clock_gettime(CLOCK_MONOTONIC, &a);
     if (drv) drv->present(j->drv, j->bits, j->stride, j->w, j->h, j->r.left, j->r.top,
                           j->r.right - j->r.left, j->r.bottom - j->r.top, j->use_fx ? &j->fx : NULL, j->scale);
+    if (!fps) return;
+    /* WB_FPS=1: GDI frames per second, pixels copied, time in the driver */
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    static uint64_t n, px, us, since;
+    static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    uint64_t now = (uint64_t)b.tv_sec * 1000000 + (uint64_t)b.tv_nsec / 1000;
+    pthread_mutex_lock(&m);
+    if (!since) since = now;
+    n++;
+    px += (uint64_t)j->w * j->h;
+    us += now - ((uint64_t)a.tv_sec * 1000000 + (uint64_t)a.tv_nsec / 1000);
+    if (now - since >= 2000000) {
+        double s = (now - since) / 1e6;
+        fprintf(stderr, "[fps] gdi: %.1f presents/s, %.1f Mpx/s copied, %.2f ms avg in the driver\n",
+                n / s, px / s / 1e6, us / 1000.0 / n);
+        n = px = us = 0;
+        since = now;
+    }
+    pthread_mutex_unlock(&m);
 }
 
 /* present every dirty top-level window of a thread; call without the lock */

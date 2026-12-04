@@ -51,9 +51,13 @@ NTSTATUS wb_NtUserGetThreadState(ULONG Which, PVOID Out)
                 else if (m >= WM_MOUSEMOVE && m <= 0x020E) qs |= m == WM_MOUSEMOVE ? 0x02 : 0x04;
                 else qs |= 0x08;                                        /* QS_POSTMESSAGE */
             }
-            if (q->timers) qs |= 0x10;                                  /* QS_TIMER (approximate) */
-            for (int i = 1; i < MAX_WINDOWS; i++)
-                if (windows[i] && windows[i]->used && windows[i]->tid == q->tid && windows[i]->has_update && windows[i]->visible) { qs |= 0x20; break; }
+            if (q->timers) {                                            /* QS_TIMER: one is due */
+                struct timespec now;
+                clock_gettime(CLOCK_MONOTONIC, &now);
+                for (timer *t = q->timers; t; t = t->next)
+                    if (!ts_before(&now, &t->due)) { qs |= 0x10; break; }
+            }
+            if (next_paint(q, 0)) qs |= 0x20;                           /* QS_PAINT */
         }
         v = qs;
         break;

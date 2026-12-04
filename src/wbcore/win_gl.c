@@ -269,6 +269,7 @@ static int swap(wb_wgl_current *p)
     if (!gw) { p->error = ERROR_INVALID_PIXEL_FORMAT; return -1; }
     if (!cur_rc || cur_hwnd != hwnd || !gw->surf) return 0;   /* nothing rendered here */
     uint32_t tid = 0;
+    uint64_t t0 = fps_now_us();
     if (gw->kind == WB_GLSURF_SUBSURFACE) {
         static int vsync = -1;                   /* Mesa waits for frame callbacks with no timeout: opt-in */
         if (vsync < 0) { const char *v = getenv("WB_GL_VSYNC"); vsync = v && *v == '1'; }
@@ -282,6 +283,7 @@ static int swap(wb_wgl_current *p)
     } else if (gw->kind == WB_GLSURF_PBUFFER) {
         tid = readback(gw);
     }
+    fps_note((1ULL << 60) | hwnd, gw->pw, gw->ph, fps_now_us() - t0);
     sync_current();                              /* a resize that came during the frame: the next one is right */
     if (tid) flush_thread(tid);
     return 0;

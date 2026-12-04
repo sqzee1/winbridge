@@ -21,6 +21,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/time.h>
+#include <sys/syscall.h>
+#include <pthread.h>
+#include <ucontext.h>
+#include <unistd.h>
 #include <unistd.h>
 
 extern void wb_gate_entry(void); /* gate.S */
@@ -51,6 +57,55 @@ static void *map_file(const char *path, int relocate_now)
     return base;
 }
 
+/* WB_PROF=dir: a sampling profiler. SIGPROF fires every ms of CPU time the
+ * process uses; the thread that is running records its instruction pointer.
+ * Every 2 s the samples go to dir/prof.<pid> as text lines "tid pc". */
+#define PROF_RING (1u << 20)
+static struct { uint64_t pc; uint32_t tid; } prof_ring[PROF_RING];
+static unsigned prof_head;
+
+static void prof_sig(int sig, siginfo_t *si, void *ctx)
+{
+    (void)sig; (void)si;
+    ucontext_t *uc = ctx;
+    unsigned i = __atomic_fetch_add(&prof_head, 1, __ATOMIC_RELAXED) % PROF_RING;
+    prof_ring[i].pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
+    prof_ring[i].tid = (uint32_t)syscall(SYS_gettid);
+}
+
+static void *prof_writer(void *arg)
+{
+    FILE *f = arg;
+    unsigned done = 0;
+    for (;;) {
+        sleep(2);
+        unsigned head = __atomic_load_n(&prof_head, __ATOMIC_RELAXED);
+        if (head - done > PROF_RING) done = head - PROF_RING;
+        for (; done != head; done++) fprintf(f, "%u %#llx\n", prof_ring[done % PROF_RING].tid, (unsigned long long)prof_ring[done % PROF_RING].pc);
+        fflush(f);
+    }
+    return NULL;
+}
+
+static void prof_start(void)
+{
+    const char *dir = getenv("WB_PROF");
+    if (!dir || !*dir) return;
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/prof.%d", dir, (int)getpid());
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = prof_sig;
+    sa.sa_flags = SA_SIGINFO | SA_RESTART;
+    sigaction(SIGPROF, &sa, NULL);
+    pthread_t t;
+    pthread_create(&t, NULL, prof_writer, f);
+    struct itimerval it = { { 0, 1000 }, { 0, 1000 } };
+    setitimer(ITIMER_PROF, &it, NULL);
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--server")) {   /* wbserver (started by the first client) */
@@ -62,6 +117,8 @@ int main(int argc, char **argv)
         return 2;
     }
     { const char *t = getenv("WB_TRACE"); wb_trace = !t ? 0 : !strcmp(t, "fail") ? 2 : !strcmp(t, "main") ? 3 : !strcmp(t, "slow") ? 4 : 1; }
+    if (getenv("WB_PTRACER")) prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);   /* lets a debugger or profiler attach */
+    prof_start();
     signal(SIGPIPE, SIG_IGN);                     /* writes to closed pipes return STATUS_PIPE_BROKEN */
     if (wb_child_init() < 0) {                    /* started by CreateProcess in another WinBridge? */
         fprintf(stderr, "winbridge: bad startup data from the parent process\n");

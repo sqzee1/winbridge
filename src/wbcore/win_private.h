@@ -252,6 +252,8 @@ typedef struct queue {
     uint64_t  quit_code;
     keychar   chars[16];
     int       nchar;
+    uint32_t *paint;               /* HWNDs that may wait for WM_PAINT (has_update set; may be stale) */
+    int       npaint, paint_cap;
 } queue;
 
 
@@ -320,6 +322,8 @@ void gl_thread_sync(void);
 int gl_waiting(uint32_t top);
 /* win_vk.c */
 void vk_windows_moved(void);
+uint64_t fps_now_us(void);
+void fps_note(uint64_t key, uint32_t w, uint32_t h, uint64_t blocked_us);
 void vk_window_destroyed(uint32_t hwnd);
 NTSTATUS vk_wsi_call(ULONG func, PVOID params);
 uint32_t now_ms(void);
@@ -334,6 +338,8 @@ wwin *hit_window(wwin *t, int x, int y, uint32_t skip);
 int same_level(const wwin *a, const wwin *b);
 void z_place(wwin *w, wwin *below);
 void invalidate(wwin *w, const wb_rect *r, int erase);
+void mark_update(wwin *w);
+wwin *next_paint(queue *q, uint64_t hfilter);
 WCHAR *wdup(const WCHAR *s);
 void to_utf8(const WCHAR *s, char *out, size_t cap);
 int wcsicmp_(const WCHAR *a, const WCHAR *b);

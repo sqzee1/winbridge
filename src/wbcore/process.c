@@ -288,7 +288,7 @@ NTSTATUS wb_NtWbCreateProcess(PVOID Parameters, PHANDLE ProcessHandle, PHANDLE T
      * crash handlers write minidumps of their parent). Yama's ptrace_scope 1
      * only lets ancestors do that, so name this child as our ptracer. One
      * process can name one: the last such child wins. */
-    if (pid > 0 && inh.gives_self) prctl(PR_SET_PTRACER, (unsigned long)pid, 0, 0, 0);
+    if (pid > 0 && inh.gives_self && !getenv("WB_PTRACER")) prctl(PR_SET_PTRACER, (unsigned long)pid, 0, 0, 0);
     wb_inherit_free(&inh);
     close(status_pipe[1]);
     if (suspended) close(resume_pipe[0]);

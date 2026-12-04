@@ -385,7 +385,7 @@ NTSTATUS wb_NtUserShowWindow(HANDLE Window, LONG Cmd, PULONG WasVisible)
     w->visible = show;
     if (show != was) layout_changed();
     if (show && !was) {
-        w->has_update = 1;
+        mark_update(w);
         w->erase = 1;
         w->update = (wb_rect){ 0, 0, client_w(w), client_h(w) };
         if (!is_child(w)) z_place(w, NULL);         /* shown top-levels come to the front */
@@ -654,8 +654,11 @@ NTSTATUS wb_NtUserWbSetParent(HANDLE Window, HANDLE Parent, PHANDLE Old)
     if (!w || (ph && !p)) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_HANDLE; }
     if (p && is_descendant(p, w->hwnd)) { pthread_mutex_unlock(&win_lock); return STATUS_INVALID_PARAMETER; }
     uint32_t old = is_child(w) ? w->parent : WB_HWND_DESKTOP;
-    int sx, sy;
-    screen_origin(w, &sx, &sy);
+    /* as on Windows, the window keeps its coordinates, now in the new parent's
+     * client area (or the screen's): Qt reparents native widgets that are at
+     * (0,0) and does not move them again; keeping the screen position put the
+     * Explorer of Roblox Studio outside its floating window when undocked */
+    int sx = w->wr.left, sy = w->wr.top;
     int cw = client_w(w), ch = client_h(w);
     if (is_child(w) && w->visible) {
         wwin *op = get_win(w->parent);
@@ -663,12 +666,10 @@ NTSTATUS wb_NtUserWbSetParent(HANDLE Window, HANDLE Parent, PHANDLE Old)
     }
     void *d = NULL;
     if (p) {
-        /* becomes a child: keeps its place on screen, its own surface goes away */
-        int px, py;
-        screen_origin(p, &px, &py);
+        /* becomes a child: its own surface goes away */
         w->style |= WS_CHILD;
         w->parent = p->hwnd;
-        w->wr = (wb_rect){ sx - px, sy - py, sx - px + cw, sy - py + ch };
+        w->wr = (wb_rect){ sx, sy, sx + cw, sy + ch };
         d = w->drv;
         w->drv = NULL;
         w->drv_shown = 0;

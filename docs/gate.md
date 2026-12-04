@@ -41,3 +41,6 @@ call [IAT NtWriteFile] ───────►  NtWriteFile:                   
 - Com `WB_DEBUG`, um `SIGPWR` mandado a uma thread (`tgkill`) imprime se ela está num serviço, os argumentos e os endereços de retorno Windows da pilha como `dll+offset` (nome tirado do diretório de exports, varredura limitada pelo `StackLimit`/`StackBase` do TEB). Serve para achar onde um processo multiprocesso travou sem depurador.
 - `WB_STUBS=1`: loga chamadas a serviços ainda não implementados e, ao sair, mostra o ranking das mais chamadas.
 - `WB_DEBUG=1`: mostra onde cada imagem PE foi mapeada.
+- `WB_FPS=1`: a cada 2 s, quadros por segundo de cada swapchain Vulkan e janela GL (quanto o present bloqueia, o maior intervalo), apresentações GDI por segundo, e quantas mensagens cada thread tirou da fila (chamadas vazias, os ids mais frequentes). Foi o que mostrou o Roblox Studio girando 400 mil `PeekMessage` vazios por segundo.
+- `WB_PROF=<dir>`: profiler por amostragem. `SIGPROF` a cada ms de CPU grava o RIP da thread que estava rodando; a cada 2 s as amostras vão para `<dir>/prof.<pid>` em linhas `tid pc`. Os endereços se resolvem com `/proc/<pid>/maps` (ELF) e com o diretório de exports das imagens PE.
+- `WB_PTRACER=1`: deixa qualquer processo do usuário se anexar (`PR_SET_PTRACER_ANY`), para `gdb -p` e `eu-stack -p` funcionarem com `ptrace_scope=1` sem ser o pai.

@@ -84,7 +84,7 @@ static int process_internal(queue *q, const entry *e, wb_msg *out)
     return 0;
 }
 
-NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULONG Flags, PULONG Kind)
+static NTSTATUS get_message(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULONG Flags, PULONG Kind)
 {
     if (!Msg || !Kind) return STATUS_ACCESS_VIOLATION;
     wb_msg *out = Msg;
@@ -149,11 +149,8 @@ NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULO
         }
         /* 4. WM_PAINT */
         if (!(Min || Max) || (WM_PAINT >= Min && WM_PAINT <= Max)) {
-            for (int i = 1; i < MAX_WINDOWS; i++) {
-                wwin *w = windows[i];
-                if (!w || !w->used || w->tid != tid || !w->has_update || !w->visible) continue;
-                if (hfilter && hfilter != (uint64_t)-1 && w->hwnd != hfilter) continue;
-                if (hfilter == (uint64_t)-1) continue;
+            wwin *w = hfilter == (uint64_t)-1 ? NULL : next_paint(q, hfilter);
+            if (w) {
                 fill_msg(out, w->hwnd, WM_PAINT, 0, 0);
                 *Kind = WB_MSG_POSTED;
                 pthread_mutex_unlock(&win_lock);
@@ -376,4 +373,43 @@ NTSTATUS wb_NtUserKillTimer(HANDLE Window, ULONG_PTR Id)
     }
     pthread_mutex_unlock(&win_lock);
     return found ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+}
+
+/* WB_FPS=1: what the main loop takes from the queue, every 2 s */
+NTSTATUS wb_NtUserGetMessage(PVOID Msg, HANDLE Window, ULONG Min, ULONG Max, ULONG Flags, PULONG Kind)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("WB_FPS") != NULL;
+    NTSTATUS st = get_message(Msg, Window, Min, Max, Flags, Kind);
+    if (!on) return st;
+    static __thread uint64_t since, calls, empty, peeks, ids[0x10000 >> 4];
+    static __thread uint32_t top[0x400];
+    calls++;
+    if (st != STATUS_SUCCESS) empty++;
+    else if (!(Flags & WB_GM_REMOVE)) peeks++;
+    else {
+        uint32_t m = ((wb_msg *)Msg)->message;
+        if (m < 0x400) top[m]++;
+        else ids[(m & 0xffff) >> 4]++;
+    }
+    uint64_t now = fps_now_us();
+    if (!since) since = now;
+    if (now - since >= 2000000) {
+        char buf[1024];
+        int n = snprintf(buf, sizeof buf, "[fps] msgs tid %u: %llu calls, %llu empty, %llu peeks;", cur_tid(),
+                         (unsigned long long)calls, (unsigned long long)empty, (unsigned long long)peeks);
+        for (int k = 0; k < 8; k++) {           /* the busiest message ids */
+            uint32_t best = 0, bi = 0; int user = 0;
+            for (uint32_t i = 0; i < 0x400; i++) if (top[i] > best) { best = top[i]; bi = i; user = 0; }
+            for (uint32_t i = 0; i < (0x10000 >> 4); i++) if (ids[i] > best) { best = (uint32_t)ids[i]; bi = i; user = 1; }
+            if (!best) break;
+            n += snprintf(buf + n, sizeof buf - n, " %s%#x=%u", user ? "~" : "", user ? bi << 4 : bi, best);
+            if (user) ids[bi] = 0; else top[bi] = 0;
+        }
+        fprintf(stderr, "%s\n", buf);
+        memset(top, 0, sizeof top); memset(ids, 0, sizeof ids);
+        calls = empty = peeks = 0;
+        since = now;
+    }
+    return st;
 }

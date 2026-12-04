@@ -124,6 +124,54 @@ static void fix_caps(vk_surf *vs, VkSurfaceCapabilitiesKHR *c)
 
 static NTSTATUS ok_or(int r) { return r == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED; }
 
+/* WB_FPS=1: per swapchain (and per GL window, key with bit 60), presents per
+ * second, the time the present blocks and the longest gap, every 2 s */
+uint64_t fps_now_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000;
+}
+
+void fps_note(uint64_t sc, uint32_t w, uint32_t h, uint64_t blocked_us)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("WB_FPS") != NULL;
+    if (!on) return;
+    static struct { uint64_t sc, n, blocked, worst, gap_worst, last; uint32_t w, h; } st[32];
+    static uint64_t since;
+    static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&m);
+    uint64_t now = fps_now_us();
+    if (!since) since = now;
+    int i;
+    for (i = 0; i < 32 && st[i].sc && st[i].sc != sc; i++) {}
+    if (i < 32) {
+        if (!st[i].sc) st[i].sc = sc;
+        st[i].n++;
+        st[i].blocked += blocked_us;
+        if (blocked_us > st[i].worst) st[i].worst = blocked_us;
+        if (st[i].last && now - st[i].last > st[i].gap_worst) st[i].gap_worst = now - st[i].last;
+        st[i].last = now;
+        st[i].w = w; st[i].h = h;
+    }
+    if (now - since >= 2000000) {
+        double secs = (now - since) / 1e6;
+        int keep = 0;
+        for (int k = 0; k < 32 && st[k].sc; k++) {
+            if (!st[k].n) continue;                 /* quiet for 2 s: its slot goes */
+            fprintf(stderr, "[fps] %s %#llx %ux%u: %.1f fps, present blocks avg %.2f ms max %.2f ms, worst gap %.1f ms\n",
+                    (st[k].sc >> 60) ? "gl" : "vk", (unsigned long long)(st[k].sc & ~(0xfULL << 60)), st[k].w, st[k].h,
+                    st[k].n / secs, st[k].blocked / 1000.0 / st[k].n, st[k].worst / 1000.0, st[k].gap_worst / 1000.0);
+            st[k].n = st[k].blocked = st[k].worst = st[k].gap_worst = 0;
+            st[keep++] = st[k];
+        }
+        for (int k = keep; k < 32; k++) st[k].sc = 0;
+        since = now;
+    }
+    pthread_mutex_unlock(&m);
+}
+
 NTSTATUS vk_wsi_call(ULONG func, PVOID params)
 {
     uint64_t *s = params;
@@ -246,8 +294,14 @@ NTSTATUS vk_wsi_call(ULONG func, PVOID params)
             }
         }
         pthread_mutex_unlock(&vk_lock);
+        uint64_t t0 = fps_now_us();
         int r = vk(func, s);
+        uint64_t t1 = fps_now_us();
         for (int i = 0; i < ncommit; i++) vkdrv(WB_VKDRV_COMMIT_PARENT, &commits[i]);
+        for (uint32_t i = 0; i < n; i++) {
+            vk_swap *sw = find_swap((uint64_t)pi->pSwapchains[i]);
+            fps_note((uint64_t)pi->pSwapchains[i], sw ? sw->w : 0, sw ? sw->h : 0, t1 - t0);
+        }
         if (r == 0 && stale && (int32_t)s[2] == VK_SUCCESS) s[2] = (uint64_t)(int64_t)VK_SUBOPTIMAL_KHR;
         return ok_or(r);
     }

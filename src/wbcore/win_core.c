@@ -251,7 +251,7 @@ void invalidate(wwin *w, const wb_rect *r, int erase)
     wb_rect full = { 0, 0, client_w(w), client_h(w) }, x = full;
     if (r && !rect_intersect(&x, r, &full)) return;
     rect_union(&w->update, &x);
-    w->has_update = !rect_empty(&w->update);
+    if (!rect_empty(&w->update)) mark_update(w);
     if (erase) w->erase = 1;
     queue *q = get_queue(w->tid, 0);
     if (q) wake(q);
@@ -286,6 +286,40 @@ int wcsicmp_(const WCHAR *a, const WCHAR *b)
     }
 }
 
+
+/* w waits for WM_PAINT: its thread's queue lists it, so GetMessage and
+ * GetQueueStatus need not walk every window (Qt asks thousands of times a frame) */
+void mark_update(wwin *w)
+{
+    w->has_update = 1;
+    queue *q = get_queue(w->tid, 1);
+    if (!q) return;
+    for (int i = 0; i < q->npaint; i++) if (q->paint[i] == w->hwnd) return;
+    if (q->npaint == q->paint_cap) {
+        int cap = q->paint_cap ? q->paint_cap * 2 : 32;
+        uint32_t *n = realloc(q->paint, (size_t)cap * sizeof *n);
+        if (!n) return;
+        q->paint = n;
+        q->paint_cap = cap;
+    }
+    q->paint[q->npaint++] = w->hwnd;
+}
+
+/* the first visible window of q waiting for WM_PAINT (hfilter: 0 any, else that HWND);
+ * entries that no longer wait leave the list; lock held */
+wwin *next_paint(queue *q, uint64_t hfilter)
+{
+    for (int i = 0; i < q->npaint; ) {
+        wwin *w = get_win(q->paint[i]);
+        if (!w || !w->used || w->tid != q->tid || !w->has_update) {
+            q->paint[i] = q->paint[--q->npaint];
+            continue;
+        }
+        if (w->visible && (!hfilter || w->hwnd == hfilter)) return w;
+        i++;
+    }
+    return NULL;
+}
 
 queue *get_queue(uint32_t tid, int create)
 {
