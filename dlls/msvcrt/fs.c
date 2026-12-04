@@ -187,9 +187,11 @@ typedef struct {
     char  alt[14];
 } find_data_a;
 
-struct crt_finddata32  { uint32_t attrib; int32_t time_create, time_access, time_write; uint32_t size; char name[260]; };
-struct crt_finddata64  { uint32_t attrib; int64_t time_create, time_access, time_write; int64_t size; char name[260]; };
-struct crt_finddatai64 { uint32_t attrib; int32_t time_create, time_access, time_write; int64_t size; char name[260]; };
+/* On x64, time_t is 64 bits in msvcrt.dll too: _findfirst takes what the
+ * headers call _finddata64i32_t (mingw-w64 14 links _findfirst64i32 straight
+ * to it) and _findfirsti64 takes __finddata64_t, the same as _findfirst64. */
+struct crt_finddata64i32 { uint32_t attrib; int64_t time_create, time_access, time_write; uint32_t size; char name[260]; };
+struct crt_finddata64    { uint32_t attrib; int64_t time_create, time_access, time_write; int64_t size; char name[260]; };
 
 #define FILL_FIND(fd, d) do { (fd)->attrib = (d).attrs; (fd)->time_create = ft_to_time(&(d).create); \
     (fd)->time_access = ft_to_time(&(d).access); (fd)->time_write = ft_to_time(&(d).write); \
@@ -208,12 +210,12 @@ static int find_next(intptr_t h, find_data_a *d)
     return 0;
 }
 
-CRT intptr_t _findfirst(const char *s, struct crt_finddata32 *fd)    { find_data_a d; intptr_t h = find_first(s, &d); if (h != -1) FILL_FIND(fd, d); return h; }
-CRT int      _findnext(intptr_t h, struct crt_finddata32 *fd)        { find_data_a d; if (find_next(h, &d)) return -1; FILL_FIND(fd, d); return 0; }
+CRT intptr_t _findfirst(const char *s, struct crt_finddata64i32 *fd) { find_data_a d; intptr_t h = find_first(s, &d); if (h != -1) FILL_FIND(fd, d); return h; }
+CRT int      _findnext(intptr_t h, struct crt_finddata64i32 *fd)     { find_data_a d; if (find_next(h, &d)) return -1; FILL_FIND(fd, d); return 0; }
 CRT intptr_t _findfirst64(const char *s, struct crt_finddata64 *fd)  { find_data_a d; intptr_t h = find_first(s, &d); if (h != -1) FILL_FIND(fd, d); return h; }
 CRT int      _findnext64(intptr_t h, struct crt_finddata64 *fd)      { find_data_a d; if (find_next(h, &d)) return -1; FILL_FIND(fd, d); return 0; }
-CRT intptr_t _findfirsti64(const char *s, struct crt_finddatai64 *fd){ find_data_a d; intptr_t h = find_first(s, &d); if (h != -1) FILL_FIND(fd, d); return h; }
-CRT int      _findnexti64(intptr_t h, struct crt_finddatai64 *fd)    { find_data_a d; if (find_next(h, &d)) return -1; FILL_FIND(fd, d); return 0; }
+CRT intptr_t _findfirsti64(const char *s, struct crt_finddata64 *fd){ find_data_a d; intptr_t h = find_first(s, &d); if (h != -1) FILL_FIND(fd, d); return h; }
+CRT int      _findnexti64(intptr_t h, struct crt_finddata64 *fd)    { find_data_a d; if (find_next(h, &d)) return -1; FILL_FIND(fd, d); return 0; }
 CRT int      _findclose(intptr_t h) { return FindClose((HANDLE)h) ? 0 : -1; }
 
 CRT int _getpid(void) { return (int)GetCurrentProcessId(); }

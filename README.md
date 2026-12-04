@@ -91,6 +91,8 @@ sh tools/pe-imports.sh programa.exe               # o que um exe precisa das DLL
 sh tools/stress.sh 30 build/tests/ldr_basic.exe   # repete para caçar race
 ```
 
+Toolchains mingw-w64 com UCRT como CRT padrão (CachyOS/Arch) são detectados pelo Makefile, que passa `-mcrtdll=msvcrt-os` aos programas com CRT (`cmd.exe`, `reg.exe`, testes): ainda não há `ucrtbase` próprio.
+
 Variáveis úteis: `WB_PREFIX=<dir>`, `WB_ENV_<NOME>=valor`, `WB_TRACE=1`, `WB_STUBS=1`, `WB_DEBUG=1`, `WB_FORCE_RELOC=1`, `WB_ALLOW_MISSING=1` e `WB_DLL_PATH=<dir>`.
 
 ## Layout

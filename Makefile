@@ -78,6 +78,21 @@ TEST_EXES += $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 endif
 TEST_CFLAGS := $(PE_CFLAGS) -Wno-cast-function-type -Wl,--dynamicbase
 
+# Programs built with the normal mingw CRT import msvcrt.dll (our own; there
+# is no own ucrtbase yet, docs/PLANO.md phase 4). Toolchains configured with
+# UCRT as the default (CachyOS/Arch mingw-w64 14) would import the
+# api-ms-win-crt-* sets instead, so pick msvcrt explicitly there. C++ also
+# links statically (that libstdc++ wants libwinpthread-1.dll) and needs
+# tools/mingw/msvcrt_cxx.h for <cstdlib>.
+MINGW_UCRT := $(shell $(MINGW) -E -dM -include _mingw.h -x c /dev/null 2>/dev/null | grep -c 'define _UCRT\b')
+ifneq ($(MINGW_UCRT),1)
+CRT_FLAGS :=
+CXX_CRT_FLAGS := -static-libgcc -static-libstdc++
+else
+CRT_FLAGS := -mcrtdll=msvcrt-os
+CXX_CRT_FLAGS := $(CRT_FLAGS) -include tools/mingw/msvcrt_cxx.h -static
+endif
+
 .PHONY: all test clean
 CMD_EXE := $(WINLIB)/cmd.exe
 REG_EXE := $(WINLIB)/reg.exe
@@ -87,11 +102,11 @@ all: $(BUILD)/winbridge $(GUI_SO) $(NTDLL) $(KERNEL32) $(MSVCRT) $(ADVAPI32) $(G
 # ---- programs shipped in system32 (ordinary Windows programs, normal mingw CRT)
 $(CMD_EXE): programs/cmd/cmd.c
 	@mkdir -p $(dir $@)
-	$(MINGW) -O2 -Wall -Wextra -Wno-format -o $@ $< -lshell32
+	$(MINGW) $(CRT_FLAGS) -O2 -Wall -Wextra -Wno-format -o $@ $< -lshell32
 
 $(REG_EXE): programs/reg/reg.c
 	@mkdir -p $(dir $@)
-	$(MINGW) -O2 -Wall -Wextra -Wno-format -municode -o $@ $<
+	$(MINGW) $(CRT_FLAGS) -O2 -Wall -Wextra -Wno-format -municode -o $@ $<
 
 $(GEN)/.stamp: spec/ntsvc.spec tools/gen_ntsvc.py
 	$(PYTHON) tools/gen_ntsvc.py spec/ntsvc.spec $(GEN)
@@ -524,21 +539,21 @@ $(BUILD)/tests/gui_demo7b.exe: tests/gui_demo7b.c $(LIB)/libuser32.a $(LIB)/libg
 
 $(BUILD)/tests/child.exe: tests/child.c
 	@mkdir -p $(dir $@)
-	$(MINGW) -O2 -Wno-format -o $@ $<
+	$(MINGW) $(CRT_FLAGS) -O2 -Wno-format -o $@ $<
 
 # Ordinary programs: the normal mingw-w64 toolchain and CRT, exactly as a
 # developer would build them for Windows (imports msvcrt.dll + kernel32.dll).
 $(BUILD)/tests/crt_hello.exe: tests/crt_hello.c
 	@mkdir -p $(dir $@)
-	$(MINGW) -O2 -Wno-format -o $@ $<
+	$(MINGW) $(CRT_FLAGS) -O2 -Wno-format -o $@ $<
 
 $(BUILD)/tests/crt_files.exe: tests/crt_files.c
 	@mkdir -p $(dir $@)
-	$(MINGW) -O2 -Wno-format -o $@ $<
+	$(MINGW) $(CRT_FLAGS) -O2 -Wno-format -o $@ $<
 
 $(BUILD)/tests/cxx_eh.exe: tests/cxx_eh.cpp
 	@mkdir -p $(dir $@)
-	$(MINGW:gcc=g++) -O2 -static-libgcc -static-libstdc++ -o $@ $<
+	$(MINGW:gcc=g++) -O2 $(CXX_CRT_FLAGS) -o $@ $<
 
 # Each test runs normally and relocated; when tests/expected/<name>.out
 # exists, stdout must match it exactly.
