@@ -21,9 +21,11 @@
 #include "wb/context.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <linux/futex.h>
 #include <sched.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
@@ -279,8 +281,32 @@ NTSTATUS wb_NtSetInformationThread(HANDLE ThreadHandle, ULONG ThreadInformationC
             st = STATUS_INVALID_PARAMETER;
         break;
     }
+    case ThreadNameInformation_: {
+        /* the host thread's name (15 bytes of UTF-8), what top and gdb show */
+        if (ThreadInformationLength != sizeof(UNICODE_STRING)) { st = STATUS_INFO_LENGTH_MISMATCH; break; }
+        const UNICODE_STRING *us = ThreadInformation;
+        if (!us) { st = STATUS_ACCESS_VIOLATION; break; }
+        if (t->u.thread.remote || !us->Length || !us->Buffer) break;
+        char name[16];
+        size_t o = 0;
+        for (size_t i = 0; i < us->Length / sizeof(WCHAR) && o < 15; i++) {
+            WCHAR c = us->Buffer[i];
+            if (c < 0x20) continue;
+            if (c < 0x80) { name[o++] = (char)c; continue; }
+            if (c < 0x800) { if (o + 2 > 15) break; name[o++] = (char)(0xC0 | c >> 6); name[o++] = (char)(0x80 | (c & 0x3F)); continue; }
+            if (c >= 0xD800 && c < 0xE000) { name[o++] = '?'; continue; }
+            if (o + 3 > 15) break;
+            name[o++] = (char)(0xE0 | c >> 12); name[o++] = (char)(0x80 | ((c >> 6) & 0x3F)); name[o++] = (char)(0x80 | (c & 0x3F));
+        }
+        name[o] = 0;
+        char path[64];
+        snprintf(path, sizeof path, "/proc/self/task/%u/comm", (unsigned)t->u.thread.tid);
+        int fd = open(path, O_WRONLY | O_CLOEXEC);
+        if (fd >= 0) { if (write(fd, name, o) < 0) { /* the thread already exited */ } close(fd); }
+        break;
+    }
     case ThreadPriority_: case ThreadBasePriority_: case ThreadIdealProcessor_: case ThreadPriorityBoost_:
-    case ThreadHideFromDebugger_: case ThreadNameInformation_:
+    case ThreadHideFromDebugger_:
         break;              /* scheduling hints and debugger metadata: nothing to change on the host */
     default:
         st = STATUS_NOT_IMPLEMENTED;

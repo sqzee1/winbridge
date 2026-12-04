@@ -789,9 +789,18 @@ K32 BOOL QueryUnbiasedInterruptTime(ULONGLONG *t) { QueryUnbiasedInterruptTimePr
 K32 void QueryInterruptTimePrecise(ULONGLONG *t) { QueryUnbiasedInterruptTimePrecise(t); }
 K32 void QueryInterruptTime(ULONGLONG *t) { QueryUnbiasedInterruptTimePrecise(t); }
 
-/* thread names are not kept: debuggers are the only readers */
+/* thread names go to the host thread (/proc/<pid>/task/<tid>/comm: top, btop, gdb);
+ * GetThreadDescription still answers an empty name */
 HLOCAL LocalAlloc(UINT flags, SIZE_T size);
-K32 HRESULT SetThreadDescription(HANDLE thread, LPCWSTR desc) { (void)thread; (void)desc; return 0; }
+K32 HRESULT SetThreadDescription(HANDLE thread, LPCWSTR desc)
+{
+    UNICODE_STRING us = { 0, 0, (PWSTR)desc };
+    size_t n = 0;
+    while (desc && desc[n] && n < 0x7FFF) n++;
+    us.Length = us.MaximumLength = (USHORT)(n * sizeof(WCHAR));
+    NTSTATUS st = NtSetInformationThread(thread, 38 /* ThreadNameInformation */, &us, sizeof us);
+    return NT_SUCCESS(st) ? 0 : (HRESULT)(0x10000000 | st);   /* HRESULT_FROM_NT */
+}
 K32 HRESULT GetThreadDescription(HANDLE thread, LPWSTR *desc)
 {
     (void)thread;

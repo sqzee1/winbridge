@@ -46,6 +46,7 @@
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -53,6 +54,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/timerfd.h>
 #include <time.h>
@@ -454,6 +456,30 @@ static void p_axis_discrete(void *d, struct wl_pointer *p, uint32_t a, int32_t v
 static const struct wl_pointer_listener pointer_listener = {
     p_enter, p_leave, p_motion, p_button, p_axis, p_frame, p_axis_source, p_axis_stop, p_axis_discrete,
 };
+
+/* the program's exe name, lowercase ("robloxstudiobeta.exe"), like other Windows
+ * layers use for the window class: desktop files match it with StartupWMClass and
+ * task bars group and label windows by it. The launcher put the exe first in
+ * /proc/self/cmdline. */
+static const char *app_id(void)
+{
+    static char id[128];
+    if (id[0]) return id;
+    snprintf(id, sizeof id, "winbridge");
+    char buf[4096];
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return id;
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) return id;
+    buf[n] = 0;
+    const char *b = strrchr(buf, '/');
+    b = b ? b + 1 : buf;
+    size_t l = strlen(b);
+    if (l < 5 || l >= sizeof id || strcasecmp(b + l - 4, ".exe")) return id;
+    for (size_t i = 0; i <= l; i++) id[i] = (char)tolower((unsigned char)b[i]);
+    return id;
+}
 
 /* ---------------- pointer lock ----------------
  * A program that hides the cursor and keeps putting it back with SetCursorPos
@@ -987,7 +1013,7 @@ static void *drv_create(uint32_t win, const char *title, int w, int h, const wb_
         s->top = xdg_surface_get_toplevel(s->xdg);
         xdg_toplevel_add_listener(s->top, &top_listener, s);
         xdg_toplevel_set_title(s->top, title ? title : "");
-        xdg_toplevel_set_app_id(s->top, "winbridge");
+        xdg_toplevel_set_app_id(s->top, app_id());
         if (s->kind == WB_SURF_TRANSIENT && s->parent->top) xdg_toplevel_set_parent(s->top, s->parent->top);
         set_deco(s, o ? o->decorations : 1);
         if (s->fixed) {                       /* before the first commit: the compositor decides tiling then */

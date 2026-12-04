@@ -106,6 +106,19 @@ static void prof_start(void)
     setitimer(ITIMER_PROF, &it, NULL);
 }
 
+/* Task managers show the program, not the launcher: main() already named the
+ * process (comm, 15 bytes) after the exe; /proc/<pid>/cmdline drops our own path,
+ * so it reads "/.../RobloxStudioBeta.exe args". argv is not used after this. */
+static void set_process_name(int argc, char **argv)
+{
+    char *start = argv[0], *end = argv[argc - 1] + strlen(argv[argc - 1]) + 1;
+    for (int i = 1; i < argc; i++) if (argv[i] != argv[i - 1] + strlen(argv[i - 1]) + 1) return;   /* not one block */
+    size_t skip = strlen(argv[0]) + 1, len = (size_t)(end - start) - skip;
+    memmove(start, start + skip, len);
+    memset(start + len, 0, skip);
+    for (int i = 0; i < argc; i++) argv[i] = NULL;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--server")) {   /* wbserver (started by the first client) */
@@ -118,6 +131,7 @@ int main(int argc, char **argv)
     }
     { const char *t = getenv("WB_TRACE"); wb_trace = !t ? 0 : !strcmp(t, "fail") ? 2 : !strcmp(t, "main") ? 3 : !strcmp(t, "slow") ? 4 : 1; }
     if (getenv("WB_PTRACER")) prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);   /* lets a debugger or profiler attach */
+    { const char *b = strrchr(argv[1], '/'); prctl(PR_SET_NAME, b ? b + 1 : argv[1], 0, 0, 0); }   /* before any thread */
     prof_start();
     signal(SIGPIPE, SIG_IGN);                     /* writes to closed pipes return STATUS_PIPE_BROKEN */
     if (wb_child_init() < 0) {                    /* started by CreateProcess in another WinBridge? */
@@ -165,6 +179,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    set_process_name(argc, argv);
     wb_child_wait_resume();                 /* CREATE_SUSPENDED: until the parent resumes us */
     wb_thread_run_main(ldr_init, wb_peb()); /* does not return */
     return 0;

@@ -24,6 +24,8 @@ WaitForSingleObject / GetExitCodeProcess
 - O código de saída chega inteiro (`0xC0000005` incluso), não truncado a 8 bits como no Linux.
 - O filho (e o wbserver) executa o binário `winbridge` que está no disco (`wb_self_exe`). Se ele foi recompilado com o pai aberto, o `readlink` de `/proc/self/exe` termina em ` (deleted)`; o sufixo sai e o filho usa o binário novo. Antes o `execve` falhava e o filho morria em milissegundos com código 127 (os playtests de cliente/servidor do Roblox Studio não abriam).
 - Um filho morto por sinal sem reportar recebe um código equivalente: `SIGSEGV` vira `0xC0000005`, `SIGKILL` sem `TerminateProcess` vira `0xC000013A`.
+- No gerenciador de tarefas o processo aparece pelo exe: o `winbridge` muda o nome (`comm`, 15 bytes) para o nome do arquivo (`RobloxStudioBet`) antes de criar threads, e tira o próprio caminho de `/proc/<pid>/cmdline`, que passa a começar no exe (`/…/RobloxStudioBeta.exe args`). `/proc/<pid>/exe` continua apontando para o `winbridge`. As janelas usam como `app_id` o nome do exe em minúsculas (`robloxstudiobeta.exe`), que o `StartupWMClass` de um `.desktop` casa para mostrar nome e ícone.
+- `SetThreadDescription` dá nome à thread no host (`/proc/<pid>/task/<tid>/comm`, 15 bytes de UTF-8), visto no `top -H`, no `btop` e no `gdb`.
 - `TerminateProcess(filho, código)` envia `SIGKILL` e fixa o código pedido.
 - `CREATE_SUSPENDED`: o filho espera um byte no pipe de resume antes de entrar no `ntdll`. `ResumeThread` na thread principal dele envia esse byte.
 
