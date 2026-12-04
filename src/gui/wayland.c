@@ -785,18 +785,37 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps)
 static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
 static const struct wl_seat_listener seat_listener = { seat_caps, seat_name };
 
+/* each output's geometry, kept until its mode says whether it is the screen */
+static struct { struct wl_output *o; int32_t pw, ph; char name[64]; } outs[8];
+
 static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sub,
                          const char *make, const char *model, int32_t tr)
 {
-    (void)d; (void)o; (void)x; (void)y; (void)sub; (void)make; (void)tr;
-    screen.phys_w_mm = pw;
-    screen.phys_h_mm = ph;
-    snprintf(screen.name, sizeof screen.name, "%s", model ? model : "");
+    (void)d; (void)x; (void)y; (void)sub; (void)make; (void)tr;
+    int i;
+    for (i = 0; i < 8 && outs[i].o && outs[i].o != o; i++) {}
+    if (i == 8) i = 7;
+    outs[i].o = o;
+    outs[i].pw = pw;
+    outs[i].ph = ph;
+    snprintf(outs[i].name, sizeof outs[i].name, "%s", model ? model : "");
 }
 static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w, int32_t h, int32_t r)
 {
-    (void)d; (void)o;
-    if (flags & WL_OUTPUT_MODE_CURRENT) { screen.width = w; screen.height = h; if (r > 0) screen.refresh_mhz = r; }
+    (void)d;
+    /* one screen for Windows: the output with the highest refresh rate (programs cap
+     * their frame rate to it: Roblox Studio ran at 60 on a 144 Hz monitor because a
+     * 60 Hz second monitor was announced last) */
+    if ((flags & WL_OUTPUT_MODE_CURRENT) && (r <= 0 || r >= screen.refresh_mhz || !screen.width)) {
+        screen.width = w; screen.height = h;
+        if (r > 0) screen.refresh_mhz = r;
+        for (int i = 0; i < 8; i++)
+            if (outs[i].o == o) {
+                screen.phys_w_mm = outs[i].pw;
+                screen.phys_h_mm = outs[i].ph;
+                snprintf(screen.name, sizeof screen.name, "%s", outs[i].name);
+            }
+    }
 }
 static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
 static void out_scale(void *d, struct wl_output *o, int32_t f) { (void)d; (void)o; screen.scale = f > 0 ? f : 1; }
@@ -1288,6 +1307,7 @@ typedef struct glsub {
     struct wl_surface *surface;
     struct wl_subsurface *sub;
     struct wp_viewport *viewport;
+    int bw, bh;                     /* size of the buffers the next commit brings (0: the window's) */
     struct glsub *next;
 } glsub;
 
@@ -1350,11 +1370,25 @@ void wb_wl_sub_attach(void *p, void *parent)
     wl_display_flush(display);
 }
 
+/* the buffers its next commit brings are bw x bh (a swapchain not yet
+ * recreated after a resize): crops must stay inside them */
+void wb_wl_sub_buffer(void *p, int bw, int bh)
+{
+    glsub *g = p;
+    if (g) { g->bw = bw; g->bh = bh; }
+}
+
 /* x, y, w, h: the GL window in the top-level's pixels; cropped to pw x ph */
 void wb_wl_sub_place(void *p, int x, int y, int w, int h, int pw, int ph, int scale)
 {
     glsub *g = p;
     if (!g || !g->sub) return;
+    /* a crop past the buffer is a protocol error ("Box doesn't fit") that ends the
+     * connection: crop as if the window were the buffer's size while they differ */
+    if (g->bw > 0 && g->bh > 0) {
+        if (w > g->bw) w = g->bw;
+        if (h > g->bh) h = g->bh;
+    }
     if (scale < 60 || (!g->viewport && scale % 120)) scale = 120;
     int l = x < 0 ? 0 : x, t = y < 0 ? 0 : y;
     int r = x + w > pw ? pw : x + w, b = y + h > ph ? ph : y + h;

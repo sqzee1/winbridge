@@ -43,6 +43,7 @@ struct wl_display *wb_wl_display(void);
 void *wb_wl_sub_create(void *parent, struct wl_surface **out);
 void wb_wl_sub_attach(void *sub, void *parent);
 void wb_wl_sub_place(void *sub, int x, int y, int w, int h, int pw, int ph, int scale);
+void wb_wl_sub_buffer(void *sub, int bw, int bh);
 void wb_wl_sub_commit_parent(void *sub, int pw, int ph);
 void wb_wl_sub_destroy(void *sub);
 
@@ -435,6 +436,7 @@ static int vkdrv_call(uint32_t op, void *params)
         wb_vkdrv_surface *p = params;
         if (!p->sub) return 0;
         wb_wl_sub_attach(p->sub, p->parent);
+        wb_wl_sub_buffer(p->sub, p->bw, p->bh);
         if (p->parent) wb_wl_sub_place(p->sub, p->x, p->y, p->w, p->h, p->pw, p->ph, p->scale120);
         return 0;
     }

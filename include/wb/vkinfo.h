@@ -43,6 +43,7 @@ typedef struct {
     uint64_t surface;              /* VkSurfaceKHR */
     void    *sub;                  /* the driver's subsurface (NULL: headless) */
     int32_t  result;               /* VkResult */
+    int32_t  bw, bh;               /* PLACE: the size of the images the next present shows (0: unknown) */
 } wb_vkdrv_surface;
 
 typedef struct {

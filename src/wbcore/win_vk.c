@@ -45,6 +45,7 @@ typedef struct {
     uint64_t surface;              /* 0: free */
     uint32_t hwnd;
     void    *instance, *sub, *parent;
+    uint32_t bw, bh;               /* extent of the swapchain last presented */
 } vk_surf;
 
 typedef struct {
@@ -90,6 +91,8 @@ static wb_vkdrv_surface place(vk_surf *vs, placement *out)
     d.instance = vs->instance;
     d.sub = vs->sub;
     d.surface = vs->surface;
+    d.bw = (int32_t)vs->bw;
+    d.bh = (int32_t)vs->bh;
     if (p.ok) {
         d.parent = p.parent;
         d.x = p.x; d.y = p.y; d.w = p.w; d.h = p.h;
@@ -190,10 +193,10 @@ NTSTATUS vk_wsi_call(ULONG func, PVOID params)
         vk_surf *vs = NULL;
         for (int i = 0; i < MAX_VK_SURFACES && !vs; i++) if (!vk_surfs[i].surface) vs = &vk_surfs[i];
         if (vs) {
-            vk_surf tmp = { 0, (uint32_t)ci->hwnd, (void *)(uintptr_t)s[0], NULL, NULL };
+            vk_surf tmp = { 0, (uint32_t)ci->hwnd, (void *)(uintptr_t)s[0], NULL, NULL, 0, 0 };
             wb_vkdrv_surface d = place(&tmp, NULL);
             if (vkdrv(WB_VKDRV_CREATE_SURFACE, &d) == 0 && d.result == VK_SUCCESS && d.surface) {
-                *vs = (vk_surf){ d.surface, tmp.hwnd, tmp.instance, d.sub, d.parent };
+                *vs = (vk_surf){ d.surface, tmp.hwnd, tmp.instance, d.sub, d.parent, 0, 0 };
                 __atomic_store_n(&vk_nsurfs, 1, __ATOMIC_RELEASE);
                 *out = d.surface;
             }
@@ -287,6 +290,10 @@ NTSTATUS vk_wsi_call(ULONG func, PVOID params)
             placement p;
             wb_vkdrv_surface d = place(vs, &p);
             if (p.ok && ((uint32_t)p.w != sw->w || (uint32_t)p.h != sw->h)) stale = 1;
+            vs->bw = sw->w;                      /* this present shows images of the swapchain's size */
+            vs->bh = sw->h;
+            d.bw = (int32_t)sw->w;
+            d.bh = (int32_t)sw->h;
             if (vs->sub) {
                 vs->parent = d.parent;
                 vkdrv(WB_VKDRV_PLACE, &d);
