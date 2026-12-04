@@ -31,6 +31,7 @@
 #include "wb/fileinfo.h"
 
 #include <errno.h>
+#include <stddef.h>
 #include <fcntl.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -256,7 +257,23 @@ static void trace_addr(const char *what, int fd, const struct sockaddr_storage *
 
 /* ---- sockets and operations ---- */
 
-enum { OP_RECV = 1, OP_SEND, OP_ACCEPT, OP_CONNECT };
+enum { OP_RECV = 1, OP_SEND, OP_ACCEPT, OP_CONNECT, OP_POLL };
+
+/* IOCTL_AFD_POLL, the real AFD's readiness poll (Windows ABI). mio, under
+ * Tokio, polls every socket this way through a handle on \\Device\\Afd\\Mio;
+ * libuv's uv_poll too. */
+#define AFD_IOCTL_POLL             0x00012024u
+#define AFD_POLL_RECEIVE           0x0001u
+#define AFD_POLL_RECEIVE_EXPEDITED 0x0002u
+#define AFD_POLL_SEND              0x0004u
+#define AFD_POLL_DISCONNECT        0x0008u
+#define AFD_POLL_ABORT             0x0010u
+#define AFD_POLL_LOCAL_CLOSE       0x0020u
+#define AFD_POLL_ACCEPT            0x0080u
+#define AFD_POLL_CONNECT_FAIL      0x0100u
+typedef struct { HANDLE handle; ULONG events; NTSTATUS status; } afd_poll_handle;
+typedef struct { LARGE_INTEGER timeout; ULONG count; ULONG exclusive; afd_poll_handle h[1]; } afd_poll_info;
+#define AFD_POLL_SIZE(n) (offsetof(afd_poll_info, h) + (size_t)(n) * sizeof(afd_poll_handle))
 
 typedef struct sock_op sock_op;
 struct sock_op {
@@ -284,6 +301,11 @@ struct sock_op {
     /* accept */
     wb_object *target;             /* referenced */
     wb_afd_accept acc;
+    /* poll: the caller's output buffer, the sockets watched, the AFD handle it came on */
+    afd_poll_info *poll;
+    struct poll_target { uint32_t slot, gen; HANDLE handle; ULONG events; } *ph;
+    ULONG pn;
+    uint32_t owner_slot, owner_gen;
 };
 
 struct wb_sock {
@@ -330,6 +352,7 @@ static void op_free(sock_op *op)
     if (op->port) wb_obj_release(op->port);
     if (op->target) wb_obj_release(op->target);
     free(op->bufs);
+    free(op->ph);
     free(op);
 }
 
@@ -361,6 +384,85 @@ static void deliver_all(op_list *l)
         op = n;
     }
     l->head = l->tail = NULL;
+}
+
+/* ---- AFD polls (sock_lock held) ---- */
+
+static sock_op *polls;                  /* pending IOCTL_AFD_POLL, any socket */
+static struct wb_sock *table_get(uint32_t slot, uint32_t gen);
+static void check_connect(struct wb_sock *s);
+
+/* the AFD_POLL_* conditions a socket is in now */
+static ULONG poll_state(struct wb_sock *s)
+{
+    if (!s || s->fd < 0) return AFD_POLL_LOCAL_CLOSE;
+    check_connect(s);
+    if (s->state & WB_AFD_STATE_CONNECTING) return 0;
+    if (s->connect_err && !(s->state & WB_AFD_STATE_CONNECTED)) return AFD_POLL_CONNECT_FAIL;
+    struct pollfd p = { s->fd, POLLIN | POLLOUT | POLLPRI | POLLRDHUP, 0 };
+    if (poll(&p, 1, 0) < 0) return 0;
+    ULONG r = 0;
+    int stream = s->type == 1;
+    if (s->state & WB_AFD_STATE_LISTENING) return (p.revents & POLLIN) ? AFD_POLL_ACCEPT : 0;
+    if (stream && !(s->state & WB_AFD_STATE_CONNECTED)) return 0;   /* a fresh stream socket */
+    int avail = 0;
+    if (p.revents & POLLIN) ioctl(s->fd, FIONREAD, &avail);
+    if (avail > 0 || (!stream && (p.revents & POLLIN))) r |= AFD_POLL_RECEIVE;
+    if (p.revents & POLLPRI) r |= AFD_POLL_RECEIVE_EXPEDITED;
+    if ((p.revents & POLLOUT) && !(s->state & WB_AFD_STATE_SHUT_WR)) r |= AFD_POLL_SEND;
+    if (stream && (p.revents & (POLLRDHUP | POLLHUP))) r |= AFD_POLL_DISCONNECT;
+    if (p.revents & POLLERR) r |= AFD_POLL_ABORT;
+    return r;
+}
+
+/* 1 = some socket is ready: the caller's buffer holds the ready ones */
+static int poll_try(sock_op *op, int force)
+{
+    ULONG n = 0;
+    for (ULONG i = 0; i < op->pn; i++) {
+        struct wb_sock *t = table_get(op->ph[i].slot, op->ph[i].gen);
+        ULONG ev = poll_state(t);
+        ev = t ? ev & op->ph[i].events : AFD_POLL_LOCAL_CLOSE;
+        if (!ev) continue;
+        op->poll->h[n].handle = op->ph[i].handle;
+        op->poll->h[n].events = ev;
+        op->poll->h[n].status = STATUS_SUCCESS;
+        n++;
+    }
+    if (!n && !force) return 0;
+    op->poll->count = n;
+    op->st = STATUS_SUCCESS;
+    op->info = AFD_POLL_SIZE(n);
+    return 1;
+}
+
+/* re-check the polls watching socket (slot, gen); slot 0: all of them */
+static void poll_scan(uint32_t slot, uint32_t gen, op_list *done)
+{
+    sock_op **pp = &polls;
+    while (*pp) {
+        sock_op *op = *pp;
+        int hit = !slot;
+        for (ULONG i = 0; i < op->pn && !hit; i++) hit = op->ph[i].slot == slot && op->ph[i].gen == gen;
+        if (hit && poll_try(op, 0)) { *pp = op->next; list_add(done, op); }
+        else pp = &op->next;
+    }
+}
+
+/* cancel the polls issued on AFD handle (slot, gen); which NULL = all */
+static void poll_cancel(uint32_t slot, uint32_t gen, PIO_STATUS_BLOCK which, op_list *done, int *found)
+{
+    sock_op **pp = &polls;
+    while (*pp) {
+        sock_op *op = *pp;
+        if (op->owner_slot == slot && op->owner_gen == gen && (!which || op->iosb == which)) {
+            *pp = op->next;
+            op->st = STATUS_CANCELLED_;
+            op->info = 0;
+            list_add(done, op);
+            (*found)++;
+        } else pp = &op->next;
+    }
 }
 
 /* ---- the reactor ---- */
@@ -432,6 +534,11 @@ static int table_insert(struct wb_sock *s)
     s->slot = i;
     s->gen = ++table_gen[i];
     return 0;
+}
+
+static struct wb_sock *table_get(uint32_t slot, uint32_t gen)
+{
+    return slot && slot < table_cap && table[slot] && table_gen[slot] == gen ? table[slot] : NULL;
 }
 
 /* ---- event select (sock_lock held) ---- */
@@ -770,6 +877,7 @@ static void process(struct wb_sock *s, uint32_t events, op_list *done)
     check_connect(s);
     run_queues(s, done);
     ev_update(s);
+    if (polls) poll_scan(s->slot, s->gen, done);
 }
 
 /* ---- the file side ---- */
@@ -839,11 +947,16 @@ void wb_sock_destroy(wb_object *file)
     file->u.file.sock = NULL;
     file->u.file.fd = -1;
     if (s) {
+        uint32_t slot = s->slot, gen = s->gen;
         table[s->slot] = NULL;
         table_gen[s->slot]++;
         if (s->fd >= 0) { epoll_ctl(epfd, EPOLL_CTL_DEL, s->fd, NULL); close(s->fd); }
         cancel_list(&s->rq, NULL, &done, &found);
         cancel_list(&s->wq, NULL, &done, &found);
+        if (polls) {
+            poll_cancel(slot, gen, NULL, &done, &found);   /* issued on this AFD handle */
+            poll_scan(slot, gen, &done);                   /* watching it: AFD_POLL_LOCAL_CLOSE */
+        }
     }
     pthread_mutex_unlock(&sock_lock);
     deliver_all(&done);
@@ -862,6 +975,7 @@ NTSTATUS wb_sock_cancel(wb_object *file, PIO_STATUS_BLOCK which)
     if (s) {
         cancel_list(&s->rq, which, &done, &found);
         cancel_list(&s->wq, which, &done, &found);
+        if (polls) poll_cancel(s->slot, s->gen, which, &done, &found);
         if (found && (s->state & WB_AFD_STATE_CONNECTING) && !s->wq) {
             /* an abandoned connect: the socket can no longer be used, like on Windows */
         }
@@ -1345,6 +1459,82 @@ static NTSTATUS do_getname(struct wb_sock *s, int peer, void *out, ULONG out_len
     return STATUS_SUCCESS;
 }
 
+/* IOCTL_AFD_POLL on any \Device\Afd handle (the file referenced here is
+ * dropped). Pends until a watched socket is in one of the asked states;
+ * completes like the other operations (IOSB, event, completion port). A
+ * timeout of 0 answers at once; other finite timeouts are kept only by a
+ * blocking call (mio and libuv pass the largest value: none). */
+static NTSTATUS afd_poll(wb_object *file, HANDLE event, PVOID apc_ctx, PIO_STATUS_BLOCK iosb,
+                         const void *in, ULONG in_len, void *out, ULONG out_len)
+{
+    const afd_poll_info *pi = in;
+    if (!pi || in_len < offsetof(afd_poll_info, h)) { wb_obj_release(file); return STATUS_INVALID_PARAMETER; }
+    ULONG n = pi->count;
+    if (!n || n > 4096 || in_len < AFD_POLL_SIZE(n) || !out || out_len < AFD_POLL_SIZE(n)) {
+        wb_obj_release(file);
+        return STATUS_INVALID_PARAMETER;
+    }
+    LARGE_INTEGER timeout = pi->timeout;
+    sock_op *op = calloc(1, sizeof *op);
+    if (op) op->ph = calloc(n, sizeof *op->ph);
+    if (!op || !op->ph) { if (op) op_free(op); wb_obj_release(file); return STATUS_NO_MEMORY; }
+    op->kind = OP_POLL;
+    op->pn = n;
+    op->poll = out;
+    for (ULONG i = 0; i < n; i++) {                  /* read all of the input before writing the output */
+        NTSTATUS hs;
+        op->ph[i].handle = pi->h[i].handle;
+        op->ph[i].events = pi->h[i].events;
+        wb_object *t = wb_handle_ref(pi->h[i].handle, WB_OBJ_FILE, &hs);
+        pthread_mutex_lock(&sock_lock);
+        if (t && t->u.file.sock) { op->ph[i].slot = t->u.file.sock->slot; op->ph[i].gen = t->u.file.sock->gen; }
+        pthread_mutex_unlock(&sock_lock);
+        if (t) wb_obj_release(t);
+    }
+    wb_object *wait_ev;
+    NTSTATUS st = op_setup(file, op, event, apc_ctx, 0, iosb, &wait_ev);
+    if (!NT_SUCCESS(st)) { op_free(op); wb_obj_release(file); return st; }
+
+    pthread_mutex_lock(&sock_lock);
+    struct wb_sock *owner = file->u.file.sock;
+    if (owner) { op->owner_slot = owner->slot; op->owner_gen = owner->gen; }
+    if (!owner || poll_try(op, timeout.QuadPart == 0)) {
+        if (!owner) { op->st = STATUS_INVALID_HANDLE; op->info = 0; }
+        pthread_mutex_unlock(&sock_lock);
+        st = op->st;
+        if (wait_ev) wb_obj_release(wait_ev);
+        deliver(op, 1, file->u.file.cflags);
+        wb_obj_release(file);
+        return st;
+    }
+    op->next = polls;
+    polls = op;
+    __atomic_store_n(&iosb->u.Status, STATUS_PENDING, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&sock_lock);
+    wb_obj_release(file);
+    if (!wait_ev) return STATUS_PENDING;
+
+    /* a blocking call: wait here, then answer "nothing ready" at the timeout */
+    struct timespec dl;
+    int has_dl = timeout.QuadPart != INT64_MAX && wb_timeout_deadline(&timeout, &dl);
+    if (!wb_event_wait(wait_ev, has_dl ? &dl : NULL)) {
+        op_list done = { 0, 0 };
+        pthread_mutex_lock(&sock_lock);
+        for (sock_op **pp = &polls; *pp; pp = &(*pp)->next)
+            if (*pp == op) {
+                *pp = op->next;
+                poll_try(op, 1);
+                list_add(&done, op);
+                break;
+            }
+        pthread_mutex_unlock(&sock_lock);
+        deliver_all(&done);
+        wb_event_wait(wait_ev, NULL);
+    }
+    wb_obj_release(wait_ev);
+    return __atomic_load_n(&iosb->u.Status, __ATOMIC_ACQUIRE);
+}
+
 NTSTATUS wb_NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext,
                                   PIO_STATUS_BLOCK IoStatusBlock, ULONG IoControlCode, PVOID InputBuffer,
                                   ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength)
@@ -1358,6 +1548,9 @@ NTSTATUS wb_NtDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRout
     wb_object *file = wb_handle_ref(FileHandle, WB_OBJ_FILE, &st);
     if (!file) return st;
     if (!file->u.file.sock) { wb_obj_release(file); return STATUS_INVALID_DEVICE_REQUEST; }
+    if (IoControlCode == AFD_IOCTL_POLL)
+        return afd_poll(file, Event, ApcContext, IoStatusBlock, InputBuffer, InputBufferLength,
+                        OutputBuffer, OutputBufferLength);
 
     /* operations that may pend */
     if (IoControlCode == WB_AFD_RECV || IoControlCode == WB_AFD_SEND ||

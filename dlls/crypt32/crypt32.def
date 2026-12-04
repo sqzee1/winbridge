@@ -49,7 +49,10 @@ EXPORTS
     PFXImportCertStore
     PFXIsPFXBlob
     PFXVerifyPassword
+    CertCreateCertificateChainEngine
+    CertFreeCertificateChainEngine
     CertGetCertificateChain
+    CertVerifyCertificateChainPolicy
     CertFreeCertificateChain
     CertFindChainInStore
     CryptAcquireCertificatePrivateKey

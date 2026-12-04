@@ -25,6 +25,7 @@ Inventário: `tools/missing_imports.py -d <exe/dlls>` (lê os `.def` de `dlls/` 
 | `gdiplus` | startup, `Graphics` de um HDC, canetas, linhas e retângulos sobre o gdi32 (9a) |
 | `comctl32` | `InitCommonControls(Ex)` e subclassing (`SetWindowSubclass` e família, ordinais 410–413); sem controles (9a) |
 | `winhttp` | handles, opções, timeouts e `WinHttpCrackUrl`; enviar falha com `ERROR_WINHTTP_CANNOT_CONNECT` até haver pilha HTTP (9a) |
+| `psapi` | só encaminhadores para os `K32*` do kernel32, como no Windows 7+ (`EnumProcessModules`, `GetModuleFileNameExW`, `GetModuleInformation`…); pedido pelo `StudioMCP.exe` do Roblox Studio |
 
 Também na 7c-1, em DLLs existentes: kernel32 `misc.c` (FormatMessage, GetLogicalProcessorInformationEx, volumes, fusos, GetFileInformationByHandleEx…), `locks.c`, `threadpool.c`, `locale.c`; advapi32 `security.c` (SIDs, token de um usuário de integridade média, `SystemFunction036`); gdi32 `fonts.c` (enumeração de famílias pelo host via `NtGdiWbFontList`, glifos, pixel formats); user32 `extra.c` (layout US, caret, touch, notificações).
 

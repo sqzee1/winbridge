@@ -13,6 +13,7 @@ CNG, CryptoAPI, DPAPI, o gerenciador de credenciais e Schannel, sem Wine. As DLL
 | `dlls/crypt32/decode.c` | `CryptDecodeObject(Ex)` para as structs que os programas pedem: chave pública, nomes alternativos, key usage, basic constraints, EKU, inteiros, octet strings |
 | `dlls/crypt32/str.c` | `CryptStringToBinary`/`CryptBinaryToString` (base64 com e sem cabeçalho, hex) |
 | `dlls/crypt32/protect.c` | DPAPI: `CryptProtectData`, `CryptUnprotectData`, `CryptProtectMemory` |
+| `dlls/crypt32/chain.c` | cadeias: nenhuma é construída (`CertGetCertificateChain` falha com `CRYPT_E_NOT_FOUND`); `CertCreateCertificateChainEngine` cria um motor vazio para o `rustls-platform-verifier` do Rust, cujo HTTPS então falha limpo em vez de faltar o import |
 | `dlls/crypt32/pfx.c` | `PFXImportCertStore`, `PFXVerifyPassword`, `PFXIsPFXBlob` |
 | `dlls/secur32/` | SSPI com o pacote Schannel |
 | `dlls/advapi32/crypt.c` | CryptoAPI legada (`CryptAcquireContext`, hashes, `CryptGenRandom`) e `Cred*` |

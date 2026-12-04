@@ -39,6 +39,12 @@ Detalhes que seguem o Windows:
 - `WSAEventSelect`/`WSAAsyncSelect` seguem as regras de reabilitação: cada evento é registrado uma vez, `recv`/`accept`/um send que bloquearia o reabilitam, e o nível é conferido de novo com `poll()`, então dado sobrando dispara `FD_READ` outra vez;
 - `select` vira `NtWbSockPoll` (o `WSAPoll` passa direto); connect que falhou aparece em `exceptfds`.
 
+### `IOCTL_AFD_POLL` (Tokio, libuv)
+
+Um único ioctl do AFD real é aceito também: `IOCTL_AFD_POLL` (`0x12024`, com o layout `AFD_POLL_INFO` do Windows), em qualquer handle de `\Device\Afd`. O mio, por baixo do Tokio, abre `\Device\Afd\Mio`, liga esse handle a uma porta de completion e controla todo socket por ele, depois de obter o handle base com `SIO_BASE_HANDLE`. O `uv_poll` do libuv faz o mesmo. Sem esse ioctl, todo programa em Rust com Tokio falhava no primeiro `bind` com `WSAENOTSOCK` (o `StudioMCP.exe` do Roblox Studio entrava em pânico).
+
+O poll pendente fica numa lista global sob `sock_lock`, com o (slot, geração) de cada socket observado e do handle AFD de origem. Ao ser emitido, ele confere o nível na hora (`poll()` e `FIONREAD`). Se nada está pronto, ele pende, e o reactor o reavalia a cada evento de um socket observado. A conclusão grava na saída só os sockets prontos, e o IOSB, o event e a porta seguem as regras das outras operações: um poll pronto na hora também posta na porta. `ACCEPT` vale para um socket em escuta, `RECEIVE` para dados pendentes, `SEND` para espaço de escrita, `DISCONNECT` para o FIN do par, `ABORT` para `POLLERR`, `CONNECT_FAIL` para um connect que falhou, e `LOCAL_CLOSE` quando o socket é fechado com o poll pendente. `NtCancelIoFileEx` no handle AFD cancela o poll (`STATUS_CANCELLED`). Timeout 0 responde na hora (`count = 0` se nada está pronto). Outros timeouts finitos só valem numa chamada bloqueante; mio e libuv passam o maior valor possível. Teste: `afd_poll`.
+
 Não modelado: `CancelIo` restrito à thread que chamou (cancela todas as operações do arquivo), `AF_UNIX`, raw sockets sem `CAP_NET_RAW` (o ICMP usa ping sockets), herança de sockets por processos filhos, `WSADuplicateSocket` (`WSAEINVAL`), rotinas de completion em `WSARecv`/`WSASend` (`WSAEOPNOTSUPP`).
 
 ### UDP e depuração (fase 9c)

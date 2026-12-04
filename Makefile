@@ -68,7 +68,7 @@ TEST_EXES := $(BUILD)/tests/hello.exe $(BUILD)/tests/nt_basic.exe $(BUILD)/tests
              $(BUILD)/tests/tls_basic.exe $(BUILD)/tests/com_basic.exe \
              $(BUILD)/tests/audio_basic.exe $(BUILD)/tests/thread_ext.exe $(BUILD)/tests/inherit.exe \
              $(BUILD)/tests/shellexec.exe $(BUILD)/tests/exit_threads.exe $(BUILD)/tests/winhttp_basic.exe \
-             $(BUILD)/tests/job_basic.exe $(BUILD)/tests/dwrite_basic.exe $(BUILD)/tests/tp_timer.exe
+             $(BUILD)/tests/job_basic.exe $(BUILD)/tests/dwrite_basic.exe $(BUILD)/tests/tp_timer.exe $(BUILD)/tests/afd_poll.exe
 TEST_DLLS := $(BUILD)/tests/ldr_dll.dll $(BUILD)/tests/ldr_dll2.dll $(BUILD)/tests/child.exe $(BUILD)/tests/gui_demo.exe \
              $(BUILD)/tests/gui_demo7b.exe $(BUILD)/tests/qt_core.exe $(BUILD)/tests/qt_hello.exe
 # Roblox Studio's own Qt/MSVC CRT (tests/qt_core.c, qt_hello.c): run only when an install is found
@@ -303,7 +303,7 @@ SIMPLE_DLLS += bcryptprimitives bcrypt crypt32 secur32 cfgmgr32 dwrite
 SIMPLE_DLLS += combase rpcrt4
 SIMPLE_DLLS += mmdevapi msacm32 msdmo mfplat evr
 SIMPLE_DLLS += powrprof shlwapi dbghelp gdiplus comctl32 winhttp
-SIMPLE_DLLS += oleacc uiautomationcore
+SIMPLE_DLLS += oleacc uiautomationcore psapi
 # Direct3D: DXVK when its source is there (phase 8b), else the placeholders that fail
 DXVK_SRC   ?= third_party/dxvk
 ifeq ($(wildcard $(DXVK_SRC)/meson.build),)
@@ -489,6 +489,10 @@ $(BUILD)/tests/ipc_basic.exe: tests/ipc_basic.c $(LIB)/libkernel32.a
 $(BUILD)/tests/pipe_basic.exe: tests/pipe_basic.c $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)
 	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libadvapi32.a $(LIB)/libkernel32.a
+
+$(BUILD)/tests/afd_poll.exe: tests/afd_poll.c $(LIB)/libws2_32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
+	@mkdir -p $(dir $@)
+	$(MINGW) $(TEST_CFLAGS) -Wl,-e,start -o $@ $< $(LIB)/libws2_32.a $(LIB)/libkernel32.a $(LIB)/libntdll.a
 
 $(BUILD)/tests/net_basic.exe: tests/net_basic.c $(LIB)/libws2_32.a $(LIB)/libiphlpapi.a $(LIB)/libkernel32.a
 	@mkdir -p $(dir $@)

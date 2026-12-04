@@ -75,3 +75,25 @@ BOOL CryptVerifyCertificateSignatureEx(ULONG_PTR prov, DWORD enc, DWORD subject_
     SetLastError(E_INVALIDARG);
     return FALSE;
 }
+
+/* Rust's rustls-platform-verifier (Roblox Studio's StudioMCP.exe) makes an
+ * engine before each chain: it exists, but no chain is built in it, so
+ * HTTPS through that verifier fails cleanly. */
+static int chain_engine_dummy;
+
+BOOL CertCreateCertificateChainEngine(const void *config, HANDLE *engine)
+{
+    if (!config || !engine) { SetLastError(E_INVALIDARG); return FALSE; }
+    *engine = (HANDLE)&chain_engine_dummy;
+    return TRUE;
+}
+
+void CertFreeCertificateChainEngine(HANDLE engine) { (void)engine; }
+
+BOOL CertVerifyCertificateChainPolicy(const char *policy, const void *chain, const void *para, void *status)
+{
+    (void)policy; (void)para;
+    if (!chain || !status) { SetLastError(E_INVALIDARG); return FALSE; }
+    ((DWORD *)status)[1] = CRYPT_E_NOT_FOUND;          /* CERT_CHAIN_POLICY_STATUS.dwError */
+    return TRUE;
+}

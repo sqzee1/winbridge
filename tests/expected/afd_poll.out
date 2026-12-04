@@ -1,0 +1,13 @@
+PASS  open \Device\Afd\Mio
+PASS  AFD handle on a completion port
+PASS  poll for ACCEPT pends
+PASS  connect completes it with ACCEPT
+PASS  poll for RECEIVE pends
+PASS  data completes it with RECEIVE
+PASS  SEND is ready at once
+PASS  and still posts a completion
+PASS  zero timeout answers with no socket ready
+PASS  NtCancelIoFileEx finds the pending poll
+PASS  it completes as cancelled
+PASS  the peer closing gives DISCONNECT
+PASS  closing the socket gives LOCAL_CLOSE
