@@ -247,6 +247,7 @@ _Static_assert(sizeof(TEXTMETRICW) == 60, "TEXTMETRICW");
 #define GWLP_ID (-12)
 #define GWL_STYLE (-16)
 #define GWL_EXSTYLE (-20)
+#define WS_EX_NOACTIVATE 0x08000000u   /* shown and clicked without becoming the active window */
 #define GWLP_USERDATA (-21)
 #define GCLP_HBRBACKGROUND (-10)
 #define GCLP_WNDPROC (-24)

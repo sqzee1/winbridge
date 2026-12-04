@@ -67,6 +67,9 @@ static int process_internal(queue *q, const entry *e, wb_msg *out)
         return 1;
     }
     if (e->internal == INT_FOCUS) {
+        if (getenv("WB_DEBUG"))
+            fprintf(stderr, "winbridge: compositor keyboard focus %s %#x (active %#x, focus %#x)\n",
+                    e->a ? "in" : "out", w->hwnd, active_hwnd, focus_hwnd);
         if (e->a) {
             uint32_t old = focus_hwnd;
             active_hwnd = w->hwnd;

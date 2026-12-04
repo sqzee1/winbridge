@@ -132,6 +132,9 @@ NTSTATUS wb_NtUserSetThreadState(ULONG Which, HANDLE Window, PHANDLE Old)
     case WB_TS_FOREGROUND:
         old = active_hwnd;
         active_hwnd = w ? top_of(w)->hwnd : 0;
+        if (old != active_hwnd && getenv("WB_DEBUG"))      /* who takes activation (Qt's app state follows it) */
+            fprintf(stderr, "winbridge: active window %#x -> %#x (SetActiveWindow/ShowWindow, thread %u)\n",
+                    old, active_hwnd, cur_tid());
         break;
     case WB_TS_CAPTURE:
         old = capture_hwnd;

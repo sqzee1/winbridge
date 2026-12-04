@@ -567,7 +567,10 @@ USER BOOL ShowWindow(HWND hwnd, int cmd)
     ULONG wv = 0;
     NTSTATUS st = NtUserShowWindow(hwnd, cmd, &wv);   /* the host maps max/min/restore */
     if (!NT_SUCCESS(st)) { set_nt_error(st); return FALSE; }
+    /* a new top-level becomes the active window, unless the command or WS_EX_NOACTIVATE
+     * says not to (Qt sets it on windows that take no focus: tooltips, plugin overlays) */
     if (show && !was && !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) &&
+        !(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE) &&
         cmd != SW_SHOWNA && cmd != SW_SHOWNOACTIVATE && cmd != SW_SHOWMINNOACTIVE) {
         HANDLE old = NULL;
         NtUserSetThreadState(WB_TS_ACTIVE, hwnd, &old);

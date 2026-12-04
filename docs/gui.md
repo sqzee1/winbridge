@@ -102,6 +102,7 @@ O driver Wayland roda uma thread de eventos que entrega input ao host:
   - Cada tecla gera `WM_KEYDOWN`/`WM_KEYUP` (`WM_SYSKEY*` com Alt). O `TranslateMessage` gera `WM_CHAR` a partir do UTF-32 do xkb.
   - O auto-repeat roda num timerfd no driver, com a taxa e o atraso informados pelo compositor.
 - **Janela.** O `configure` do `xdg_toplevel` vira `SetWindowPos` (`WM_SIZE`) e ativação (`WM_ACTIVATE`, foco). O `close` vira `WM_SYSCOMMAND(SC_CLOSE)`, que vira `WM_CLOSE`.
+- **Ativação.** `ShowWindow` de um top-level novo o torna a janela ativa, menos com `SW_SHOWNA`/`SW_SHOWNOACTIVATE` ou `WS_EX_NOACTIVATE`. O Qt põe esse estilo nas janelas que não recebem foco (tooltips, overlays de plugin do Roblox Studio). O estado da aplicação no Qt segue a janela ativa, e o Studio reduz a renderização quando a aplicação fica inativa. Com `WB_DEBUG`, cada troca de janela ativa e de foco de teclado do compositor vai para o stderr.
 
 ## Limites da 7a
 
