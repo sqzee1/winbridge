@@ -2,15 +2,22 @@
 """Baixa a versão atual do Roblox Studio (Windows, 64 bits) direto do CDN da Roblox e
 monta a pasta igual à do instalador oficial, sem precisar de Windows nem do instalador.
 
-    python3 tools/baixar-studio.py [pasta-destino]
+    python3 tools/baixar-studio.py [--atualizar] [pasta-destino]
 
 Padrão: ~/.local/share/winbridge-studio/<version-...>/ e um link "atual" para ela.
 Depois: build/winbridge ~/.local/share/winbridge-studio/atual/RobloxStudioBeta.exe
+
+--verificar: não baixa nada; sai com 10 se há versão nova (0 se não há, ou sem rede).
+--atualizar: só baixa se a Roblox publicou outra versão (o launcher do instalador
+chama assim a cada abertura); sem rede, sai com 0 e deixa a versão atual. O link
+"atual" só muda depois que a versão nova terminou de baixar, e ficam só ela e a
+anterior (pode haver um Studio aberto na anterior).
 """
 import hashlib
 import io
 import json
 import os
+import shutil
 import sys
 import urllib.request
 import zipfile
@@ -64,14 +71,14 @@ APPSETTINGS = (
 )
 
 
-def baixar(url):
+def baixar(url, timeout=120):
     req = urllib.request.Request(url, headers={"User-Agent": "winbridge-studio-downloader"})
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
 
-def versao_atual():
-    d = json.loads(baixar(f"https://clientsettings.roblox.com/v2/client-version/{CANAL}"))
+def versao_atual(timeout=120):
+    d = json.loads(baixar(f"https://clientsettings.roblox.com/v2/client-version/{CANAL}", timeout))
     return d["clientVersionUpload"], d.get("version", "")
 
 
@@ -97,10 +104,38 @@ def extrair(dados, pasta_base, sub):
                 dst.write(src.read())
 
 
+def limpar(raiz, manter):
+    """apaga as versões antigas, menos as de `manter`"""
+    for nome in os.listdir(raiz):
+        caminho = os.path.join(raiz, nome)
+        if nome.startswith("version-") and nome not in manter and os.path.isdir(caminho) \
+                and not os.path.islink(caminho):
+            shutil.rmtree(caminho, ignore_errors=True)
+            print(f"versão antiga removida: {nome}")
+
+
 def main():
-    raiz = os.path.abspath(os.path.expanduser(
-        sys.argv[1] if len(sys.argv) > 1 else "~/.local/share/winbridge-studio"))
-    versao, legivel = versao_atual()
+    args = sys.argv[1:]
+    verificar = "--verificar" in args
+    atualizar = "--atualizar" in args or verificar
+    args = [a for a in args if a not in ("--atualizar", "--verificar")]
+    raiz = os.path.abspath(os.path.expanduser(args[0] if args else "~/.local/share/winbridge-studio"))
+    atual = os.path.join(raiz, "atual")
+    anterior = os.readlink(atual) if os.path.islink(atual) else None
+    try:
+        versao, legivel = versao_atual(timeout=8 if atualizar else 120)
+    except (OSError, ValueError, KeyError) as e:
+        if atualizar and anterior:
+            print(f"sem como ver a versão nova ({e}); abrindo a instalada")
+            return
+        raise
+    if atualizar and anterior == versao and \
+            os.path.exists(os.path.join(raiz, versao, "RobloxStudioBeta.exe")):
+        print(f"Roblox Studio {legivel} já é a versão atual")
+        return
+    if verificar:
+        print(f"Roblox Studio {legivel} ({versao}) disponível; instalada: {anterior}")
+        sys.exit(10)
     pasta = os.path.join(raiz, versao)
     print(f"Roblox Studio {legivel} ({versao})\n-> {pasta}")
     os.makedirs(pasta, exist_ok=True)
@@ -128,12 +163,15 @@ def main():
 
     with open(os.path.join(pasta, "AppSettings.xml"), "w", newline="") as f:
         f.write(APPSETTINGS)
-    atual = os.path.join(raiz, "atual")
-    if os.path.islink(atual):
-        os.remove(atual)
-    if not os.path.exists(atual):
-        os.symlink(versao, atual)
     exe = os.path.join(pasta, "RobloxStudioBeta.exe")
+    if not os.path.exists(exe):
+        raise SystemExit("\nAVISO: RobloxStudioBeta.exe não apareceu; a versão instalada continua")
+    tmp = atual + ".novo"
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    os.symlink(versao, tmp)
+    os.replace(tmp, atual)                      # troca atômica: um Studio abrindo nunca vê o link sumir
+    limpar(raiz, {versao, anterior})
     print("\nPronto." if os.path.exists(exe) else "\nAVISO: RobloxStudioBeta.exe não apareceu.")
     print(f"Exe: {exe}")
 

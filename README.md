@@ -95,6 +95,17 @@ Toolchains mingw-w64 com UCRT como CRT padrão (CachyOS/Arch) são detectados pe
 
 Variáveis úteis: `WB_PREFIX=<dir>`, `WB_ENV_<NOME>=valor`, `WB_TRACE=1`, `WB_STUBS=1`, `WB_DEBUG=1`, `WB_FORCE_RELOC=1`, `WB_ALLOW_MISSING=1` e `WB_DLL_PATH=<dir>`.
 
+## Roblox Studio instalado
+
+```sh
+sh tools/instalar-studio.sh            # WinBridge em ~/.local, Studio, ícone, "Roblox Studio" no menu
+sh tools/instalar-studio.sh --dev      # o mesmo, mas rodando o build/ do repositório
+sh tools/instalar-studio.sh --links    # também faz os links roblox-studio(-auth): abrirem este Studio
+sh tools/instalar-studio.sh --remover  # tira launcher, atalho e ícone (o Studio baixado fica)
+```
+
+O launcher `~/.local/bin/roblox-studio` olha a versão publicada pela Roblox a cada abertura e baixa a nova antes de abrir (`tools/baixar-studio.py --atualizar`; sem rede, abre a instalada; `WB_SEM_ATUALIZAR=1` pula). O atualizador interno do Studio (`RobloxStudioInstaller.exe`) não existe aqui: quando o Studio pedir update, feche e abra de novo. A janela usa `robloxstudiobeta.exe` como `app_id`, que o `.desktop` casa com `StartupWMClass` para mostrar o nome e o ícone tirados do próprio exe (`tools/pe-icone.py`).
+
 ## Layout
 
 ```
