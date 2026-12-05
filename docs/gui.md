@@ -266,6 +266,7 @@ Com display, o EGL usa a plataforma Wayland sobre o próprio `wl_display` do dri
 - **Limites.**
   - Com subsurface, os pixels GL não passam pelos pixels GDI da janela: `GetPixel`, `BitBlt` de um DC de janela e `PrintWindow` não enxergam o quadro GL (no Windows enxergam). Quem precisar disso pode usar `WB_GL_READBACK=1`.
   - Uma janela GL coberta por uma irmã fica por cima dela: subsurfaces não recortam por z-order de HWND.
+  - Debaixo de cada subsurface posicionado, o buffer GDI do top-level é transparente (ARGB com alpha 0 no retângulo coberto). O GDI que ficou ali nunca é repintado, e um compositor que desenha janelas translúcidas (opacidade do Hyprland) o mostrava através do quadro Vulkan/GL: linhas brancas e retângulos escuros atrás dos diálogos do Roblox Studio.
   - O WSLg só foi exercitado com demo e captura do log (plataforma Wayland, 60 resizes sem travar). A conferência pixel a pixel no compositor fica para o CachyOS.
   - `QOpenGLContext` do Qt não foi exercitado: o Studio desenha o viewport em D3D11, que vem na fase 8.
 

@@ -1156,6 +1156,8 @@ static inline uint32_t premul(uint32_t px, uint32_t a)
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
+static int glsub_holes(surf *s, int w, int h, int (*out)[4], int max);
+
 static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int h, int dx, int dy, int dw, int dh,
                         const wb_present_fx *fx, int scale)
 {
@@ -1163,11 +1165,27 @@ static void drv_present(void *p, const uint32_t *pixels, int stride, int w, int 
     if (w <= 0 || h <= 0) return;
     pthread_mutex_lock(&lock);
     if (!s->visible || !s->configured) { pthread_mutex_unlock(&lock); return; }
-    uint32_t format = fx ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
+    /* Vulkan/GL children cover parts of the window. What GDI left under them is never
+     * painted again (Roblox Studio: the login window's frame, white): with a compositor
+     * that draws windows translucent (Hyprland's opacity) it showed through. Under them
+     * the window is transparent, so the desktop shows there, as with native apps. */
+    int holes[16][4];
+    int nh = fx ? 0 : glsub_holes(s, w, h, holes, 16);
+    uint32_t format = fx || nh ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888;
     shm_buffer *b = get_buffer(s, w, h, format);
     if (!b) { pthread_mutex_unlock(&lock); return; }
     /* the buffer may hold an older frame: copy everything, damage only the change */
-    if (!fx) {
+    if (nh) {
+        for (int y = 0; y < h; y++) {
+            const uint32_t *src = pixels + (size_t)y * stride;
+            uint32_t *dst = b->pixels + (size_t)y * w;
+            for (int x = 0; x < w; x++) dst[x] = src[x] | 0xFF000000u;
+        }
+        for (int i = 0; i < nh; i++)
+            for (int y = holes[i][1]; y < holes[i][3]; y++)
+                memset(b->pixels + (size_t)y * w + holes[i][0], 0, (size_t)(holes[i][2] - holes[i][0]) * 4);
+        dx = 0; dy = 0; dw = w; dh = h;              /* holes move without the GDI pixels changing */
+    } else if (!fx) {
         for (int y = 0; y < h; y++) memcpy(b->pixels + (size_t)y * w, pixels + (size_t)y * stride, (size_t)w * 4);
     } else {
         uint32_t ca = fx->const_alpha < 0 ? 0 : fx->const_alpha > 255 ? 255 : (uint32_t)fx->const_alpha;
@@ -1354,11 +1372,30 @@ typedef struct glsub {
     struct wl_subsurface *sub;
     struct wp_viewport *viewport;
     int bw, bh;                     /* size of the buffers the next commit brings (0: the window's) */
+    int hole, hl, ht, hr, hb;       /* where it covers its parent, in the parent's pixels */
     struct glsub *next;
 } glsub;
 
 static glsub *glsubs;               /* all of them, under glsub_lock */
 static pthread_mutex_t glsub_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* lock held (glsub_lock is never held while taking it): the parts of s its
+ * placed GL/Vulkan subsurfaces cover, clipped to w x h */
+static int glsub_holes(surf *s, int w, int h, int (*out)[4], int max)
+{
+    int n = 0;
+    pthread_mutex_lock(&glsub_lock);
+    for (glsub *g = glsubs; g && n < max; g = g->next) {
+        if (g->parent != s || !g->sub || !g->hole) continue;
+        int l = g->hl < 0 ? 0 : g->hl, t = g->ht < 0 ? 0 : g->ht;
+        int r = g->hr > w ? w : g->hr, b = g->hb > h ? h : g->hb;
+        if (r <= l || b <= t) continue;
+        out[n][0] = l; out[n][1] = t; out[n][2] = r; out[n][3] = b;
+        n++;
+    }
+    pthread_mutex_unlock(&glsub_lock);
+    return n;
+}
 
 /* a top-level / popup surface is destroyed: detach its GL subsurfaces, so the
  * next placement attaches them again (a new surf may reuse the address) */
@@ -1407,6 +1444,7 @@ void wb_wl_sub_attach(void *p, void *parent)
     if (g->parent == s && (g->sub || !s)) { pthread_mutex_unlock(&glsub_lock); return; }
     if (g->sub) wl_subsurface_destroy(g->sub);
     g->sub = NULL;
+    g->hole = 0;
     g->parent = s && s->surface ? s : NULL;
     if (g->parent) {
         g->sub = wl_subcompositor_get_subsurface(subcompositor, g->surface, s->surface);
@@ -1440,6 +1478,10 @@ void wb_wl_sub_place(void *p, int x, int y, int w, int h, int pw, int ph, int sc
     int r = x + w > pw ? pw : x + w, b = y + h > ph ? ph : y + h;
     surf tmp = { 0 };
     tmp.rscale = scale;
+    pthread_mutex_lock(&glsub_lock);
+    g->hole = r > l && b > t;
+    g->hl = l; g->ht = t; g->hr = r; g->hb = b;
+    pthread_mutex_unlock(&glsub_lock);
     if (r <= l || b <= t) {                          /* nothing visible: park it outside */
         wl_subsurface_set_position(g->sub, -100000, -100000);
     } else {
