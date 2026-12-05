@@ -3,7 +3,7 @@ MINGW   ?= x86_64-w64-mingw32-gcc
 DLLTOOL ?= x86_64-w64-mingw32-dlltool
 PYTHON  ?= python3
 CFLAGS  ?= -O2 -g
-CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-format-truncation -Isrc -Iinclude -I$(GEN)
+CFLAGS  += -std=gnu11 -Wall -Wextra -Wno-format-truncation -Isrc -Iinclude -I$(GEN) -idirafter third_party/dxvk/include/vulkan/include
 LDFLAGS ?=
 
 BUILD   := build
