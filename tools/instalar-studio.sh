@@ -22,6 +22,10 @@
 # 7. Discord Rich Presence: com ~/.config/winbridge/studio-presence.conf (client_id=...),
 #    o launcher roda tools/studio-presence.py junto (Roblox Studio, place, tempo).
 #    `roblox-studio presence on|off` e `roblox-studio privacy full|minimal|hide <id>` ajustam.
+# 8. Chaveiro (tools/chaveiro.sh): o login do Studio passa pelo navegador, que só guarda o
+#    login se a sessão tiver um Secret Service (org.freedesktop.secrets). Fora do Plasma e
+#    do GNOME ele costuma faltar; o script cria a ativação D-Bus do KWallet ou do
+#    gnome-keyring instalado, ou avisa o que instalar.
 #
 # Rodar de novo atualiza tudo (WinBridge, Studio, ícone, atalhos).
 #
@@ -63,6 +67,7 @@ atualizar_caches() {
 
 if [ $remover = 1 ]; then
     rm -f "$lancador" "$desktop" "$icones"/*/apps/roblox-studio-winbridge.png "$icones"/*/apps/robloxstudiobeta.exe.png
+    sh "$ferr/chaveiro.sh" --remover || true
     atualizar_caches
     echo "Atalho, ícone e launcher removidos."
     echo "O Studio baixado continua em $raiz e o prefixo em $prefixo (apague à mão se quiser)."
@@ -168,6 +173,10 @@ if [ $links = 1 ]; then
     echo "== Links roblox-studio: e roblox-studio-auth:"
     WB_PREFIX=$prefixo WINBRIDGE=$wb sh "$ferr/register-url-protocol.sh" roblox-studio-auth "$exe" roblox-studio
 fi
+
+# 8. Chaveiro
+echo "== Chaveiro (logins do navegador)"
+sh "$ferr/chaveiro.sh" || true
 
 atualizar_caches
 echo

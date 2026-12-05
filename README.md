@@ -111,7 +111,7 @@ cd packaging/aur/winbridge-git && makepkg -si
 winbridge-studio-setup --links
 ```
 
-O launcher `~/.local/bin/roblox-studio` olha a versão publicada pela Roblox a cada abertura e baixa a nova antes de abrir (`tools/baixar-studio.py --atualizar`; sem rede, abre a instalada; `WB_SEM_ATUALIZAR=1` pula). O atualizador interno do Studio (`RobloxStudioInstaller.exe`) não existe aqui: quando o Studio pedir update, feche e abra de novo. A janela usa `robloxstudiobeta.exe` como `app_id`, que o `.desktop` casa com `StartupWMClass` para mostrar o nome e o ícone tirados do próprio exe (`tools/pe-icone.py`).
+O launcher `~/.local/bin/roblox-studio` olha a versão publicada pela Roblox a cada abertura e baixa a nova antes de abrir (`tools/baixar-studio.py --atualizar`; sem rede, abre a instalada; `WB_SEM_ATUALIZAR=1` pula). O atualizador interno do Studio (`RobloxStudioInstaller.exe`) não existe aqui: quando o Studio pedir update, feche e abra de novo. O login do Studio passa pelo navegador, que só lembra dele se a sessão tiver um chaveiro (Secret Service, `org.freedesktop.secrets`); fora do Plasma e do GNOME (Hyprland, Sway…) ele costuma faltar e navegador, Discord e Claude esquecem o login a cada reinício. O instalador roda `tools/chaveiro.sh`, que cria a ativação D-Bus do KWallet ou do gnome-keyring instalado (ou diz o que instalar) e explica como destravar com a senha do login (`/usr/lib/pam_kwallet_init` no início do compositor). A janela usa `robloxstudiobeta.exe` como `app_id`, que o `.desktop` casa com `StartupWMClass` para mostrar o nome e o ícone tirados do próprio exe (`tools/pe-icone.py`).
 
 ## Layout
 

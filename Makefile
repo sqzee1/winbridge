@@ -606,6 +606,7 @@ install: all
 	install -m644 $(WINLIB)/*.dll $(WINLIB)/*.exe $(DESTDIR)$(LIBEXECDIR)/lib/x86_64-windows/
 	install -d $(DESTDIR)$(LIBEXECDIR)/tools
 	install -m755 tools/register-url-protocol.sh tools/instalar-studio.sh tools/baixar-studio.py tools/pe-icone.py \
+		tools/studio-presence.py tools/chaveiro.sh \
 		$(DESTDIR)$(LIBEXECDIR)/tools/
 	install -d $(DESTDIR)$(BINDIR)
 	ln -sf $(LIBEXECDIR)/winbridge $(DESTDIR)$(BINDIR)/winbridge
