@@ -304,7 +304,7 @@ def main():
         act = {"assets": {"large_image": large, "large_text": "Roblox Studio"},
                "timestamps": {"start": desde}}
         if modo == "minimal":
-            act["details"] = "Editando um place"
+            pass                             # só "Roblox Studio" e o tempo
         elif nome:
             act["details"] = nome
             icone = icone_place(pid_place) if pid_place else None
