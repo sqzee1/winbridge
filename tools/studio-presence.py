@@ -2,6 +2,8 @@
 """Discord Rich Presence para o Roblox Studio rodando no WinBridge.
 
     python3 tools/studio-presence.py [PID]
+    python3 tools/studio-presence.py presence on|off|status
+    python3 tools/studio-presence.py privacy full|minimal|hide <placeId>|show <placeId>
 
 Mostra no Discord (ou Vesktop/arRPC) o app "Roblox Studio", o place aberto e o tempo
 desde que ele foi aberto, com a imagem do place (ícone do jogo publicado) como ícone
@@ -11,7 +13,11 @@ sai quando não há mais janelas do Studio.
 Configuração em ~/.config/winbridge/studio-presence.conf (linhas chave=valor):
     client_id=<Application ID do app "Roblox Studio" no Discord Developer Portal>
     large_image=<chave do asset do ícone no app, padrão "studio"; ou uma URL https>
-Sem client_id (nem WB_DISCORD_CLIENT_ID no ambiente) não faz nada.
+    enabled=yes | no
+    privacy=full | minimal   (minimal: só "Roblox Studio" e o tempo, sem place nem ícone)
+    private_places=<placeIds separados por vírgula, sempre mostrados como minimal>
+Sem client_id (nem WB_DISCORD_CLIENT_ID no ambiente) não faz nada. O modo é relido a cada
+5 s, então `roblox-studio presence off` ou `privacy minimal` vale na hora, com o Studio aberto.
 
 Lê o título da janela pelo hyprctl ("<place> - Roblox Studio") e o placeId do log do
 Studio. Só a biblioteca padrão do Python.
@@ -50,6 +56,75 @@ def config():
     if os.environ.get("WB_DISCORD_CLIENT_ID"):
         c["client_id"] = os.environ["WB_DISCORD_CLIENT_ID"]
     return c
+
+
+def gravar_config(muda):
+    """Troca as chaves de `muda` no arquivo de configuração, mantendo o resto."""
+    linhas = []
+    try:
+        with open(CONF) as f:
+            linhas = f.read().splitlines()
+    except OSError:
+        pass
+    restantes = dict(muda)
+    for i, linha in enumerate(linhas):
+        k = linha.split("=", 1)[0].strip()
+        if "=" in linha and not linha.lstrip().startswith("#") and k in restantes:
+            linhas[i] = f"{k}={restantes.pop(k)}"
+    linhas += [f"{k}={v}" for k, v in restantes.items()]
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    with open(CONF, "w") as f:
+        f.write("\n".join(linhas) + "\n")
+
+
+def privados(c):
+    return [p for p in c.get("private_places", "").replace(" ", "").split(",") if p]
+
+
+USO = """uso:
+  roblox-studio presence on|off|status     liga/desliga o Rich Presence (vale na hora)
+  roblox-studio privacy full|minimal       full: place e ícone; minimal: só "Roblox Studio" e o tempo
+  roblox-studio privacy hide <placeId>     esse place sempre aparece como minimal
+  roblox-studio privacy show <placeId>     tira o place da lista"""
+
+
+def status(c):
+    print(f"presence: {'off' if c.get('enabled', 'yes') == 'no' else 'on'}")
+    print(f"privacy:  {c.get('privacy', 'full')}")
+    print(f"places escondidos: {', '.join(privados(c)) or '(nenhum)'}")
+    if not c.get("client_id"):
+        print(f"aviso: sem client_id em {CONF}; o Rich Presence não roda")
+
+
+def comando(grupo, args):
+    c = config()
+    acao = args[0] if args else "status"
+    if acao in ("help", "--help", "-h"):
+        print(USO)
+        return 0
+    if acao == "status":
+        status(c)
+        return 0
+    if grupo == "presence" and acao in ("on", "off", "enable", "disable"):
+        liga = acao in ("on", "enable")
+        gravar_config({"enabled": "yes" if liga else "no"})
+        print("Rich Presence " + ("ligado" if liga else "desligado"))
+        return 0
+    if grupo == "privacy" and acao in ("full", "minimal"):
+        gravar_config({"privacy": acao})
+        print("privacy " + acao)
+        return 0
+    if grupo == "privacy" and acao in ("hide", "show") and len(args) == 2 and args[1].isdigit():
+        lista = privados(c)
+        if acao == "hide" and args[1] not in lista:
+            lista.append(args[1])
+        if acao == "show":
+            lista = [p for p in lista if p != args[1]]
+        gravar_config({"private_places": ",".join(lista)})
+        print(f"place {args[1]} {'escondido' if acao == 'hide' else 'visível de novo'}")
+        return 0
+    print(USO, file=sys.stderr)
+    return 2
 
 
 class Discord:
@@ -208,14 +283,29 @@ def main():
             time.sleep(5)
             continue
         sem_janela = 0
+        c = config()
+        modo = "off" if c.get("enabled", "yes") == "no" else c.get("privacy", "full")
         titulo, _ = j
         nome = nome_place(titulo)
         if nome != (ultimo or {}).get("nome"):
             desde = int(time.time())         # tempo no place atual
         pid_place = place_id(desde) if nome else None
+        if pid_place and str(pid_place) in privados(c):
+            modo = "minimal"
+        if modo == "off":
+            if ultimo and ultimo.get("act") is not None and d.s:
+                try:
+                    d.atividade(alvo or os.getpid(), None)
+                except OSError:
+                    d.fechar()
+            ultimo = {"nome": nome, "act": None}
+            time.sleep(5)
+            continue
         act = {"assets": {"large_image": large, "large_text": "Roblox Studio"},
                "timestamps": {"start": desde}}
-        if nome:
+        if modo == "minimal":
+            act["details"] = "Editando um place"
+        elif nome:
             act["details"] = nome
             icone = icone_place(pid_place) if pid_place else None
             if icone:
@@ -241,6 +331,12 @@ def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in ("help", "--help", "-h"):
+        print("roblox-studio [arquivo.rbxl | args do Studio]   abre o Roblox Studio")
+        print(USO.replace("uso:\n", ""))
+        sys.exit(0)
+    if len(sys.argv) > 1 and sys.argv[1] in ("presence", "privacy"):
+        sys.exit(comando(sys.argv[1], sys.argv[2:]))
     try:
         main()
     except KeyboardInterrupt:
