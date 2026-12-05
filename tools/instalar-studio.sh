@@ -19,6 +19,8 @@
 #    barra de tarefas mostra o ícone certo.
 # 6. Com --links: os links roblox-studio: e roblox-studio-auth: (login pelo navegador)
 #    passam a abrir este Studio (tools/register-url-protocol.sh).
+# 7. Discord Rich Presence: com ~/.config/winbridge/studio-presence.conf (client_id=...),
+#    o launcher roda tools/studio-presence.py junto (Roblox Studio, place, tempo).
 #
 # Rodar de novo atualiza tudo (WinBridge, Studio, ícone, atalhos).
 #
@@ -84,7 +86,7 @@ fi
 
 # 2. Studio (e as ferramentas que o launcher usa, fora do repositório)
 mkdir -p "$raiz/ferramentas"
-install -m755 "$ferr/baixar-studio.py" "$ferr/pe-icone.py" "$raiz/ferramentas/"
+install -m755 "$ferr/baixar-studio.py" "$ferr/pe-icone.py" "$ferr/studio-presence.py" "$raiz/ferramentas/"
 echo "== Roblox Studio"
 python3 -I "$raiz/ferramentas/baixar-studio.py" --atualizar "$raiz"
 exe=$raiz/atual/RobloxStudioBeta.exe
@@ -123,6 +125,11 @@ if [ -z "\${WB_SEM_ATUALIZAR:-}" ]; then
                 "A atualização falhou (~/.cache/winbridge-studio-update.log); abrindo a versão instalada"
         fi
     fi
+fi
+# Discord Rich Presence (tools/studio-presence.py; só com client_id configurado)
+conf="\${XDG_CONFIG_HOME:-\$HOME/.config}/winbridge/studio-presence.conf"
+if [ -z "\${WB_SEM_PRESENCE:-}" ] && { [ -f "\$conf" ] || [ -n "\${WB_DISCORD_CLIENT_ID:-}" ]; }; then
+    python3 -I "\$raiz/ferramentas/studio-presence.py" \$\$ >>"\$HOME/.cache/winbridge-studio-presence.log" 2>&1 &
 fi
 # num scope app-<id do .desktop>-*.scope, como os ambientes gráficos fazem: gerenciadores
 # de tarefas (Mission Center, KDE) mostram o Studio e os processos filhos como "Roblox Studio"
