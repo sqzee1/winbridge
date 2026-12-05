@@ -59,7 +59,7 @@ atualizar_caches() {
 }
 
 if [ $remover = 1 ]; then
-    rm -f "$lancador" "$desktop" "$icones"/*/apps/roblox-studio-winbridge.png
+    rm -f "$lancador" "$desktop" "$icones"/*/apps/roblox-studio-winbridge.png "$icones"/*/apps/robloxstudiobeta.exe.png
     atualizar_caches
     echo "Atalho, ícone e launcher removidos."
     echo "O Studio baixado continua em $raiz e o prefixo em $prefixo (apague à mão se quiser)."
@@ -94,6 +94,9 @@ exe=$raiz/atual/RobloxStudioBeta.exe
 echo "== Ícone"
 tamanhos=$(python3 -I "$raiz/ferramentas/pe-icone.py" "$exe" "$icones" roblox-studio-winbridge)
 echo "tamanhos: $tamanhos"
+# também com o nome do app_id das janelas: seletores de janela (rofi -show window) procuram
+# o ícone pela classe, sem passar pelo StartupWMClass do .desktop
+for t in $tamanhos; do cp "$icones/${t}x$t/apps/roblox-studio-winbridge.png" "$icones/${t}x$t/apps/robloxstudiobeta.exe.png"; done
 
 # 4. Launcher
 mkdir -p "$bin"
@@ -112,7 +115,9 @@ if [ -z "\${WB_SEM_ATUALIZAR:-}" ]; then
             "Roblox Studio" "Baixando a versão nova antes de abrir…"
         if python3 -I "\$raiz/ferramentas/baixar-studio.py" --atualizar "\$raiz" >"\$HOME/.cache/winbridge-studio-update.log" 2>&1; then
             python3 -I "\$raiz/ferramentas/pe-icone.py" "\$raiz/atual/RobloxStudioBeta.exe" \\
-                "$icones" roblox-studio-winbridge >/dev/null 2>&1 || true
+                "$icones" roblox-studio-winbridge >/dev/null 2>&1 &&
+            python3 -I "\$raiz/ferramentas/pe-icone.py" "\$raiz/atual/RobloxStudioBeta.exe" \\
+                "$icones" robloxstudiobeta.exe >/dev/null 2>&1 || true
         else
             command -v notify-send >/dev/null && notify-send -a "Roblox Studio" -u critical "Roblox Studio" \\
                 "A atualização falhou (~/.cache/winbridge-studio-update.log); abrindo a versão instalada"
