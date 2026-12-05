@@ -21,7 +21,7 @@
 #    passam a abrir este Studio (tools/register-url-protocol.sh).
 # 7. Discord Rich Presence: com ~/.config/winbridge/studio-presence.conf (client_id=...),
 #    o launcher roda tools/studio-presence.py junto (Roblox Studio, place, tempo).
-#    `roblox-studio presence on|off` e `roblox-studio privacy full|minimal|hide <id>` ajustam.
+#    `roblox-studio presence on|off` e `roblox-studio privacy on|off|hide <id>` ajustam.
 # 8. Chaveiro (tools/chaveiro.sh): o login do Studio passa pelo navegador, que só guarda o
 #    login se a sessão tiver um Secret Service (org.freedesktop.secrets). Fora do Plasma e
 #    do GNOME ele costuma faltar; o script cria a ativação D-Bus do KWallet ou do
@@ -115,7 +115,7 @@ export WB_PREFIX="\${WB_PREFIX:-$prefixo}"
 raiz="$raiz"
 log="\$HOME/.cache/winbridge-studio.log"
 mkdir -p "\$HOME/.cache"
-# subcomandos: roblox-studio presence on|off|status, roblox-studio privacy full|minimal|hide|show
+# subcomandos: roblox-studio presence on|off|status, roblox-studio privacy on|off|hide|show
 case "\${1:-}" in presence|privacy|help|--help|-h) exec python3 -I "\$raiz/ferramentas/studio-presence.py" "\$@";; esac
 if [ -z "\${WB_SEM_ATUALIZAR:-}" ]; then
     # versão nova da Roblox: baixa antes de abrir (o Studio não se atualiza sozinho aqui)

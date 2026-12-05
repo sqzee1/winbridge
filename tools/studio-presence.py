@@ -3,7 +3,7 @@
 
     python3 tools/studio-presence.py [PID]
     python3 tools/studio-presence.py presence on|off|status
-    python3 tools/studio-presence.py privacy full|minimal|hide <placeId>|show <placeId>
+    python3 tools/studio-presence.py privacy on|off|hide <placeId>|show <placeId>
 
 Mostra no Discord (ou Vesktop/arRPC) o app "Roblox Studio", o place aberto e o tempo
 desde que ele foi aberto, com a imagem do place (ícone do jogo publicado) como ícone
@@ -14,10 +14,10 @@ Configuração em ~/.config/winbridge/studio-presence.conf (linhas chave=valor):
     client_id=<Application ID do app "Roblox Studio" no Discord Developer Portal>
     large_image=<chave do asset do ícone no app, padrão "studio"; ou uma URL https>
     enabled=yes | no
-    privacy=full | minimal   (minimal: só "Roblox Studio" e o tempo, sem place nem ícone)
-    private_places=<placeIds separados por vírgula, sempre mostrados como minimal>
+    privacy=on | off   (on: só "Roblox Studio" e o tempo, sem place nem ícone; off: tudo)
+    private_places=<placeIds separados por vírgula, sempre mostrados como privacy on>
 Sem client_id (nem WB_DISCORD_CLIENT_ID no ambiente) não faz nada. O modo é relido a cada
-5 s, então `roblox-studio presence off` ou `privacy minimal` vale na hora, com o Studio aberto.
+5 s, então `roblox-studio presence off` ou `privacy on` vale na hora, com o Studio aberto.
 
 Lê o título da janela pelo hyprctl ("<place> - Roblox Studio") e o placeId do log do
 Studio. Só a biblioteca padrão do Python.
@@ -77,20 +77,25 @@ def gravar_config(muda):
         f.write("\n".join(linhas) + "\n")
 
 
+def privacidade(c):
+    """privacy on (o antigo "minimal") esconde place e ícone"""
+    return c.get("privacy", "off") in ("on", "minimal")
+
+
 def privados(c):
     return [p for p in c.get("private_places", "").replace(" ", "").split(",") if p]
 
 
 USO = """uso:
   roblox-studio presence on|off|status     liga/desliga o Rich Presence (vale na hora)
-  roblox-studio privacy full|minimal       full: place e ícone; minimal: só "Roblox Studio" e o tempo
-  roblox-studio privacy hide <placeId>     esse place sempre aparece como minimal
+  roblox-studio privacy on|off             on: só "Roblox Studio" e o tempo; off: place e ícone também
+  roblox-studio privacy hide <placeId>     esse place sempre aparece como privacy on
   roblox-studio privacy show <placeId>     tira o place da lista"""
 
 
 def status(c):
     print(f"presence: {'off' if c.get('enabled', 'yes') == 'no' else 'on'}")
-    print(f"privacy:  {c.get('privacy', 'full')}")
+    print(f"privacy:  {'on' if privacidade(c) else 'off'}")
     print(f"places escondidos: {', '.join(privados(c)) or '(nenhum)'}")
     if not c.get("client_id"):
         print(f"aviso: sem client_id em {CONF}; o Rich Presence não roda")
@@ -110,9 +115,10 @@ def comando(grupo, args):
         gravar_config({"enabled": "yes" if liga else "no"})
         print("Rich Presence " + ("ligado" if liga else "desligado"))
         return 0
-    if grupo == "privacy" and acao in ("full", "minimal"):
-        gravar_config({"privacy": acao})
-        print("privacy " + acao)
+    if grupo == "privacy" and acao in ("on", "off", "full", "minimal"):
+        liga = acao in ("on", "minimal")
+        gravar_config({"privacy": "on" if liga else "off"})
+        print("privacy " + ("on: só Roblox Studio e o tempo" if liga else "off: place e ícone também"))
         return 0
     if grupo == "privacy" and acao in ("hide", "show") and len(args) == 2 and args[1].isdigit():
         lista = privados(c)
@@ -284,7 +290,7 @@ def main():
             continue
         sem_janela = 0
         c = config()
-        modo = "off" if c.get("enabled", "yes") == "no" else c.get("privacy", "full")
+        modo = "off" if c.get("enabled", "yes") == "no" else ("minimal" if privacidade(c) else "full")
         titulo, _ = j
         nome = nome_place(titulo)
         if nome != (ultimo or {}).get("nome"):
