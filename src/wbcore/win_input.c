@@ -310,6 +310,9 @@ static void h_key(uint32_t hwnd, uint32_t vk, uint32_t scan, int pressed, int re
     uint32_t msg = pressed ? (sys ? WM_SYSKEYDOWN : WM_KEYDOWN) : (sys ? WM_SYSKEYUP : WM_KEYUP);
     uint64_t lp = 1 | ((uint64_t)(scan & 0xFF) << 16) | ((scan & 0x100) ? 1u << 24 : 0) | (alt ? 1u << 29 : 0) |
                   ((pressed ? (was_down || repeat) : 1) ? 1u << 30 : 0) | (pressed ? 0 : 1u << 31);
+    if (pressed && getenv("WB_DEBUG"))
+        fprintf(stderr, "winbridge: key vk %#x down -> %#x (surface %#x, focus %#x, thread %u)\n",
+                vk, (unsigned)w->hwnd, hwnd, (unsigned)focus_hwnd, (unsigned)w->tid);
     entry e;
     memset(&e, 0, sizeof e);
     fill_msg(&e.m, w->hwnd, msg, vk, lp);

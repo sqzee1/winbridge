@@ -558,6 +558,50 @@ USER BOOL MoveWindow(HWND hwnd, int x, int y, int cx, int cy, BOOL repaint)
     return SetWindowPos(hwnd, NULL, x, y, cx, cy, f);
 }
 
+/* A hidden top-level that was active hands activation on, as Windows does:
+ * to its owner, else to another visible top-level of this thread, and the
+ * keyboard focus follows. Otherwise the focus stays on the hidden window and
+ * keys reach nobody (Qt's helper windows, flashed and hidden at start, kept
+ * Studio's shortcuts such as F from working). */
+USER BOOL IsWindowEnabled(HWND hwnd);
+USER HWND SetFocus(HWND hwnd);
+#define WS_EX_TOOLWINDOW_ 0x00000080u
+
+static void activate_other(HWND hwnd)
+{
+    HANDLE active = NULL, focus = NULL;
+    NtUserGetThreadState(WB_TS_ACTIVE, &active);
+    NtUserGetThreadState(WB_TS_FOCUS, &focus);
+    int had_focus = focus && ((HWND)focus == hwnd || IsChild(hwnd, (HWND)focus));
+    if ((HWND)active != hwnd && !had_focus) return;
+
+    HWND next = (HWND)GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT);
+    if (next && (!IsWindowVisible(next) || !IsWindowEnabled(next))) next = NULL;
+    if (!next) {
+        DWORD tid = GetCurrentThreadId();
+        for (int i = 1; i < MAX_WINDOWS && !next; i++) {
+            wininfo *c = win_info(hwnd_of(WB_HWND_DESKTOP + (uint64_t)i * 4));
+            if (!c || !c->hwnd || c->destroying) continue;
+            HWND h = hwnd_of(c->hwnd);
+            if (h == hwnd || (GetWindowLongPtrW(h, GWL_STYLE) & WS_CHILD) || !IsWindowVisible(h) || !IsWindowEnabled(h)) continue;
+            if (GetWindowLongPtrW(h, GWL_EXSTYLE) & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW_)) continue;
+            if (GetWindowThreadProcessId(h, NULL) == tid) next = h;
+        }
+    }
+
+    if ((HWND)active == hwnd) {
+        HANDLE old = NULL;
+        NtUserSetThreadState(WB_TS_ACTIVE, next, &old);
+        send_w(hwnd, WM_ACTIVATE, WA_INACTIVE, (LPARAM)next);
+        if (next) send_w(next, WM_ACTIVATE, WA_ACTIVE, (LPARAM)hwnd);
+    }
+    /* DefWindowProc's WM_ACTIVATE moves the focus; a window that kept it
+     * for itself still loses it to the new active window */
+    HANDLE f = NULL;
+    NtUserGetThreadState(WB_TS_FOCUS, &f);
+    if (f && ((HWND)f == hwnd || IsChild(hwnd, (HWND)f))) SetFocus(next);
+}
+
 USER BOOL ShowWindow(HWND hwnd, int cmd)
 {
     if (!win_valid(hwnd)) { set_error(ERROR_INVALID_WINDOW_HANDLE); return FALSE; }
@@ -582,6 +626,7 @@ USER BOOL ShowWindow(HWND hwnd, int cmd)
             if (!f || !win_valid(f)) { HANDLE of; NtUserSetThreadState(WB_TS_FOCUS, hwnd, &of); }
         }
     }
+    if (!show && was && !(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD)) activate_other(hwnd);
     return was;
 }
 

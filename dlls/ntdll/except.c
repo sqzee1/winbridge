@@ -85,6 +85,8 @@ ULONG RtlRemoveVectoredExceptionHandler(PVOID cookie)
     return 0;
 }
 
+void wb_backtrace(PCONTEXT ctx);
+
 static LONG call_vectored(PEXCEPTION_RECORD rec, PCONTEXT ctx)
 {
     if (__atomic_load_n(&veh_lock_ready, __ATOMIC_ACQUIRE) != 2) return EXCEPTION_CONTINUE_SEARCH;
@@ -93,6 +95,24 @@ static LONG call_vectored(PEXCEPTION_RECORD rec, PCONTEXT ctx)
     RtlEnterCriticalSection(&veh_lock);
     for (veh *v = veh_list; v && n < 32; v = v->next) fns[n++] = v->fn;
     RtlLeaveCriticalSection(&veh_lock);   /* handlers run without the lock */
+
+    /* WB_DEBUG: exceptions the program's vectored handlers see first. Crash
+     * reporters (crashpad) end the process from here, so the unhandled
+     * report never comes. C++ throws, thread names and debug strings are
+     * normal and stay quiet. */
+    if ((__wb_config.flags & WB_CFG_DEBUG) && n) {
+        static volatile LONG shown;
+        uint32_t c = (uint32_t)rec->ExceptionCode;
+        if (c != 0xE06D7363u && c != 0x406D1388u && c != 0x40010006u && c != 0x4001000Au &&
+            __atomic_add_fetch(&shown, 1, __ATOMIC_ACQ_REL) <= 40) {
+            wb_dbg("ntdll: first-chance exception 0x%x at %p (thread %u)", c, rec->ExceptionAddress, nt_tid());
+            if (c == 0xC0000005u && rec->NumberParameters >= 2)
+                wb_dbg(": %s at address %p", rec->ExceptionInformation[0] == 1 ? "write" :
+                       rec->ExceptionInformation[0] == 8 ? "execute" : "read", (void *)rec->ExceptionInformation[1]);
+            wb_dbg("\n");
+            wb_backtrace(ctx);
+        }
+    }
 
     EXCEPTION_POINTERS ptrs = { rec, ctx };
     for (int i = 0; i < n; i++)

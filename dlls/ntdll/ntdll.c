@@ -62,7 +62,7 @@ void wb_backtrace(PCONTEXT ctx);
  * kernel32's TerminateProcess on the current process). */
 void WbReportExit(const char *how, NTSTATUS status)
 {
-    if (!status || (uint32_t)status == 1) return;
+    if (!status || ((uint32_t)status == 1 && !(__wb_config.flags & WB_CFG_DEBUG))) return;
     static CONTEXT c;
     RtlCaptureContext(&c);
     wb_dbg("ntdll: %s(0x%x) (thread %u)\n", how, (unsigned)status, nt_tid());

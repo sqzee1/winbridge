@@ -228,6 +228,11 @@ static VkResult create_instance(const VkInstanceCreateInfo *ci, VkInstance *out)
             __atomic_store_n(&last_instance, *out, __ATOMIC_RELEASE);
             vk_wl = wl;
             if (getenv("WB_DEBUG")) fprintf(stderr, "winbridge: Vulkan instance, %s surfaces\n", wl ? "Wayland" : "headless");
+        } else if (getenv("WB_DEBUG")) {
+            fprintf(stderr, "winbridge: vkCreateInstance failed (%d), api 0x%x, %u extensions:", (int)r,
+                    ci->pApplicationInfo ? ci->pApplicationInfo->apiVersion : 0, n);
+            for (uint32_t i = 0; i < n; i++) fprintf(stderr, " %s", names[i]);
+            fprintf(stderr, "\n");
         }
     }
     free(names);

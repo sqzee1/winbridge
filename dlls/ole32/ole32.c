@@ -1,8 +1,9 @@
 /* ole32.c - the COM runtime corner GUI frameworks use: apartment
  * bookkeeping (no marshalling; class objects are in com.c), the task
  * allocator, GUIDs, and an OLE clipboard bridged to the user32 clipboard
- * (CF_UNICODETEXT). Drag and drop: files dropped from other programs reach
- * the IDropTarget a window registered; dragging out never starts.
+ * (CF_UNICODETEXT). Drag and drop: files dropped from other programs and
+ * drags inside the program (DoDragDrop) reach the IDropTarget a window
+ * registered; dragging out to other programs does not start.
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #define WB_MINIDLL_MAIN
@@ -29,6 +30,16 @@ IMPORT HANDLE GetPropW(HWND, LPCWSTR);
 IMPORT HANDLE RemovePropW(HWND, LPCWSTR);
 IMPORT HWND   GetAncestor(HWND, UINT);
 IMPORT HWND   WindowFromPoint(POINT);
+IMPORT BOOL   GetCursorPos(POINT *);
+IMPORT SHORT  GetKeyState(int);
+IMPORT HWND   GetCapture(void);
+IMPORT HWND   SetCapture(HWND);
+IMPORT BOOL   ReleaseCapture(void);
+IMPORT BOOL   GetMessageW(MSG *, HWND, UINT, UINT);
+IMPORT BOOL   TranslateMessage(const MSG *);
+IMPORT LRESULT DispatchMessageW(const MSG *);
+IMPORT void   PostQuitMessage(int);
+IMPORT DWORD  GetWindowThreadProcessId(HWND, DWORD *);
 
 #define CO_E_NOTINITIALIZED   ((HRESULT)0x800401F0)
 #define REGDB_E_CLASSNOTREG   ((HRESULT)0x80040154)
@@ -485,7 +496,7 @@ EXPORT HRESULT OleFlushClipboard(void)
  * does. A drag of files from another program arrives as WB_WM_DND on the
  * window's thread (user32 calls WbDndMessage): the target of the window
  * under the cursor gets DragEnter/DragOver/DragLeave/Drop with a data object
- * that offers CF_HDROP. Dragging out of the program never starts. */
+ * that offers CF_HDROP. DoDragDrop (below) drags inside the program. */
 
 #define CF_HDROP 15
 #define DROPEFFECT_NONE 0
@@ -662,9 +673,153 @@ EXPORT void WbDndMessage(HWND top, WPARAM kind, LPARAM lp, HANDLE files)
 }
 
 
+/* -- a drag started in this program: DoDragDrop --
+ * The modal loop Windows runs: the mouse is captured, each mouse or key
+ * message asks the source whether to go on (QueryContinueDrag), the target
+ * under the cursor gets DragEnter/DragOver/DragLeave, the source shows the
+ * effect (GiveFeedback), and releasing the button drops. Targets are the
+ * IDropTarget windows of this program registered (Qt: one per top level),
+ * so drags between Studio panels and trees work; dragging out to other
+ * programs does not. */
+
+typedef struct IDropSource IDropSource;
+typedef struct {
+    HRESULT (*QueryInterface)(IDropSource *, REFIID, void **);
+    ULONG   (*AddRef)(IDropSource *);
+    ULONG   (*Release)(IDropSource *);
+    HRESULT (*QueryContinueDrag)(IDropSource *, BOOL, DWORD);
+    HRESULT (*GiveFeedback)(IDropSource *, DWORD);
+} IDropSourceVtbl;
+struct IDropSource { const IDropSourceVtbl *lpVtbl; };
+
+#define DRAGDROP_S_DROP   ((HRESULT)0x00040100)
+#define WM_CAPTURECHANGED 0x0215
+#define WM_KEYFIRST   0x0100
+#define WM_KEYLAST    0x0109
+#define WM_MOUSEFIRST 0x0200
+#define WM_MOUSELAST  0x020E
+#define WM_LBUTTONUP  0x0202
+#define WM_RBUTTONUP  0x0205
+#define WM_MBUTTONUP  0x0208
+#define MK_RBUTTON 0x0002
+#define MK_SHIFT   0x0004
+#define MK_CONTROL 0x0008
+#define MK_MBUTTON 0x0010
+#define MK_ALT     0x0020
+#define MK_BUTTONS (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON)
+
+static DWORD drag_keys(void)
+{
+    DWORD k = 0;
+    if (GetKeyState(0x01) < 0) k |= MK_LBUTTON;      /* VK_LBUTTON */
+    if (GetKeyState(0x02) < 0) k |= MK_RBUTTON;
+    if (GetKeyState(0x04) < 0) k |= MK_MBUTTON;
+    if (GetKeyState(0x10) < 0) k |= MK_SHIFT;
+    if (GetKeyState(0x11) < 0) k |= MK_CONTROL;
+    if (GetKeyState(0x12) < 0) k |= MK_ALT;
+    return k;
+}
+
+struct drag {
+    IDataObject *obj;
+    DWORD allowed, effect, keys;
+    IDropTarget *target;                 /* under the cursor, AddRef'd */
+    POINT pt;
+};
+
+/* the target under the cursor: enter, leave or over */
+static void drag_track(struct drag *d)
+{
+    GetCursorPos(&d->pt);
+    POINTL pl = { d->pt.x, d->pt.y };
+    IDropTarget *t = target_at(d->pt);
+    if (t != d->target) {
+        if (d->target) { d->target->lpVtbl->DragLeave(d->target); d->target->lpVtbl->Release(d->target); }
+        d->target = t;
+        d->effect = DROPEFFECT_NONE;
+        if (t) {
+            t->lpVtbl->AddRef(t);
+            DWORD e = d->allowed;
+            if (t->lpVtbl->DragEnter(t, d->obj, d->keys, pl, &e) == S_OK) d->effect = e & d->allowed;
+        }
+    } else if (t) {
+        DWORD e = d->allowed;
+        d->effect = t->lpVtbl->DragOver(t, d->keys, pl, &e) == S_OK ? e & d->allowed : DROPEFFECT_NONE;
+    }
+}
+
 EXPORT HRESULT DoDragDrop(IDataObject *obj, IUnknown *source, DWORD allowed, DWORD *effect)
 {
-    (void)obj; (void)source; (void)allowed;
-    if (effect) *effect = 0;
-    return DRAGDROP_S_CANCEL;
+    IDropSource *src = (IDropSource *)source;
+    if (!obj || !src || !effect) return E_INVALIDARG;
+    *effect = DROPEFFECT_NONE;
+
+    struct drag d = { obj, allowed, DROPEFFECT_NONE, drag_keys(), NULL, { 0, 0 } };
+    if (!(d.keys & MK_BUTTONS)) return DRAGDROP_S_CANCEL;   /* the button is already up */
+
+    /* the mouse comes to us wherever it goes; the window under the cursor
+     * (the one the drag started in) belongs to this thread */
+    POINT start;
+    GetCursorPos(&start);
+    HWND old_capture = GetCapture(), cap = old_capture;
+    if (!cap) {
+        cap = WindowFromPoint(start);
+        if (cap && GetWindowThreadProcessId(cap, NULL) != GetCurrentThreadId()) cap = NULL;
+        if (cap) SetCapture(cap);
+    }
+
+    obj->lpVtbl->AddRef(obj);
+    src->lpVtbl->AddRef(src);
+    HRESULT hr = S_OK;
+    BOOL escape = FALSE;
+    int quit = 0;
+    WPARAM quit_code = 0;
+    for (;;) {
+        hr = src->lpVtbl->QueryContinueDrag(src, escape, d.keys);
+        if (hr != S_OK) break;
+        drag_track(&d);
+        src->lpVtbl->GiveFeedback(src, d.effect);
+
+        /* the next input; everything else goes on as usual (paint, timers) */
+        MSG m;
+        int got_input = 0;
+        while (!got_input) {
+            if (!GetMessageW(&m, NULL, 0, 0)) { quit = 1; quit_code = m.wParam; break; }
+            if (m.message >= WM_MOUSEFIRST && m.message <= WM_MOUSELAST) {
+                got_input = 1;
+            } else if (m.message >= WM_KEYFIRST && m.message <= WM_KEYLAST) {
+                if (m.message == WM_KEYDOWN && m.wParam == 0x1B) escape = TRUE;   /* VK_ESCAPE */
+                got_input = 1;
+            } else if (m.message == WM_CAPTURECHANGED) {
+                got_input = 1;
+            } else {
+                TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        if (quit) { hr = DRAGDROP_S_CANCEL; break; }
+        d.keys = drag_keys();
+        if (m.message == WM_LBUTTONUP) d.keys &= ~(DWORD)MK_LBUTTON;
+        else if (m.message == WM_RBUTTONUP) d.keys &= ~(DWORD)MK_RBUTTON;
+        else if (m.message == WM_MBUTTONUP) d.keys &= ~(DWORD)MK_MBUTTON;
+    }
+
+    if (hr == DRAGDROP_S_DROP && d.target && d.effect != DROPEFFECT_NONE) {
+        POINTL pl = { d.pt.x, d.pt.y };
+        DWORD e = d.effect;
+        IDropTarget *t = d.target;
+        d.target = NULL;
+        if (t->lpVtbl->Drop(t, obj, d.keys, pl, &e) == S_OK && (e & allowed)) *effect = e & allowed;
+        else hr = DRAGDROP_S_CANCEL;
+        t->lpVtbl->Release(t);
+    } else {
+        if (d.target) { d.target->lpVtbl->DragLeave(d.target); d.target->lpVtbl->Release(d.target); }
+        if (hr >= 0) hr = DRAGDROP_S_CANCEL;   /* a failing source keeps its error */
+    }
+
+    if (cap && !old_capture && GetCapture() == cap) ReleaseCapture();
+    src->lpVtbl->Release(src);
+    obj->lpVtbl->Release(obj);
+    if (quit) PostQuitMessage((int)quit_code);
+    return hr;
 }

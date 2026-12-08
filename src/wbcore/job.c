@@ -1,3 +1,6 @@
+#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
 /* job.c - job objects (phase 10).
  *
  * A job keeps references to the process objects assigned to it. Processes
@@ -80,6 +83,9 @@ static void kill_member(wb_object *p, NTSTATUS code)
     if (!p->u.process.exited) {
         p->u.process.killed = 1;
         p->u.process.forced_code = code;
+        if (getenv("WB_DEBUG"))
+            fprintf(stderr, "winbridge: process %d kills job member %d (%#x)\n",
+                    (int)getpid(), (int)p->u.process.pid, (unsigned)code);
         kill(p->u.process.pid, SIGKILL);
     }
     pthread_mutex_unlock(&wb_disp_lock);

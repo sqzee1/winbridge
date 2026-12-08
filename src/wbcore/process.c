@@ -573,6 +573,9 @@ NTSTATUS wb_terminate_other(HANDLE h, NTSTATUS code)
     if (!p->u.process.exited) {
         p->u.process.killed = 1;
         p->u.process.forced_code = code;
+        if (getenv("WB_DEBUG"))
+            fprintf(stderr, "winbridge: process %d terminates process %d with %#x\n",
+                    (int)getpid(), (int)p->u.process.pid, (unsigned)code);
         kill(p->u.process.pid, SIGKILL);
     }
     pthread_mutex_unlock(&wb_disp_lock);
